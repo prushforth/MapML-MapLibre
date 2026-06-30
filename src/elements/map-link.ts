@@ -151,13 +151,42 @@ export class MapLink extends HTMLElement {
     this.parentExtent?.unregisterChildLayer(id);
   }
 
-  /** Pull an attribution string from this link, its extent, or its layer. */
+  /**
+   * Build attribution HTML from the owning layer's `<map-link rel="license">`
+   * children. MapML conveys attribution through license links (per the
+   * `<map-link>` spec — "the hyperlink is presented in the attribution
+   * control") rather than an `attribution=` attribute. Multiple license
+   * links are joined with `; ` for parity with MapLibre's own multi-source
+   * attribution joiner.
+   */
   #extractAttribution(): string | undefined {
-    return (
-      this.getAttribute('attribution') ??
-      this.parentExtent?.getAttribute('attribution') ??
-      this.parentLayer?.getAttribute('attribution') ??
-      undefined
-    );
+    const layer = this.parentLayer;
+    if (!layer) return undefined;
+    const parts: string[] = [];
+    for (const child of layer.children) {
+      if (child.tagName.toLowerCase() !== 'map-link') continue;
+      const rel = (child.getAttribute('rel') ?? '').toLowerCase();
+      if (rel !== 'license') continue;
+      const title = child.getAttribute('title') ?? '';
+      const href = child.getAttribute('href') ?? '';
+      if (!title && !href) continue;
+      parts.push(formatLicenseLink(title, href));
+    }
+    return parts.length > 0 ? parts.join('; ') : undefined;
   }
+}
+
+function formatLicenseLink(title: string, href: string): string {
+  const text = escapeHtml(title || href);
+  if (!href) return text;
+  return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${text}</a>`;
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }

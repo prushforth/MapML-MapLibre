@@ -19,7 +19,12 @@
   </head>
   <body>
     <mapml-viewer projection="OSMTILE" lat="45.4" lon="-75.7" zoom="3" controls>
-      <map-layer data-testid="lyr-a" label="Layer A" checked attribution="© OpenStreetMap contributors">
+      <map-layer data-testid="lyr-a" label="Layer A" checked>
+        <map-link
+          rel="license"
+          href="https://www.openstreetmap.org/copyright"
+          title="© OpenStreetMap contributors"
+        ></map-link>
         <map-extent data-testid="ext-visible" units="OSMTILE" checked label="Visible">
           <map-input name="z" type="zoom" min="0" max="19"></map-input>
           <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>

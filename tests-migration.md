@@ -165,7 +165,7 @@ parity for the underlying behaviour.
 | Source | Bucket | Status | Target | Notes |
 |---|---|---|---|---|
 | layers/CustomProjectionLayers.test.js | SKIP | n/a | | Non-OSMTILE projection. |
-| layers/clientTemplatedTileLayer.test.js | PORT | pending | | Templated tile rendering correctness. Covers the URL-template + tile-fetch pipeline that drives our `<map-link rel="tile">` work. Subsumes some of what our smoke tile-request test does. |
+| layers/clientTemplatedTileLayer.test.js | PORT | partially done | [tests/raster-tiles.spec.ts](tests/raster-tiles.spec.ts) | Upstream uses `<map-link rel="tile" type="text/mapml">` + the `tileloadstart`/`appendTile` event API (deferred; v1 raster-only). Covered for v1: author-named `tref` variables (e.g. `{level}/{col}/{row}`) rewrite correctly to `{z}/{x}/{y}` and produce the expected URLs at the network layer; unsupported `type` warns and installs no layer.
 | layers/featureLayer.test.js | DEFER | pending | | Static `<map-feature>` rendering. Phase D. |
 | layers/layerControl.test.js | DONE | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | Hidden when no layers, shown when on, focus stays on checkbox — all covered by smoke (control collapse/expand, fieldset shape, layer + extent checkbox regressions). |
 | layers/layerLabel.test.js | PORT | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | Unnamed `<map-layer>.label` returns `'Layer'`; control renders that. |
@@ -179,7 +179,7 @@ parity for the underlying behaviour.
 | layers/queryGeoJSON.test.js | DEFER | pending | | as above. |
 | layers/queryLink.test.js | DEFER | pending | | `<map-link rel="query">` + popups. Phase D+. |
 | layers/queryableMapExtent.test.js | DEFER | pending | | as above. |
-| layers/staticTileLayer.test.js | PORT | pending | | "Correct tiles render on initial zoom." A more rigorous version of our single smoke tile-request assertion. |
+| layers/staticTileLayer.test.js | PORT | partially done | [tests/raster-tiles.spec.ts](tests/raster-tiles.spec.ts) | Upstream is CBMTILE + `<map-tile>` (both out of v1 scope). The *spirit* — "tiles render on initial zoom; URL pattern is correct" — is covered for OSMTILE in [tests/raster-tiles.spec.ts](tests/raster-tiles.spec.ts) via fake-host network interception. CBMTILE/`<map-tile>` parts remain pending forever (SKIP-equivalent for v1).
 | layers/step/featureStep.test.js | DEFER | pending | | Step layers (multi-zoom-level scaling). |
 | layers/step/imageStep.test.js | DEFER | pending | | as above. |
 | layers/step/tileStep.test.js | DEFER | pending | | as above. |
@@ -190,7 +190,7 @@ parity for the underlying behaviour.
 | layers/templatedImageLayer.test.js | DEFER | pending | | `<map-link rel="image">` — single-image overlay. Phase D. |
 | layers/templatedMapMLTileLayer.test.js | DEFER | pending | | Tiles that themselves embed MapML markup. |
 | layers/templatedPMTilesMVTLayer.test.js | DEFER | pending | | pmtiles vector tiles. Behind pmtiles loader. |
-| layers/templatedTileLayer.test.js | PORT | pending | | "SVG tiles load" / "without `<map-input>` for zoom." First test is image format — SVG raster; second test is an edge case our template engine should handle. |
+| layers/templatedTileLayer.test.js | PORT | partially done | [tests/raster-tiles.spec.ts](tests/raster-tiles.spec.ts) | Upstream uses WGS84 + CBMTILE (out of v1 scope). Covered for v1: each `<map-link rel="tile">` installs its own raster source/layer; `tms` attribute inverts the y row at the URL level; missing `tref` and unsupported axis/units warn-and-skip. "Templated tile layer works without `<map-input>` for zoom" still pending.
 
 ---
 
@@ -245,7 +245,7 @@ intentionally out of scope (SKIP).
 ## Suggested next slices (smallest-effort, highest-value first)
 
 Recent slices that landed (with tests in `tests/`, currently
-38/38 Playwright green; Vitest 22/22):
+44/44 Playwright green; Vitest 22/22):
 
 - unknown-projection warning + WGS84/CBMTILE/APSTILE distinction
 - layerLabel default `'Layer'`
@@ -276,13 +276,24 @@ Recent slices that landed (with tests in `tests/`, currently
   `<map-extent hidden>` toggles now rebuild the panel (`checked` still
   doesn't, by design).
 
+Recent slice that landed (raster pipeline hardening):
+
+- **Raster tile pipeline** — [tests/raster-tiles.spec.ts](tests/raster-tiles.spec.ts) +
+  [demo/raster-tiles.html](demo/raster-tiles.html). Six tests via fake-host
+  network interception (`page.route` + `page.on('request')`): author-named
+  template variables produce correctly-rewritten URLs, `tms` attribute
+  inverts the y row at the URL level (verified by tuple-set equality
+  against an asymmetric viewport), two `<map-link rel="tile">` links
+  install two distinct raster sources/layers, unsupported `type`
+  (`text/mapml`) warns and installs no layer, missing `tref` warns and
+  installs no layer, unsupported axis/units (`gcrs` lon/lat) warns and
+  installs no layer.
+
 Remaining low-hanging:
 
-1. **clientTemplatedTileLayer / staticTileLayer / templatedTileLayer** —
-   harden the raster pipeline; pins URL-template + tile-fetch behaviour.
-2. **history.test.js** remaining — context-menu integration + Back/Forward
+1. **history.test.js** remaining — context-menu integration + Back/Forward
    UI buttons (the methods themselves are now tested).
-3. **PCRS extent + `layer.extent` PCRS/TCRS object** — biggest remaining
+2. **PCRS extent + `layer.extent` PCRS/TCRS object** — biggest remaining
    blocker. Needs proj4 wiring + the CRS axis tables (`src/core/crs.ts`).
    Unlocks the rest of mapElement/metaDefault/missingMetaParameters.
 
