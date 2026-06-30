@@ -60,12 +60,47 @@ export const layerControlCss = /* css */ `
 }
 
 .mapml-layer-control.leaflet-control-layers-expanded {
-  padding: 6px 10px 6px 6px;
+  padding: 0;
 }
 
 .mapml-layer-control .leaflet-control-layers-list {
   padding: 0;
   min-width: 180px;
+}
+
+/* Neutralise the browser default <fieldset> border, padding, margin and
+ * min-inline-size for every fieldset inside the layer control. MapML.js
+ * gets this for free from leaflet.css; we don't ship leaflet.css so the
+ * outer .leaflet-control-layers-overlays wrapper and inner items would
+ * otherwise render with the UA's groove border and ~0.75em padding. */
+.mapml-layer-control fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.mapml-layer-control .leaflet-control-layers-overlays {
+  min-height: 0;
+}
+
+/* MapLibre's default '.maplibregl-ctrl-group' rules assume each control is
+ * a stack of single 29x29 buttons. Our layer control places multiple
+ * buttons side-by-side inside each layer row, so we have to neutralise
+ * the rules that would otherwise paint a hairline border above every
+ * adjacent button, force 'display: block', and shrink them to 29x29. */
+.mapml-layer-control button + button {
+  border-top: 0;
+}
+
+.mapml-layer-control button.mapml-button {
+  display: flex;
+  width: auto;
+  height: auto;
+}
+
+.mapml-layer-control button.mapml-button:focus {
+  box-shadow: none;
 }
 
 /* Per-layer / per-extent fieldsets */
@@ -83,6 +118,18 @@ export const layerControlCss = /* css */ `
   margin: 0;
   padding: 0;
   min-height: 44px;
+}
+
+.mapml-layer-item:first-of-type,
+.mapml-layer-extent:first-of-type {
+  border-top-left-radius: 4px;
+  border-top-right-radius: 4px;
+}
+
+.mapml-layer-item:last-of-type,
+.mapml-layer-extent:last-of-type {
+  border-bottom-left-radius: 4px;
+  border-bottom-right-radius: 4px;
 }
 
 .mapml-layer-item:not(:last-of-type) {
