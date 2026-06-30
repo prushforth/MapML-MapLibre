@@ -46,6 +46,7 @@ export class ContextMenu {
   #onHistoryChanged: () => void;
   #onDocumentMouseDown: (e: MouseEvent) => void;
   #onDocumentKeyDown: (e: KeyboardEvent) => void;
+  #onFullscreenChange: () => void;
   #mapContextHandler: ((e: { point: { x: number; y: number } }) => void) | undefined;
   #controlsHidden = false;
 
@@ -69,11 +70,13 @@ export class ContextMenu {
       }
     };
     this.#onDocumentKeyDown = (e: KeyboardEvent): void => this.#handleDocumentKeyDown(e);
+    this.#onFullscreenChange = (): void => this.#syncFullscreenLabel();
 
     this.#viewer.addEventListener('mapml:historychanged', this.#onHistoryChanged);
     this.#menu.addEventListener('keydown', this.#onMenuKeyDown);
     document.addEventListener('mousedown', this.#onDocumentMouseDown, true);
     document.addEventListener('keydown', this.#onDocumentKeyDown);
+    document.addEventListener('fullscreenchange', this.#onFullscreenChange);
 
     void this.#bindToCanvas();
     this.#updateEnabledState();
@@ -84,6 +87,7 @@ export class ContextMenu {
     this.#menu.removeEventListener('keydown', this.#onMenuKeyDown);
     document.removeEventListener('mousedown', this.#onDocumentMouseDown, true);
     document.removeEventListener('keydown', this.#onDocumentKeyDown);
+    document.removeEventListener('fullscreenchange', this.#onFullscreenChange);
 
     const map = this.#viewer.renderer.map;
     if (map) {
@@ -142,7 +146,7 @@ export class ContextMenu {
     this.#items = [
       make({ kind: 'item', id: 'back', label: L.cmBack, kbd: 'Alt+Left Arrow', run: () => this.#viewer.back(), isEnabled: () => this.#viewer.historyIndex > 0 }),
       make({ kind: 'item', id: 'forward', label: L.cmForward, kbd: 'Alt+Right Arrow', run: () => this.#viewer.forward(), isEnabled: () => this.#viewer.historyIndex + 1 < this.#viewer.historyLength }),
-      make({ kind: 'item', id: 'reload', label: L.cmReload, kbd: 'Ctrl+R', run: () => this.#viewer.reload(), isEnabled: () => this.#viewer.historyLength > 1 }),
+      make({ kind: 'item', id: 'reload', label: L.cmReload, kbd: 'Ctrl+R', run: () => this.#viewer.reload(), isEnabled: () => this.#viewer.historyIndex > 0 }),
       make({ kind: 'item', id: 'fullscreen', label: L.btnFullScreen, kbd: 'F', run: () => this.#toggleFullscreen() }),
       make({ kind: 'separator' }),
       make({ kind: 'item', id: 'toggle-controls', label: L.cmToggleControls, kbd: 'T', run: () => this.#toggleControls() })
@@ -156,6 +160,36 @@ export class ContextMenu {
       item.el.disabled = !enabled;
       item.el.setAttribute('aria-disabled', enabled ? 'false' : 'true');
     }
+    this.#syncFullscreenLabel();
+  }
+
+  /**
+   * Swap the fullscreen item's label between “View fullscreen” and
+   * “Exit fullscreen” based on the current fullscreen element. We use
+   * the same target as the MapLibre `FullscreenControl` (the map
+   * container) so the menu, the control, and the browser stay in sync.
+   */
+  #syncFullscreenLabel(): void {
+    const item = this.#items.find((it) => it.kind === 'item' && it.id === 'fullscreen');
+    if (!item || item.kind !== 'item') return;
+    const inFs = this.#isFullscreen();
+    const label = inFs ? this.#locale.btnExitFullScreen : this.#locale.btnFullScreen;
+    item.el.innerHTML = `<span>${label}</span><kbd>F</kbd>`;
+  }
+
+  #fullscreenTarget(): HTMLElement | undefined {
+    // Match the element passed to MapLibre's FullscreenControl in
+    // mapml-viewer.ts (the viewer host) so the control and the menu
+    // agree on what "fullscreen" means. Fullscreening the host keeps
+    // the menu rendered (it's a sibling of the map container inside
+    // the shadow root).
+    return this.#viewer;
+  }
+
+  #isFullscreen(): boolean {
+    const target = this.#fullscreenTarget();
+    if (!target) return false;
+    return document.fullscreenElement === target;
   }
 
   #openAtPoint(x: number, y: number, byKeyboard: boolean): void {
@@ -202,6 +236,13 @@ export class ContextMenu {
     // Escape closes the menu from anywhere when it's open. Matches
     // MapML.js where Escape on the map keydown handler closes it.
     if (!this.#menu.hidden && e.key === 'Escape') {
+      e.preventDefault();
+      this.close();
+      return;
+    }
+
+    // ContextMenu / Shift+F10 toggle the menu — close when already open.
+    if (!this.#menu.hidden && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
       e.preventDefault();
       this.close();
       return;
@@ -356,12 +397,12 @@ export class ContextMenu {
   }
 
   #toggleFullscreen(): void {
-    const host = this.#viewer;
-    if (document.fullscreenElement === host) {
+    if (this.#isFullscreen()) {
       void document.exitFullscreen();
-    } else {
-      void host.requestFullscreen();
+      return;
     }
+    const target = this.#fullscreenTarget();
+    if (target) void target.requestFullscreen();
   }
 }
 

@@ -452,7 +452,10 @@ ${contextMenuCss}`;
       this.#renderer.addControl(this.#controls.reload, 'top-left');
     }
     if (!this.#controls.fullscreen) {
-      this.#controls.fullscreen = new maplibregl.FullscreenControl();
+      // Fullscreen the viewer host (not just the map container) so the
+      // shadow-DOM context menu, which is a sibling of the map container,
+      // remains rendered in fullscreen mode.
+      this.#controls.fullscreen = new maplibregl.FullscreenControl({ container: this });
       this.#renderer.addControl(this.#controls.fullscreen, 'top-left');
     }
 

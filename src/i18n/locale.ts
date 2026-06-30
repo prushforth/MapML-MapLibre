@@ -39,6 +39,7 @@ export interface Locale {
   cmViewSource: string;
   // Button labels reused in the menu
   btnFullScreen: string;
+  btnExitFullScreen: string;
   // Layer/extent submenus
   lmZoomToLayer: string;
   lmCopyLayer: string;
@@ -59,6 +60,7 @@ const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'cmPasteLayer',
   'cmViewSource',
   'btnFullScreen',
+  'btnExitFullScreen',
   'lmZoomToLayer',
   'lmCopyLayer',
   'lmZoomToExtent',

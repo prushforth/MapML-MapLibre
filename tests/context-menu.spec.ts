@@ -198,4 +198,191 @@ test.describe('ContextMenu', () => {
     );
     expect(focusedId).toBe('back');
   });
+
+  test('after move + Back to initial: Back+Reload disabled, Forward enabled (MapML.js parity)', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    const canvas = viewer.locator('canvas.maplibregl-canvas');
+    await canvas.waitFor();
+
+    await pushHistoryEntry(page, 10, 20, 4);
+
+    // Step back to the initial view. Match MapML.js: Back/Reload disabled,
+    // Forward stays enabled (you can re-do the move).
+    await viewer.evaluate(
+      (el) =>
+        new Promise<void>((r) => {
+          el.addEventListener('mapml:historychanged', () => r(), { once: true });
+          (el as unknown as { back(): void }).back();
+        })
+    );
+
+    await rightClickCanvas(page);
+    await expect(viewer.locator(ITEM('back'))).toBeDisabled();
+    await expect(viewer.locator(ITEM('reload'))).toBeDisabled();
+    await expect(viewer.locator(ITEM('forward'))).toBeEnabled();
+  });
+
+  test('Reload empties the ring: Back, Forward, and Reload all disabled afterward', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    const canvas = viewer.locator('canvas.maplibregl-canvas');
+    await canvas.waitFor();
+
+    await pushHistoryEntry(page, 10, 20, 4);
+    await pushHistoryEntry(page, 30, 40, 6);
+
+    // Reload resets history to [initial], index=0 — matches MapML.js reload().
+    await viewer.evaluate(
+      (el) =>
+        new Promise<void>((r) => {
+          el.addEventListener('mapml:historychanged', () => r(), { once: true });
+          (el as unknown as { reload(): void }).reload();
+        })
+    );
+
+    const state = await viewer.evaluate((el) => ({
+      idx: (el as unknown as { historyIndex: number }).historyIndex,
+      len: (el as unknown as { historyLength: number }).historyLength
+    }));
+    expect(state).toEqual({ idx: 0, len: 1 });
+
+    await rightClickCanvas(page);
+    await expect(viewer.locator(ITEM('back'))).toBeDisabled();
+    await expect(viewer.locator(ITEM('forward'))).toBeDisabled();
+    await expect(viewer.locator(ITEM('reload'))).toBeDisabled();
+  });
+
+  test('top-left Reload control disables when historyIndex returns to 0 (back-to-initial and after reload)', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    const canvas = viewer.locator('canvas.maplibregl-canvas');
+    const reloadBtn = viewer.locator('.mapml-reload-button button');
+    await canvas.waitFor();
+
+    await expect(reloadBtn).toBeDisabled();
+
+    await pushHistoryEntry(page, 10, 20, 4);
+    await expect(reloadBtn).toBeEnabled();
+
+    // Back to initial → reload control should re-disable, mirroring the menu item.
+    await viewer.evaluate(
+      (el) =>
+        new Promise<void>((r) => {
+          el.addEventListener('mapml:historychanged', () => r(), { once: true });
+          (el as unknown as { back(): void }).back();
+        })
+    );
+    await expect(reloadBtn).toBeDisabled();
+
+    // Re-do via Forward — reload re-enables, then after Reload it goes disabled again.
+    await viewer.evaluate(
+      (el) =>
+        new Promise<void>((r) => {
+          el.addEventListener('mapml:historychanged', () => r(), { once: true });
+          (el as unknown as { forward(): void }).forward();
+        })
+    );
+    await expect(reloadBtn).toBeEnabled();
+
+    await viewer.evaluate(
+      (el) =>
+        new Promise<void>((r) => {
+          el.addEventListener('mapml:historychanged', () => r(), { once: true });
+          (el as unknown as { reload(): void }).reload();
+        })
+    );
+    await expect(reloadBtn).toBeDisabled();
+  });
+
+  test('fullscreen menu label flips between "View fullscreen" and "Exit fullscreen" based on fullscreen state', async ({ page }) => {
+    // Mock the fullscreen API so the test is deterministic in headless mode.
+    await page.addInitScript(() => {
+      let current: Element | null = null;
+      const fire = (): void => {
+        document.dispatchEvent(new Event('fullscreenchange'));
+      };
+      Object.defineProperty(document, 'fullscreenElement', {
+        get: () => current,
+        configurable: true
+      } as PropertyDescriptor);
+      Element.prototype.requestFullscreen = function (this: Element): Promise<void> {
+        current = this;
+        fire();
+        return Promise.resolve();
+      };
+      document.exitFullscreen = function (): Promise<void> {
+        current = null;
+        fire();
+        return Promise.resolve();
+      };
+    });
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    const canvas = viewer.locator('canvas.maplibregl-canvas');
+    await canvas.waitFor();
+
+    await rightClickCanvas(page);
+    await expect(viewer.locator(`${ITEM('fullscreen')} span`)).toHaveText('View fullscreen');
+
+    // Click "View fullscreen" — the stubbed requestFullscreen sets state and fires the event.
+    await viewer.locator(ITEM('fullscreen')).click();
+    await expect(viewer.locator(MENU)).toBeHidden();
+
+    // Reopen and confirm the label has flipped.
+    await rightClickCanvas(page);
+    await expect(viewer.locator(`${ITEM('fullscreen')} span`)).toHaveText('Exit fullscreen');
+
+    // Activate again to exit — label flips back.
+    await viewer.locator(ITEM('fullscreen')).click();
+    await rightClickCanvas(page);
+    await expect(viewer.locator(`${ITEM('fullscreen')} span`)).toHaveText('View fullscreen');
+  });
+
+  test('menu-triggered fullscreen targets the viewer host so the FullscreenControl + shadow-DOM menu both stay in sync', async ({ page }) => {
+    // Capture which element is asked to go fullscreen by the menu.
+    await page.addInitScript(() => {
+      (window as unknown as { __fsTarget?: Element | null }).__fsTarget = null;
+      Element.prototype.requestFullscreen = function (this: Element): Promise<void> {
+        (window as unknown as { __fsTarget: Element }).__fsTarget = this;
+        return Promise.resolve();
+      };
+    });
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    const canvas = viewer.locator('canvas.maplibregl-canvas');
+    await canvas.waitFor();
+
+    await rightClickCanvas(page);
+    await viewer.locator(ITEM('fullscreen')).click();
+
+    const sameAsHost = await viewer.evaluate(
+      (el) => (window as unknown as { __fsTarget: Element | null }).__fsTarget === el
+    );
+    expect(sameAsHost).toBe(true);
+
+    // The fullscreen target must own the shadow root that contains the
+    // menu — that's what guarantees the menu renders once the browser
+    // enters fullscreen on that element.
+    const menuInsideTarget = await viewer.evaluate((el) => {
+      const menu = (el.shadowRoot as ShadowRoot).querySelector('.mapml-contextmenu');
+      if (!menu) return false;
+      const root = menu.getRootNode() as ShadowRoot;
+      return root instanceof ShadowRoot && root.host === el;
+    });
+    expect(menuInsideTarget).toBe(true);
+  });
+
+  test('Shift+F10 toggles the menu — second press closes it', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    const canvas = viewer.locator('canvas.maplibregl-canvas');
+    await canvas.waitFor();
+
+    await canvas.focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(viewer.locator(MENU)).toBeVisible();
+    await page.keyboard.press('Shift+F10');
+    await expect(viewer.locator(MENU)).toBeHidden();
+  });
 });

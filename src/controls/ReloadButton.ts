@@ -6,9 +6,12 @@ import type { MapmlViewer } from '../elements/mapml-viewer';
  * `ReloadButton` — MapML.js-style reload button.
  *
  * Visual contract: a single button in the top-left bearing the `↺` glyph
- * (matching MapML.js's `&#x021BA;`). Enabled when the owning viewer has
- * more than one entry in its history ring; clicking it rewinds the viewer
- * to its initial view via {@link MapmlViewer.reload}.
+ * (matching MapML.js's `&#x021BA;`). Enabled whenever the viewer's
+ * history ring is not parked at the initial entry (i.e. the user has
+ * moved at least once and not yet rewound back to the start). Matches
+ * MapML.js's rule of disabling Back/Reload together when `historyIndex`
+ * hits 0. Clicking rewinds via {@link MapmlViewer.reload}, which empties
+ * the ring back to the single initial entry.
  */
 export class ReloadButton implements IControl {
   #container: HTMLDivElement | undefined;
@@ -67,7 +70,7 @@ export class ReloadButton implements IControl {
 
   #updateDisabled(): void {
     if (!this.#button) return;
-    const enabled = this.#viewer.historyLength > 1;
+    const enabled = this.#viewer.historyIndex > 0;
     this.#button.disabled = !enabled;
     this.#button.setAttribute('aria-disabled', enabled ? 'false' : 'true');
   }
