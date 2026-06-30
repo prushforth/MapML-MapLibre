@@ -1,0 +1,223 @@
+{
+  "extName": {
+    "message": "MapML-tillägg",
+    "description": "Tilläggets namn."
+  },
+  "extDescription": {
+    "message": "Ett tillägg för mapml-viewer"
+  },
+
+  "cmBack": {
+    "message": "Bakåt"
+  },
+  "cmForward": {
+    "message": "Framåt"
+  },
+  "cmReload": {
+    "message": "Läs In Igen"
+  },
+  "cmToggleControls": {
+    "message": "Växla Kontroller"
+  },
+  "cmCopyCoords": {
+    "message": "Kopiera"
+  },
+  "cmToggleDebug": {
+    "message": "Växla Till Felsökningsläge"
+  },
+  "cmCopyMapML": {
+    "message": "Karta"
+  },
+  "cmCopyExtent": {
+    "message": "Omfattning"
+  },
+  "cmCopyLocation": {
+    "message": "Plats"
+  },
+  "cmPasteLayer": {
+    "message": "Klistra in"
+  },
+  "cmViewSource": {
+    "message": "Visa Kartkälla"
+  },
+  "lmZoomToLayer": {
+    "message": "Zooma Till Lager"
+  },
+  "lmCopyLayer": {
+    "message": "Kopiera Lager"
+  },
+  "lmLayerSettings": {
+    "message": "Lagerinställningar"
+  },
+  "lmRemoveLayer": {
+    "message": "Ta Bort Lager"
+  },
+  "lmZoomToExtent": {
+    "message": "Zooma Till Underlager"
+  },
+  "lmCopyExtent": {
+    "message": "Kopiera Underlager"
+  },
+  "lmExtentSettings": {
+    "message": "Inställningar För Underlager"
+  },
+  "lmRemoveExtent": {
+    "message": "Ta Bort Underlager"
+  },
+  "lmStyle": {
+    "message": "Stil"
+  },
+  "lcOpacity": {
+    "message": "Opacitet"
+  },
+  "btnZoomIn": {
+    "message": "Zooma in"
+  },
+  "btnZoomOut": {
+    "message": "Zooma ut"
+  },
+  "btnSearch": {
+    "message": "Sök"
+  },
+  "btnSearchClose": {
+    "message": "Stäng sökning"
+  },
+  "searchPlaceholder": {
+    "message": "Sök\u2026"
+  },
+  "searchResultWithNoName": {
+    "message": "Namnlös"
+  },
+  "btnAttribution": {
+    "message": "Tilldelning av kartdata"
+  },
+  "btnFullScreen": {
+    "message": "Visa i helskärm"
+  },
+  "btnExitFullScreen": {
+    "message": "Avsluta fullskärmsläge"
+  },
+  "btnLocTrackOn": {
+    "message": "Visa min plats - platsspårning på"
+  },
+  "btnMyLocTrackOn": {
+    "message": "Min nuvarande plats, visas på kartan"
+  },
+  "btnLocTrackOff": {
+    "message": "Visa min plats - platsspårning av"
+  },
+  "btnMyLastKnownLocTrackOn": {
+    "message": "Min senast kända plats, visas på kartan"
+  },
+  "btnLocTrackLastKnown": {
+    "message": "Visa min plats - senast kända plats visas"
+  },
+  "amZoom": {
+    "message": "Zoomnivå"
+  },
+  "amColumn": {
+    "message": "Kolumn"
+  },
+  "amRow": {
+    "message": "Rad"
+  },
+  "amMaxZoom": {
+    "message": "Vid maximal zoomnivå är inzoomning inaktiverad"
+  },
+  "amMinZoom": {
+    "message": "Vid minimal zoomnivå är utzoomning inaktiverad"
+  },
+  "amZoomedOut": {
+    "message": "Zoomad utanför gränserna, återgår till"
+  },
+  "amDraggedOut": {
+    "message": "Drog utanför gränserna, återgår till"
+  },
+  "amEastBound": {
+    "message": "Nått östra gränsen, panorering österut inaktiverad"
+  },
+  "amWestBound": {
+    "message": "Nått västra gränsen, panorering västerut inaktiverad"
+  },
+  "amNorthBound": {
+    "message": "Nått norra gränsen, panorering norrut inaktiverad"
+  },
+  "amSouthBound": {
+    "message": "Nått södra gränsen, panorering söderut inaktiverad"
+  },
+  "btnFocusMap": {
+    "message": "Fokuskarta"
+  },
+  "btnFocusControls": {
+    "message": "Fokuskontroller"
+  },
+  "btnPrevFeature": {
+    "message": "Föregående Funktion"
+  },
+  "btnNextFeature": {
+    "message": "Nästa Funktion"
+  },
+  "kbdShortcuts": {
+    "message": "Kortkommandon"
+  },
+  "kbdMovement": {
+    "message": "Rörelsekommandon"
+  },
+  "kbdFeature": {
+    "message": "Navigationskommandon för geografiska objekt"
+  },
+  "kbdPanUp": {
+    "message": "Panorera upp"
+  },
+  "kbdPanDown": {
+    "message": "Panorera ner"
+  },
+  "kbdPanLeft": {
+    "message": "Panorera vänster"
+  },
+  "kbdPanRight": {
+    "message": "Panorera höger"
+  },
+  "kbdPanIncrement": {
+    "message": "Öka panorering"
+  },
+  "kbdZoom": {
+    "message": "Zooma in/ut 3 nivåer"
+  },
+  "kbdFocusMap": {
+    "message": "Fokusera på kartan"
+  },
+  "kbdFocusControls": {
+    "message": "Fokusera på kontroller"
+  },
+  "kbdPrevFeature": {
+    "message": "Föregående geografiskt objekt"
+  },
+  "kbdNextFeature": {
+    "message": "Nästa geografiskt objekt"
+  },
+  "dfLayer": {
+    "message": "Lager"
+  },
+  "dfExtent": {
+    "message": "Underlager"
+  },
+  "dfPastedLayer": {
+    "message": "Klistrat lager"
+  },
+  "dfFeatureCaption": {
+    "message": "Geografiskt objekt"
+  },
+  "popupZoom": {
+    "message": "Zooma hit"
+  },
+  "popupPropName": {
+    "message": "Egenskapsnamn"
+  },
+  "popupPropValue": {
+    "message": "Egenskapsvärde"
+  },
+  "fIndexNoFeatures": {
+    "message": "Inget geografiskt objekt hittades"
+  }
+}

@@ -9,6 +9,9 @@ import { LayerControl } from '../controls/LayerControl';
 import { layerControlCss } from '../controls/layerControl.css';
 import { ReloadButton } from '../controls/ReloadButton';
 import { reloadButtonCss } from '../controls/reloadButton.css';
+import { ContextMenu } from '../controls/ContextMenu';
+import { contextMenuCss } from '../controls/contextMenu.css';
+import { type Locale, pickLocale } from '../i18n/locale';
 import type { MapLayer } from './map-layer';
 import type { MapMeta } from './map-meta';
 
@@ -74,7 +77,8 @@ export class MapmlViewer extends HTMLElement {
 :host { display: block; position: relative; width: 100%; height: 100%; }
 .container { position: absolute; inset: 0; }
 ${layerControlCss}
-${reloadButtonCss}`;
+${reloadButtonCss}
+${contextMenuCss}`;
     root.appendChild(style);
 
     this.#container = document.createElement('div');
@@ -155,6 +159,15 @@ ${reloadButtonCss}`;
   /** Resolves once the underlying MapLibre map has finished loading. */
   whenReady(): Promise<void> {
     return this.#renderer.whenReady();
+  }
+
+  /**
+   * Active locale for UI strings (context menu, control labels). Resolved
+   * from `navigator.language` against the bundled MapML locale set
+   * (`en`/`fr`/`ja`/`sv`/`uk`), falling back to English.
+   */
+  get locale(): Locale {
+    return pickLocale(typeof navigator !== 'undefined' ? navigator.language : null);
   }
 
   /** Reflected projection — value is one of {@link MapmlProjection}. */
@@ -491,12 +504,22 @@ ${reloadButtonCss}`;
       });
       this.#renderer.addControl(this.#controls.geolocate, 'bottom-right');
     }
+
+    // Context menu — not a MapLibre IControl; mounted in the shadow root.
+    if (!this.#controls.contextMenu) {
+      this.#controls.contextMenu = new ContextMenu(this, this.shadowRoot!, this.locale);
+    }
   }
 
   #uninstallControls(): void {
     for (const key of Object.keys(this.#controls) as (keyof ControlsBag)[]) {
       const ctrl = this.#controls[key];
-      if (ctrl) this.#renderer.removeControl(ctrl);
+      if (!ctrl) continue;
+      if (key === 'contextMenu') {
+        (ctrl as ContextMenu).destroy();
+      } else {
+        this.#renderer.removeControl(ctrl as maplibregl.IControl);
+      }
       delete this.#controls[key];
     }
   }
@@ -510,6 +533,7 @@ interface ControlsBag {
   scale?: maplibregl.ScaleControl;
   geolocate?: maplibregl.GeolocateControl;
   attribution?: maplibregl.AttributionControl;
+  contextMenu?: ContextMenu;
 }
 
 interface HistoryEntry {
