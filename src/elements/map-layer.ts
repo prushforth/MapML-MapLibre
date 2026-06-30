@@ -1,0 +1,349 @@
+import {
+  parseExtentMeta,
+  parseZoomMeta,
+  type GcrsExtentMeta,
+  type ZoomMeta
+} from '../core/mapMeta';
+import type { MapExtent } from './map-extent';
+import type { MapMeta } from './map-meta';
+import type { MapmlViewer } from './mapml-viewer';
+import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
+
+/**
+ * Simple-shape extent surface for `<map-layer>`. Both fields may be
+ * `null` independently (e.g. the author may declare only a zoom range
+ * without a bbox). When both would be `null`, {@link MapLayer.extent}
+ * returns `null` rather than an empty object.
+ *
+ * The MapML.js rich shape with `{ topLeft: { pcrs, gcrs, tilematrix,
+ * tcrs }, bottomRight: …, projection }` lands once `src/core/crs.ts`
+ * is wired in.
+ */
+export interface LayerExtent {
+  /** GCRS bbox; `null` when no `<map-meta name="extent">` is present. */
+  bounds: { southWest: [number, number]; northEast: [number, number] } | null;
+  /** Zoom range; `null` when no `<map-meta name="zoom">` is present. */
+  zoom: { min: number; max: number } | null;
+}
+
+/**
+ * `<map-layer>` — author-visible toggleable layer in the map.
+ *
+ * Acts as a logical grouping for `<map-extent>` children (and, later,
+ * `<map-style>`, `<map-meta>`, …). Visibility of any renderer layers
+ * registered by descendant `<map-link>` elements follows
+ * `checked && !hidden` on this element ANDed with the same on the
+ * owning `<map-extent>`.
+ *
+ * The `<mapml-viewer controls>` LayerControl reads the `label` attribute
+ * and the `checked` state, and toggles `checked` when the user clicks.
+ */
+export class MapLayer extends HTMLElement {
+  static readonly observedAttributes = ['checked', 'label', 'hidden'] as const;
+
+  /** Child ids registered without going through a `<map-extent>` (rare; legacy path). */
+  #directChildIds = new Set<string>();
+  #opacity = 1;
+  /**
+   * Cached at connect-time. Once `disconnectedCallback` runs the element
+   * is already detached from the DOM, so `this.closest('mapml-viewer')`
+   * returns `null` — we'd otherwise silently fail to unregister.
+   */
+  #owningViewer: MapmlViewer | null = null;
+
+  get viewer(): MapmlViewer | null {
+    return this.#owningViewer ?? (this.closest('mapml-viewer') as MapmlViewer | null);
+  }
+
+  get checked(): boolean {
+    return this.hasAttribute('checked');
+  }
+
+  set checked(value: boolean) {
+    if (value) this.setAttribute('checked', '');
+    else this.removeAttribute('checked');
+  }
+
+  get label(): string {
+    return this.getAttribute('label') ?? 'Layer';
+  }
+
+  /**
+   * Parsed `<map-meta name="extent">` content as a GCRS bbox + optional
+   * pinned zoom, or `null` when no such direct-child meta exists.
+   *
+   * Looks only at *direct-child* `<map-meta>` of this layer, never the
+   * viewer's nor a `<map-extent>`'s. PCRS-flavoured content is reported
+   * as a warning and ignored — see `parseExtentMeta`.
+   */
+  get extentMeta(): GcrsExtentMeta | null {
+    const m = this.querySelector(
+      ':scope > map-meta[name="extent"]'
+    ) as MapMeta | null;
+    if (m === null) return null;
+    return parseExtentMeta(m.content);
+  }
+
+  /**
+   * Parsed `<map-meta name="zoom">` content (`{ min, max }`), or `null`
+   * when absent / malformed. Used by descendant `<map-link rel="tile">`
+   * to constrain the renderer source's `minzoom` / `maxzoom`.
+   */
+  get zoomMeta(): ZoomMeta | null {
+    const m = this.querySelector(
+      ':scope > map-meta[name="zoom"]'
+    ) as MapMeta | null;
+    if (m === null) return null;
+    return parseZoomMeta(m.content);
+  }
+
+  /**
+   * Combined view of `<map-meta name="extent">` and `<map-meta name="zoom">`
+   * for this layer. Returns the *simple-shape* extent — a GCRS bbox plus
+   * a zoom range. The full MapML.js `{ topLeft: { pcrs, gcrs, tilematrix,
+   * tcrs }, … }` object will land once `proj4` + the CRS axis tables are
+   * wired in (see TODO.md / tests-migration.md).
+   *
+   * Returns `null` only when both `<map-meta>` children are absent or
+   * malformed; otherwise returns a `LayerExtent` with the populated
+   * fields (the missing field will be `null`).
+   */
+  get extent(): LayerExtent | null {
+    const extentMeta = this.extentMeta;
+    const zoom = this.zoomMeta;
+    if (extentMeta === null && zoom === null) return null;
+    return {
+      bounds:
+        extentMeta !== null
+          ? { southWest: extentMeta.southWest, northEast: extentMeta.northEast }
+          : null,
+      zoom
+    };
+  }
+
+  get opacity(): number {
+    return this.#opacity;
+  }
+
+  /**
+   * Set opacity (0..1) for every renderer layer registered under this
+   * `<map-layer>`. Internally fans out to each `<map-extent>` child via
+   * its own `setOpacity`, plus any layer-direct ids.
+   */
+  setOpacity(value: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
+    this.#opacity = clamped;
+    for (const ext of this.#extents()) {
+      ext.setOpacity(clamped);
+    }
+    const renderer = this.viewer?.renderer;
+    if (renderer) {
+      for (const id of this.#directChildIds) {
+        renderer.setLayerOpacity(id, clamped);
+      }
+    }
+  }
+
+  /** Visibility considering only this layer's own state. */
+  get effectivelyVisible(): boolean {
+    return this.checked && !this.hasAttribute('hidden');
+  }
+
+  /**
+   * Tracked so that visibility propagation reaches links that are
+   * direct children (no `<map-extent>` ancestor). `<map-extent>` also
+   * calls this so the LayerControl knows the layer is non-empty.
+   */
+  registerChildLayer(id: string): void {
+    this.#directChildIds.add(id);
+  }
+
+  unregisterChildLayer(id: string): void {
+    this.#directChildIds.delete(id);
+  }
+
+  /** True if any extent has at least one registered renderer layer. */
+  get hasRenderableContent(): boolean {
+    if (this.#directChildIds.size > 0) return true;
+    for (const ext of this.#extents()) {
+      if ((ext as MapExtentWithCount).childLayerCount > 0) return true;
+    }
+    return false;
+  }
+
+  connectedCallback(): void {
+    this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
+    this.#owningViewer?.registerLayer(this);
+  }
+
+  disconnectedCallback(): void {
+    this.#owningViewer?.unregisterLayer(this);
+    this.#owningViewer = null;
+  }
+
+  attributeChangedCallback(name: string): void {
+    if (name === 'checked' || name === 'hidden') {
+      const renderer = this.viewer?.renderer;
+      if (renderer) {
+        // Fan out per extent: extent owns the precise per-id list.
+        for (const ext of this.#extents()) {
+          ext.refreshVisibility();
+        }
+        // And any layer-direct ids (no extent ancestor).
+        for (const id of this.#directChildIds) {
+          renderer.setLayerVisibility(id, this.effectivelyVisible);
+        }
+      }
+      // Deliberately do NOT notify the layer control. The checkbox in
+      // the control panel already reflects the user's click; rebuilding
+      // would discard the panel's expanded-settings state, focus, and
+      // in-progress opacity drags. Authors who mutate `checked`/`hidden`
+      // programmatically should not expect the control to re-sync until
+      // we add a more granular update path.
+    } else if (name === 'label') {
+      this.viewer?.notifyLayersChanged();
+    }
+  }
+
+  *#extents(): IterableIterator<MapExtent & MapExtentWithCount> {
+    for (const child of this.children) {
+      if (child.tagName.toLowerCase() === 'map-extent') {
+        yield child as MapExtent & MapExtentWithCount;
+      }
+    }
+  }
+
+  /**
+   * Build the MapML.js-style layer-control fieldset for this `<map-layer>`.
+   * Mirrors the DOM shape produced by `createLayerControlForLayer.js`:
+   *
+   *   fieldset.mapml-layer-item
+   *     div.mapml-layer-item-properties
+   *       label.mapml-layer-item-toggle  →  checkbox + span.mapml-layer-item-name
+   *       div.mapml-layer-item-controls  →  remove button + settings button
+   *     div.mapml-layer-item-settings (hidden)
+   *       details.mapml-layer-item-opacity.mapml-control-layers
+   *         summary + range input
+   *       fieldset.mapml-layer-grouped-extents
+   *         (each <map-extent>.getLayerControlHTML())
+   */
+  getLayerControlHTML(): HTMLFieldSetElement {
+    const fieldset = document.createElement('fieldset');
+    fieldset.className = 'mapml-layer-item';
+    fieldset.setAttribute('aria-grabbed', 'false');
+
+    const properties = document.createElement('div');
+    properties.className = 'mapml-layer-item-properties';
+    fieldset.appendChild(properties);
+
+    const settings = document.createElement('div');
+    settings.className = 'mapml-layer-item-settings';
+    settings.hidden = true;
+    fieldset.appendChild(settings);
+
+    // Toggle: checkbox + name
+    const toggleLabel = document.createElement('label');
+    toggleLabel.className = 'mapml-layer-item-toggle';
+    properties.appendChild(toggleLabel);
+
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'leaflet-control-layers-selector';
+    checkbox.checked = this.checked;
+    checkbox.addEventListener('change', () => {
+      this.checked = checkbox.checked;
+    });
+    toggleLabel.appendChild(checkbox);
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'mapml-layer-item-name';
+    const nameId = `mapml-layer-item-name-${nextControlId()}`;
+    nameSpan.id = nameId;
+    nameSpan.textContent = this.label;
+    fieldset.setAttribute('aria-labelledby', nameId);
+    toggleLabel.appendChild(nameSpan);
+
+    // Controls: remove + settings buttons
+    const controls = document.createElement('div');
+    controls.className = 'mapml-layer-item-controls';
+    properties.appendChild(controls);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'mapml-layer-item-remove-control mapml-button';
+    removeBtn.title = 'Remove layer';
+    removeBtn.innerHTML = "<span aria-hidden='true'>&#10005;</span>";
+    removeBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.remove();
+    });
+    controls.appendChild(removeBtn);
+
+    const settingsBtn = document.createElement('button');
+    settingsBtn.type = 'button';
+    settingsBtn.className = 'mapml-layer-item-settings-control mapml-button';
+    settingsBtn.title = 'Layer settings';
+    settingsBtn.setAttribute('aria-expanded', 'false');
+    const settingsIconHost = document.createElement('span');
+    settingsIconHost.className = 'mapml-button-icon';
+    settingsIconHost.setAttribute('aria-hidden', 'true');
+    settingsIconHost.appendChild(settingsGearSvg());
+    settingsBtn.appendChild(settingsIconHost);
+    settingsBtn.addEventListener('click', () => {
+      const willOpen = settings.hidden;
+      settings.hidden = !willOpen;
+      settingsBtn.setAttribute('aria-expanded', String(willOpen));
+    });
+    controls.appendChild(settingsBtn);
+
+    // Opacity control
+    const opacityDetails = document.createElement('details');
+    opacityDetails.className = 'mapml-layer-item-opacity mapml-control-layers';
+    settings.appendChild(opacityDetails);
+
+    const opacitySummary = document.createElement('summary');
+    opacitySummary.textContent = 'Opacity';
+    const summaryId = `mapml-layer-item-opacity-${nextControlId()}`;
+    opacitySummary.id = summaryId;
+    opacityDetails.appendChild(opacitySummary);
+
+    const opacitySlider = document.createElement('input');
+    opacitySlider.type = 'range';
+    opacitySlider.min = '0';
+    opacitySlider.max = '1';
+    opacitySlider.step = '0.1';
+    opacitySlider.value = String(this.#opacity);
+    opacitySlider.setAttribute('aria-labelledby', summaryId);
+    opacitySlider.addEventListener('input', () => {
+      this.setOpacity(Number(opacitySlider.value));
+    });
+    opacityDetails.appendChild(opacitySlider);
+
+    // Grouped extents (sublayers) fieldset
+    const extentsFieldset = document.createElement('fieldset');
+    extentsFieldset.className = 'mapml-layer-grouped-extents';
+    extentsFieldset.setAttribute('aria-label', 'Sublayers');
+
+    let visibleExtentCount = 0;
+    for (const ext of this.#extents()) {
+      if (ext.hasAttribute('hidden')) continue;
+      extentsFieldset.appendChild(ext.getLayerControlHTML());
+      visibleExtentCount += 1;
+    }
+    if (visibleExtentCount === 0) {
+      extentsFieldset.setAttribute('hidden', '');
+    }
+    settings.appendChild(extentsFieldset);
+
+    return fieldset;
+  }
+}
+
+/** Structural view of MapExtent for visibility fan-out without an import cycle. */
+interface MapExtentWithCount {
+  refreshVisibility(): void;
+  readonly childLayerCount: number;
+}
+
+

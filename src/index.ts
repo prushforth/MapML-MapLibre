@@ -1,0 +1,44 @@
+import { MapmlViewer } from './elements/mapml-viewer';
+import { MapLayer } from './elements/map-layer';
+import { MapExtent } from './elements/map-extent';
+import { MapInput } from './elements/map-input';
+import { MapLink } from './elements/map-link';
+import { MapMeta } from './elements/map-meta';
+
+export { MapmlViewer, MapLayer, MapExtent, MapInput, MapLink, MapMeta };
+export type { LayerExtent } from './elements/map-layer';
+export type { MapmlProjection, UnsupportedMapmlProjection } from './core/projection';
+export {
+  MAPML_PROJECTIONS,
+  MAPML_RENDERER_UNSUPPORTED_PROJECTIONS,
+  isMapmlProjection,
+  isUnsupportedMapmlProjection
+} from './core/projection';
+export type {
+  MapRenderer,
+  RendererInitOptions,
+  RasterTileLayerOptions
+} from './renderer/MapRenderer';
+export { MapLibreRenderer } from './renderer/MapLibreRenderer';
+export type { MapInputDef, TemplateEvaluationResult } from './core/template';
+export { evaluateTileTemplate } from './core/template';
+export type { GcrsExtentMeta, MapMetaName, ZoomMeta } from './core/mapMeta';
+export {
+  MAP_META_NAMES,
+  isMapMetaName,
+  parseExtentMeta,
+  parseMetaContent,
+  parseZoomMeta
+} from './core/mapMeta';
+
+if (typeof customElements !== 'undefined') {
+  const define = (name: string, ctor: CustomElementConstructor): void => {
+    if (!customElements.get(name)) customElements.define(name, ctor);
+  };
+  define('mapml-viewer', MapmlViewer);
+  define('map-layer', MapLayer);
+  define('map-extent', MapExtent);
+  define('map-input', MapInput);
+  define('map-link', MapLink);
+  define('map-meta', MapMeta);
+}

@@ -1,0 +1,163 @@
+import { evaluateTileTemplate } from '../core/template';
+import type { MapExtent } from './map-extent';
+import type { MapLayer } from './map-layer';
+import type { MapmlViewer } from './mapml-viewer';
+
+let nextLinkId = 0;
+
+const RASTER_IMAGE_TYPES = /^image\/(png|jpeg|jpg|webp|gif|avif)$/i;
+
+/**
+ * `<map-link>` — minimal skeleton.
+ *
+ * Initial scope: `rel="tile" type="image/*"` inside a `<map-extent>` whose
+ * sibling `<map-input>` elements declare the variables referenced by `tref`.
+ * The URL template engine rewrites the author-chosen variable names to
+ * MapLibre-native `{x}/{y}/{z}` tokens for the OSMTILE / Web Mercator case.
+ *
+ * Other `rel` values (`features`, `image`, `query`, `style`, `alternate`,
+ * `self`, `license`, `stylesheet`, …) are recognised but currently no-ops.
+ */
+export class MapLink extends HTMLElement {
+  static readonly observedAttributes = ['rel', 'tref', 'type', 'tms', 'disabled'] as const;
+
+  #registeredId: string | undefined;
+  #connected = false;
+  /**
+   * Captured at connect-time. By the time `disconnectedCallback` runs the
+   * link is already detached from its ancestor chain, so `closest()` would
+   * return `null` and we'd leak the renderer layer.
+   */
+  #owningViewer: MapmlViewer | null = null;
+  #owningExtent: MapExtent | null = null;
+
+  get rel(): string {
+    return (this.getAttribute('rel') ?? '').toLowerCase();
+  }
+
+  get tref(): string {
+    return this.getAttribute('tref') ?? '';
+  }
+
+  get type(): string {
+    return this.getAttribute('type') ?? '';
+  }
+
+  get tms(): boolean {
+    return this.hasAttribute('tms');
+  }
+
+  get disabled(): boolean {
+    return this.hasAttribute('disabled');
+  }
+
+  get viewer(): MapmlViewer | null {
+    return this.#owningViewer ?? (this.closest('mapml-viewer') as MapmlViewer | null);
+  }
+
+  get parentExtent(): MapExtent | null {
+    return this.#owningExtent ?? (this.closest('map-extent') as MapExtent | null);
+  }
+
+  get parentLayer(): MapLayer | null {
+    return this.closest('map-layer') as MapLayer | null;
+  }
+
+  connectedCallback(): void {
+    this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
+    this.#owningExtent = this.closest('map-extent') as MapExtent | null;
+    this.#connected = true;
+    void this.#apply();
+  }
+
+  disconnectedCallback(): void {
+    this.#connected = false;
+    this.#teardown();
+    this.#owningViewer = null;
+    this.#owningExtent = null;
+  }
+
+  attributeChangedCallback(): void {
+    if (!this.#connected) return;
+    // Simplest correct strategy: tear down and re-register.
+    this.#teardown();
+    void this.#apply();
+  }
+
+  async #apply(): Promise<void> {
+    if (this.disabled) return;
+    const viewer = this.viewer;
+    if (!viewer) return;
+
+    if (this.rel !== 'tile') {
+      // Other rel values are not yet supported by this renderer skeleton.
+      return;
+    }
+
+    if (!RASTER_IMAGE_TYPES.test(this.type)) {
+      console.warn(
+        `<map-link rel="tile">: unsupported type ${JSON.stringify(this.type)}; ` +
+          'only raster image types are implemented so far.'
+      );
+      return;
+    }
+
+    const tref = this.tref;
+    if (!tref) {
+      console.warn('<map-link rel="tile"> missing `tref` attribute; ignoring.');
+      return;
+    }
+
+    const extent = this.parentExtent;
+    if (!extent) {
+      console.warn(
+        '<map-link rel="tile"> must be inside a <map-extent> with matching <map-input> children. Ignoring.'
+      );
+      return;
+    }
+
+    const result = evaluateTileTemplate(tref, extent.getInputs(), extent.units);
+    if (result.kind === 'error') {
+      console.warn(`<map-link rel="tile">: ${result.reason}`);
+      return;
+    }
+
+    await viewer.whenReady();
+    if (!this.#connected) return;
+
+    const id = `map-link-${++nextLinkId}`;
+    const attribution = this.#extractAttribution();
+    const zoomMeta = this.parentLayer?.zoomMeta;
+    viewer.renderer.addRasterTileLayer({
+      id,
+      tiles: [result.url],
+      scheme: this.tms ? 'tms' : 'xyz',
+      visible: extent.effectivelyVisible,
+      ...(attribution !== undefined ? { attribution } : {}),
+      ...(zoomMeta !== null && zoomMeta !== undefined
+        ? { minzoom: zoomMeta.min, maxzoom: zoomMeta.max }
+        : {})
+    });
+
+    this.#registeredId = id;
+    extent.registerChildLayer(id);
+  }
+
+  #teardown(): void {
+    if (!this.#registeredId) return;
+    const id = this.#registeredId;
+    this.#registeredId = undefined;
+    this.viewer?.renderer.removeLayer(id);
+    this.parentExtent?.unregisterChildLayer(id);
+  }
+
+  /** Pull an attribution string from this link, its extent, or its layer. */
+  #extractAttribution(): string | undefined {
+    return (
+      this.getAttribute('attribution') ??
+      this.parentExtent?.getAttribute('attribution') ??
+      this.parentLayer?.getAttribute('attribution') ??
+      undefined
+    );
+  }
+}

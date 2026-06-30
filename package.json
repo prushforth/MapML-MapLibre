@@ -1,0 +1,43 @@
+{
+  "name": "@mapml/maplibre",
+  "version": "0.0.0",
+  "private": true,
+  "description": "MapML custom elements polyfill rendered with MapLibre GL JS",
+  "type": "module",
+  "main": "./dist/mapml-maplibre.js",
+  "module": "./dist/mapml-maplibre.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/mapml-maplibre.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "maplibre-gl": "^5.0.0",
+    "pmtiles": "^3.0.0",
+    "proj4": "^2.11.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.1",
+    "@types/node": "^26.0.1",
+    "@types/proj4": "^2.5.5",
+    "typescript": "^5.5.0",
+    "vite": "^5.4.0",
+    "vitest": "^4.1.9"
+  },
+  "license": "MIT"
+}

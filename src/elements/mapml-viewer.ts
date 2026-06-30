@@ -1,0 +1,504 @@
+import maplibregl from 'maplibre-gl';
+import maplibreCss from 'maplibre-gl/dist/maplibre-gl.css?inline';
+
+import { parseExtentMeta, parseZoomMeta, type GcrsExtentMeta, type ZoomMeta } from '../core/mapMeta';
+import { isMapmlProjection, isUnsupportedMapmlProjection, type MapmlProjection } from '../core/projection';
+import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
+import type { RendererInitOptions } from '../renderer/MapRenderer';
+import { LayerControl } from '../controls/LayerControl';
+import { layerControlCss } from '../controls/layerControl.css';
+import { ReloadButton } from '../controls/ReloadButton';
+import { reloadButtonCss } from '../controls/reloadButton.css';
+import type { MapLayer } from './map-layer';
+import type { MapMeta } from './map-meta';
+
+/**
+ * `<mapml-viewer>` — top-level MapML map element.
+ *
+ * Wires the element shell to a {@link MapLibreRenderer} and, when the
+ * `controls` attribute is set, installs the MapML.js-style control suite:
+ *
+ *   top-left:    Zoom (`maplibregl.NavigationControl`), Reload, Fullscreen
+ *   top-right:   LayerControl
+ *   bottom-left: Scale
+ *   bottom-right: Geolocate, Attribution (compact)
+ *
+ * `<map-layer>` children register themselves with this viewer so the
+ * LayerControl can list them; changes are broadcast via the
+ * `mapml:layerschanged` event.
+ *
+ * The viewer also maintains a bounded "history ring" of past views (one
+ * entry per `moveend`, capped at {@link MapmlViewer.HISTORY_LIMIT}). The
+ * ring drives the {@link ReloadButton}: it's enabled whenever the ring
+ * has more than one entry, and clicking it calls {@link MapmlViewer.reload}
+ * to rewind to the initial entry. Structural changes to the ring are
+ * broadcast via `mapml:historychanged`.
+ */
+export class MapmlViewer extends HTMLElement {
+  static readonly observedAttributes = [
+    'lat',
+    'lon',
+    'zoom',
+    'projection',
+    'controls',
+    'width',
+    'height'
+  ] as const;
+
+  static readonly HISTORY_LIMIT = 64;
+
+  #renderer = new MapLibreRenderer();
+  #container: HTMLDivElement;
+  #connected = false;
+  #layers: MapLayer[] = [];
+  #controls: ControlsBag = {};
+
+  #history: HistoryEntry[] = [];
+  #historyIndex = -1;
+  /**
+   * Counter of upcoming `moveend` events to skip when recording history.
+   * Set by {@link MapmlViewer.reload}/{@link MapmlViewer.back}/{@link MapmlViewer.forward}
+   * so the resulting moveend doesn't push a duplicate history entry.
+   */
+  #traversalCall = 0;
+
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode: 'open' });
+
+    const style = document.createElement('style');
+    style.textContent = `${maplibreCss}
+:host { display: block; position: relative; width: 100%; height: 100%; }
+.container { position: absolute; inset: 0; }
+${layerControlCss}
+${reloadButtonCss}`;
+    root.appendChild(style);
+
+    this.#container = document.createElement('div');
+    this.#container.className = 'container';
+    root.appendChild(this.#container);
+  }
+
+  connectedCallback(): void {
+    if (this.#connected) return;
+    this.#connected = true;
+
+    const projAttr = this.getAttribute('projection');
+    if (projAttr !== null) this.#warnIfBadProjection(projAttr);
+    const projection: MapmlProjection =
+      projAttr !== null && isMapmlProjection(projAttr) ? projAttr : 'OSMTILE';
+
+    const initOptions: RendererInitOptions = {
+      container: this.#container,
+      projection,
+      center: [
+        Number(this.getAttribute('lon') ?? 0),
+        Number(this.getAttribute('lat') ?? 0)
+      ],
+      zoom: Number(this.getAttribute('zoom') ?? 0)
+    };
+    // Honour viewer-level <map-meta name="zoom" content="min=…,max=…">
+    // as the renderer's zoom bounds. Layer-level meta is handled
+    // separately once the layer extent infrastructure lands.
+    const zoomMeta = this.#findViewerZoomMeta();
+    if (zoomMeta !== null) {
+      initOptions.minZoom = zoomMeta.min;
+      initOptions.maxZoom = zoomMeta.max;
+    }
+
+    this.#renderer.init(initOptions);
+
+    // Reflect any pre-existing width/height attributes onto the host.
+    this.#applySizeAttribute('width');
+    this.#applySizeAttribute('height');
+
+    void this.#initialView();
+
+    if (this.hasAttribute('controls')) {
+      void this.#installControls();
+    }
+  }
+
+  disconnectedCallback(): void {
+    this.#uninstallControls();
+    this.#renderer.destroy();
+    this.#history = [];
+    this.#historyIndex = -1;
+    this.#traversalCall = 0;
+    this.#connected = false;
+  }
+
+  attributeChangedCallback(name: string, _oldValue: string | null, newValue: string | null): void {
+    if (!this.#connected) return;
+    if (name === 'controls') {
+      if (newValue !== null) {
+        void this.#installControls();
+      } else {
+        this.#uninstallControls();
+      }
+    } else if (name === 'projection') {
+      if (newValue !== null) this.#warnIfBadProjection(newValue);
+      // Live projection switching is not supported in v1; the warning is
+      // the only behaviour.
+    } else if (name === 'width' || name === 'height') {
+      this.#applySizeAttribute(name);
+    }
+  }
+
+  get renderer(): MapLibreRenderer {
+    return this.#renderer;
+  }
+
+  /** Resolves once the underlying MapLibre map has finished loading. */
+  whenReady(): Promise<void> {
+    return this.#renderer.whenReady();
+  }
+
+  /** Reflected projection — value is one of {@link MapmlProjection}. */
+  get projection(): MapmlProjection {
+    const a = this.getAttribute('projection');
+    return a !== null && isMapmlProjection(a) ? a : 'OSMTILE';
+  }
+  set projection(value: string) {
+    this.setAttribute('projection', value);
+  }
+
+  /**
+   * Numeric width attribute, in CSS pixels. Returns the host's current
+   * client width when no `width` attribute is set, matching the MapML.js
+   * semantics.
+   */
+  get width(): number {
+    const a = this.getAttribute('width');
+    return a !== null ? Number(a) : this.clientWidth;
+  }
+  set width(value: number) {
+    this.setAttribute('width', String(value));
+  }
+
+  /** Numeric height attribute, in CSS pixels. */
+  get height(): number {
+    const a = this.getAttribute('height');
+    return a !== null ? Number(a) : this.clientHeight;
+  }
+  set height(value: number) {
+    this.setAttribute('height', String(value));
+  }
+
+  /** Pan + zoom to the given geographic location and zoom level. */
+  zoomTo(lat: number, lon: number, zoom: number): void {
+    const map = this.#renderer.map;
+    if (!map) return;
+    map.jumpTo({ center: [lon, lat], zoom });
+  }
+
+  #applySizeAttribute(name: 'width' | 'height'): void {
+    const value = this.getAttribute(name);
+    if (value === null || value === '') {
+      this.style.removeProperty(name);
+    } else {
+      this.style[name] = `${Number(value)}px`;
+    }
+    // Tell MapLibre the container changed size so the canvas resizes.
+    this.#renderer.map?.resize();
+  }
+
+  /**
+   * Emit a console warning for `projection` values that the renderer cannot
+   * use. Distinguishes the two failure modes:
+   *   - **Unsupported**: a name that is defined by MapML but unavailable on
+   *     MapLibre (`WGS84`, `CBMTILE`, `APSTILE`).
+   *   - **Undefined**: any other unknown string.
+   * In both cases the viewer falls back to `OSMTILE`.
+   */
+  #warnIfBadProjection(value: string): void {
+    if (isMapmlProjection(value)) return;
+    if (isUnsupportedMapmlProjection(value)) {
+      console.warn(
+        `MapML projection "${value}" is not supported by the MapLibre renderer; ` +
+          `falling back to OSMTILE. Provide a <map-link rel="alternate" ` +
+          `projection="OSMTILE" href="…"> for a Mercator equivalent.`
+      );
+    } else {
+      console.warn(`Undefined projection: ${value}`);
+    }
+  }
+
+  /** Registered `<map-layer>` children, in document order. */
+  get layers(): readonly MapLayer[] {
+    return this.#layers;
+  }
+
+  registerLayer(layer: MapLayer): void {
+    if (this.#layers.includes(layer)) return;
+    this.#layers.push(layer);
+    // Keep document order.
+    this.#layers.sort((a, b) => {
+      const pos = a.compareDocumentPosition(b);
+      if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+      if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+      return 0;
+    });
+    this.notifyLayersChanged();
+  }
+
+  unregisterLayer(layer: MapLayer): void {
+    const i = this.#layers.indexOf(layer);
+    if (i >= 0) {
+      this.#layers.splice(i, 1);
+      this.notifyLayersChanged();
+    }
+  }
+
+  notifyLayersChanged(): void {
+    this.dispatchEvent(new CustomEvent('mapml:layerschanged'));
+  }
+
+  /** Number of entries currently in the history ring. */
+  get historyLength(): number {
+    return this.#history.length;
+  }
+
+  /** Zero-based index of the active history entry, or -1 if empty. */
+  get historyIndex(): number {
+    return this.#historyIndex;
+  }
+
+  /**
+   * Rewind to the initial (oldest) history entry and reset the ring to
+   * contain only that entry.
+   */
+  reload(): void {
+    const map = this.#renderer.map;
+    if (!map || this.#history.length === 0) return;
+    const initial = this.#history[0]!;
+    this.#history = [initial];
+    this.#historyIndex = 0;
+    this.#traversalCall = 1;
+    this.#dispatchHistoryChanged();
+    map.jumpTo({ center: initial.center, zoom: initial.zoom });
+    map.getCanvas().focus();
+  }
+
+  /** Move one step back through the history ring, if possible. */
+  back(): void {
+    if (this.#historyIndex <= 0) return;
+    const map = this.#renderer.map;
+    if (!map) return;
+    this.#historyIndex--;
+    const prev = this.#history[this.#historyIndex]!;
+    this.#traversalCall = 1;
+    this.#dispatchHistoryChanged();
+    map.jumpTo({ center: prev.center, zoom: prev.zoom });
+  }
+
+  /** Move one step forward through the history ring, if possible. */
+  forward(): void {
+    if (this.#historyIndex + 1 >= this.#history.length) return;
+    const map = this.#renderer.map;
+    if (!map) return;
+    this.#historyIndex++;
+    const next = this.#history[this.#historyIndex]!;
+    this.#traversalCall = 1;
+    this.#dispatchHistoryChanged();
+    map.jumpTo({ center: next.center, zoom: next.zoom });
+  }
+
+  /**
+   * After MapLibre's first `load` fires, apply any author-supplied
+   * `<map-meta name="extent">` as the initial view (when no explicit
+   * `lat`/`lon`/`zoom` attributes are set), then prime the history ring
+   * with that view as the first entry.
+   */
+  async #initialView(): Promise<void> {
+    await this.#renderer.whenReady();
+    if (!this.#connected) return;
+    const map = this.#renderer.map;
+    if (!map) return;
+
+    const hasExplicitView =
+      this.hasAttribute('lat') ||
+      this.hasAttribute('lon') ||
+      this.hasAttribute('zoom');
+    if (!hasExplicitView) {
+      const extentMeta = this.#findViewerExtentMeta();
+      if (extentMeta !== null) {
+        map.fitBounds([extentMeta.southWest, extentMeta.northEast], {
+          animate: false,
+          padding: 0
+        });
+        if (extentMeta.zoom !== undefined) map.setZoom(extentMeta.zoom);
+      }
+    }
+
+    this.#history = [this.#captureCurrentView()];
+    this.#historyIndex = 0;
+    map.on('moveend', this.#onMoveEnd);
+    this.#dispatchHistoryChanged();
+  }
+
+  /**
+   * Look up a direct-child `<map-meta name="extent">` of this viewer
+   * (ignoring nested `<map-meta>` inside `<map-layer>`) and parse its
+   * content. Returns `null` when absent or not a GCRS-flavoured extent.
+   */
+  #findViewerExtentMeta(): GcrsExtentMeta | null {
+    const direct = this.querySelector(
+      ':scope > map-meta[name="extent"]'
+    ) as MapMeta | null;
+    if (direct === null) return null;
+    return parseExtentMeta(direct.content);
+  }
+
+  /**
+   * Look up a direct-child `<map-meta name="zoom" content="min=…,max=…">`
+   * and parse its content. Returns `null` when absent or malformed.
+   */
+  #findViewerZoomMeta(): ZoomMeta | null {
+    const direct = this.querySelector(
+      ':scope > map-meta[name="zoom"]'
+    ) as MapMeta | null;
+    if (direct === null) return null;
+    return parseZoomMeta(direct.content);
+  }
+
+  #captureCurrentView(): HistoryEntry {
+    const map = this.#renderer.map!;
+    const c = map.getCenter();
+    const projAttr = this.getAttribute('projection') ?? 'OSMTILE';
+    const projection: MapmlProjection = isMapmlProjection(projAttr) ? projAttr : 'OSMTILE';
+    return { center: [c.lng, c.lat], zoom: map.getZoom(), projection };
+  }
+
+  #onMoveEnd = (): void => {
+    if (this.#traversalCall > 0) {
+      this.#traversalCall--;
+      return;
+    }
+    const entry = this.#captureCurrentView();
+    // Don't push a duplicate entry — e.g. when MapLibre clamps a
+    // zoom-out request that's already at min zoom, moveend still fires
+    // but no actual movement happened.
+    const current = this.#history[this.#historyIndex];
+    if (
+      current &&
+      current.zoom === entry.zoom &&
+      current.center[0] === entry.center[0] &&
+      current.center[1] === entry.center[1]
+    ) {
+      return;
+    }
+    // Truncate any forward branch and append.
+    this.#history.length = this.#historyIndex + 1;
+    this.#history.push(entry);
+    this.#historyIndex++;
+    if (this.#history.length > MapmlViewer.HISTORY_LIMIT) {
+      const overflow = this.#history.length - MapmlViewer.HISTORY_LIMIT;
+      this.#history.splice(0, overflow);
+      this.#historyIndex -= overflow;
+    }
+    this.#dispatchHistoryChanged();
+  };
+
+  #dispatchHistoryChanged(): void {
+    this.dispatchEvent(
+      new CustomEvent('mapml:historychanged', {
+        detail: { length: this.#history.length, index: this.#historyIndex }
+      })
+    );
+  }
+
+  async #installControls(): Promise<void> {
+    await this.#renderer.whenReady();
+    if (!this.#connected || !this.hasAttribute('controls')) return;
+
+    // Order matters: MapLibre stacks each position vertically in install order.
+
+    // top-left: zoom, reload, fullscreen
+    if (!this.#controls.nav) {
+      this.#controls.nav = new maplibregl.NavigationControl({ showCompass: false });
+      this.#renderer.addControl(this.#controls.nav, 'top-left');
+    }
+    if (!this.#controls.reload) {
+      this.#controls.reload = new ReloadButton(this);
+      this.#renderer.addControl(this.#controls.reload, 'top-left');
+    }
+    if (!this.#controls.fullscreen) {
+      this.#controls.fullscreen = new maplibregl.FullscreenControl();
+      this.#renderer.addControl(this.#controls.fullscreen, 'top-left');
+    }
+
+    // top-right: layer control
+    if (!this.#controls.layerControl) {
+      this.#controls.layerControl = new LayerControl(this);
+      this.#renderer.addControl(this.#controls.layerControl, 'top-right');
+    }
+
+    // bottom-left: scale
+    if (!this.#controls.scale) {
+      this.#controls.scale = new maplibregl.ScaleControl({ unit: 'metric' });
+      this.#renderer.addControl(this.#controls.scale, 'bottom-left');
+    }
+
+    // bottom-right: attribution pinned to the corner, geolocate stacked above it.
+    if (!this.#controls.attribution) {
+      this.#controls.attribution = new maplibregl.AttributionControl({ compact: true });
+      this.#renderer.addControl(this.#controls.attribution, 'bottom-right');
+      // MapLibre opens the compact <details> on initial render; close it
+      // once after the map settles. Subsequent attribution updates leave
+      // the open state alone because the compact classes are already set.
+      const map = this.#renderer.map;
+      if (map) {
+        const attrib = map
+          .getContainer()
+          .querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
+        if (attrib) {
+          // Match MapML.js's ARIA shape (role + label) so screen readers
+          // announce the attribution as a labelled group.
+          attrib.setAttribute('role', 'group');
+          attrib.setAttribute('aria-label', 'Map data attribution');
+        }
+        map.once('idle', () => {
+          const a = map
+            .getContainer()
+            .querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
+          if (a) {
+            a.removeAttribute('open');
+            a.classList.remove('maplibregl-compact-show');
+          }
+        });
+      }
+    }
+    if (!this.#controls.geolocate) {
+      this.#controls.geolocate = new maplibregl.GeolocateControl({
+        positionOptions: { enableHighAccuracy: false },
+        trackUserLocation: true
+      });
+      this.#renderer.addControl(this.#controls.geolocate, 'bottom-right');
+    }
+  }
+
+  #uninstallControls(): void {
+    for (const key of Object.keys(this.#controls) as (keyof ControlsBag)[]) {
+      const ctrl = this.#controls[key];
+      if (ctrl) this.#renderer.removeControl(ctrl);
+      delete this.#controls[key];
+    }
+  }
+}
+
+interface ControlsBag {
+  nav?: maplibregl.NavigationControl;
+  reload?: ReloadButton;
+  fullscreen?: maplibregl.FullscreenControl;
+  layerControl?: LayerControl;
+  scale?: maplibregl.ScaleControl;
+  geolocate?: maplibregl.GeolocateControl;
+  attribution?: maplibregl.AttributionControl;
+}
+
+interface HistoryEntry {
+  center: [number, number];
+  zoom: number;
+  projection: MapmlProjection;
+}

@@ -1,0 +1,278 @@
+# MapML.js → MapML-MapLibre — Test triage
+
+Living checklist of the 134 Playwright test files under
+[`../MapML.js/test/`](../MapML.js/test/), bucketed by relevance to the
+MapLibre port and tracked as they're addressed.
+
+## Buckets
+
+| Bucket | Meaning |
+|---|---|
+| **DONE** | Behaviour already covered by [tests/smoke.spec.ts](tests/smoke.spec.ts). |
+| **PORT** | Relevant; rewrite for the MapLibre codebase as the matching feature lands. These are the TDD-target list. |
+| **DEFER** | Relevant but behind a feature area not yet scheduled (context menu, search, drag/drop, i18n, debug, fullscreen integration, popup tab nav, feature index overlay, paste API). |
+| **SKIP** | Out of scope for v1 of the port (web-map element, custom/non-OSMTILE TCRSes, matchMedia, host-in-shadow-root scenarios, snapshot rendering that's Leaflet-shape specific). |
+
+Status column values: `pending`, `in progress`, `done`, `n/a`. Notes column
+records the v1 disposition or any nuance.
+
+When a row moves to `done`, link the relevant test in `tests/` from the
+**Target** column.
+
+---
+
+## test/utils/ + test/projections/ (4 files)
+
+Per user decision **not migrating `*.spec.js`** — these are Jest unit
+tests of pure-math utilities that the user found impractical to maintain.
+Functionality is re-tested through the e2e Playwright suite instead.
+
+| Source | Bucket | Status | Notes |
+|---|---|---|---|
+| utils/util.spec.js | SKIP | n/a | Per user direction. |
+| utils/options.spec.js | SKIP | n/a | Per user direction. |
+| utils/boundsUtils.spec.js | SKIP | n/a | Per user direction. |
+| projections/tcrs.spec.js | SKIP | n/a | Per user direction. |
+
+---
+
+## test/e2e/api/ — DOM API (12 files)
+
+The public custom-element API surface — element creation, attribute
+toggling, event firing. Highest-value port target after we have feature
+parity for the underlying behaviour.
+
+| Source | Bucket | Status | Target | Notes |
+|---|---|---|---|---|
+| api/domApi-HTMLLayerElement.test.js | SKIP | n/a | | `<layer->` is the legacy alias; we ship `<map-layer>` only. |
+| api/domApi-mapml-viewer.test.js | PORT | pending | | 18 tests covering createElement, attach/detach, controls attr toggle, controlslist. Touches the controls and layer-control behaviours we have; would be the next *concentrated* TDD target after the next feature. |
+| api/domApi-web-map.test.js | SKIP | n/a | | `<web-map>` element not shipped. |
+| api/events/map-change-event.test.js | PORT | pending | | Emits when layers/sub-layers change. We have `mapml:layerschanged`; this test pins the exact event surface. |
+| api/events/map-projectionchange.test.js | DEFER | pending | | Projection switching not yet implemented. |
+| api/locateApi.test.js | DEFER | pending | | Programmatic `viewer.locate()` API + maplocationfound event. Behind GeolocateControl programmatic API. |
+| api/matchMedia/combined-matchMedia.test.js | SKIP | n/a | | matchMedia integration deferred indefinitely. |
+| api/matchMedia/map-bounding-box.test.js | SKIP | n/a | | as above |
+| api/matchMedia/map-projection.test.js | SKIP | n/a | | as above |
+| api/matchMedia/map-zoom.test.js | SKIP | n/a | | as above |
+| api/matchMedia/prefers-color-scheme.test.js | SKIP | n/a | | as above |
+| api/matchMedia/prefers-lang.test.js | SKIP | n/a | | as above |
+
+---
+
+## test/e2e/core/ — cross-cutting behaviour (41 files)
+
+| Source | Bucket | Status | Target | Notes |
+|---|---|---|---|---|
+| core/ArrowKeyNavContextMenu.test.js | DEFER | pending | | Context menu not yet ported. |
+| core/announceMovement.test.js | DEFER | pending | | aria-live announcements; a11y pass. |
+| core/axisInferring.test.js | PORT | pending | | TCRS/PCRS/GCRS axis inference from `<map-input>`. Will need re-derivation when those axis types land. OSMTILE-only for now → only the TileMatrix inference is currently relevant. |
+| core/debugMode.test.js | DEFER | pending | | Debug overlay feature. |
+| core/drag.test.js | DEFER | pending | | Drag-to-reorder layers in LayerControl. Listed in TODO.md as a known gap. |
+| core/dragDrop.test.js | DEFER | pending | | Drag-drop MapML/geojson docs onto map. |
+| core/dragDropMap.test.js | DEFER | pending | | as above (different harness file). |
+| core/featureIndexOverlayFocus.test.js | DEFER | pending | | Feature index a11y overlay. Phase D+. |
+| core/featureIndexOverlayResults.test.js | DEFER | pending | | as above. |
+| core/featureLinks.test.js | DEFER | pending | | `<map-a>` link handling. |
+| core/featureNavigation.test.js | DEFER | pending | | Tab/arrow navigation among features. |
+| core/focusControls.test.js | DEFER | pending | | "Focus controls" mechanism after popup interactions. |
+| core/fullscreenControl.test.js | PORT | pending | | We have `FullscreenControl`; assert it makes the viewer the fullscreen element. Quick win, small test. |
+| core/history.test.js | DONE/PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | Four of five tests covered (initial-disabled / enabled-after-jump, reload click rewinds, `back()`/`forward()` navigate the ring, no-op moveend dedup). Remaining: context-menu integration + Back/Forward UI buttons per TODO.md. |
+| core/kbdAttribution.test.js | DEFER | pending | | Keyboard-shortcuts attribution dialog (a11y info modal). |
+| core/layerAttributes.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | 7 tests; checked/hidden/disabled/opacity covered for the parts our LayerControl supports; "Control panel hidden when all layers hidden" and "Setting disabled, attribute reset on update/move" not covered. |
+| core/layerContextMenu.test.js | DEFER | pending | | Context menu. |
+| core/layerContextMenuKeyboard.test.js | DEFER | pending | | as above. |
+| core/linkTypes.test.js | PORT | pending | | HTML `_self`/`_blank`/`_top`/`_parent` link target handling. Phase D / `<map-a>`. |
+| core/mapContextMenu.test.js | DEFER | pending | | 27 tests, big feature; deferred until context menu lands. |
+| core/mapContextMenuKeyboard.test.js | DEFER | pending | | as above. |
+| core/mapElement.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Default projection OSMTILE" + reload-to-initial + attribution role/aria-label covered. "Initial map extent" / "Panned and zoomed initial extent" still pending. |
+| core/mapFeature.test.js | DEFER | pending | | `<map-feature>` interactivity. Phase D. |
+| core/mapSpan.test.js | DEFER | pending | | `<map-span>` annotated text. Phase D. |
+| core/metaDefault.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts), [src/core/mapMeta.test.ts](src/core/mapMeta.test.ts) | `<map-meta>` element + GCRS-extent + zoom parsers landed; viewer applies viewer-level `<map-meta name="extent">` as initial view via `fitBounds`, viewer-level `<map-meta name="zoom">` sets renderer min/max zoom, and `<map-layer>.extent`/`.zoomMeta` are author-readable (with layer-level zoom forwarded to the raster source). PCRS variant pending CRS axis tables + proj4. |
+| core/mismatchedLayerWithMap.test.js | SKIP | n/a | | Both cases involve CBMTILE; non-OSMTILE out of scope. We do warn on mismatch via template engine. |
+| core/missingMetaParameters.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Explicit lat/lon/zoom wins over `<map-meta>`" + "PCRS-flavoured meta ignored with warning" covered. Layer-level fallback (min/maxNativeZoom inference) deferred. |
+| core/popupTabNavigation.test.js | DEFER | pending | | Popup/feature focus order. Phase D. |
+| core/projectionChange.test.js | DEFER | pending | | Live projection switching; not on v1 roadmap. |
+| core/projectionDefault.test.js | DONE | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Viewer defaults to OSMTILE" + "layer renders" effectively covered by our smoke tests. |
+| core/reticle.test.js | DEFER | pending | | Crosshair overlay; a11y feature. |
+| core/scroll.test.js | PORT | pending | | Map scroll does not scroll document. Quick win; verify MapLibre's wheel handling matches. |
+| core/searchCustomHandler.test.js | DEFER | pending | | SearchButton + custom handler. Whole search feature deferred. |
+| core/searchDefault.test.js | DEFER | pending | | as above. |
+| core/searchDisabled.test.js | DEFER | pending | | as above. |
+| core/searchI18n.test.js | DEFER | pending | | as above + i18n. |
+| core/searchMultiLayer.test.js | DEFER | pending | | as above. |
+| core/styleParsing.test.js | PORT | pending | | `<map-link rel="style">` and remote-style ordering. Listed in TODO.md gaps. |
+| core/tms.test.js | PORT | pending | | TMS scheme tile ordering. Renderer supports `scheme: 'tms'`; test pins the behaviour. |
+| core/touchDevice.test.js | DEFER | pending | | Tap-to-show layer control on touch devices. Mobile UX pass. |
+| core/zoomChangeProjection.test.js | SKIP | n/a | | Cross-projection zoom hand-off; non-OSMTILE projections out of scope. |
+
+---
+
+## test/e2e/elements/ — element-level (29 files)
+
+| Source | Bucket | Status | Target | Notes |
+|---|---|---|---|---|
+| elements/layer-/layer-dash-extent.test.js | SKIP | n/a | | `<layer->` legacy alias not shipped. |
+| elements/layer-/layer-dash-src.test.js | SKIP | n/a | | as above. |
+| elements/map-a/map-a-inline-or-remote-templated.test.js | DEFER | pending | | `<map-a>` element not yet implemented. |
+| elements/map-extent/handleChange-bug.test.js | PORT | pending | | "Doesn't throw on rapid attribute change." Regression sentinel. |
+| elements/map-extent/map-extent-api.test.js | PORT | pending | | `zoomTo` / `getMapEl` / `getLayerEl` / `getMeta` API. Some methods we'll need; some (getMeta) are content-querying. |
+| elements/map-extent/map-extent-checked-ordering.test.js | PORT | pending | | Ordering of extent rows in control after cycling checked. We don't yet rebuild on checked-change by design (regression test in smoke); revisit. |
+| elements/map-extent/map-extent-in-shadow-root.test.js | SKIP | n/a | | Host-in-shadow-root scenario; out of scope. |
+| elements/map-extent/map-extent.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | Basic checked + hidden covered. "Undefined projection throws", "empty layer's extent equals projection extent", "extent set by map-meta and/or map-inputs" pending. |
+| elements/map-feature/feature-in-shadow-root.test.js | SKIP | n/a | | as above. |
+| elements/map-feature/map-feature-extent.test.js | DEFER | pending | | `<map-feature>` extent calc. Phase D. |
+| elements/map-feature/map-feature-rendering.test.js | DEFER | pending | | as above; uses image snapshots. |
+| elements/map-input/map-input-in-shadow-root.test.js | SKIP | n/a | | host-in-shadow-root. |
+| elements/map-layer/layer-extent.test.js | PORT | pending | | `<map-layer>.extent` derivation (min/maxZoom, bounds from inputs and meta). Same dependency as metaDefault. |
+| elements/map-layer/layer-src.test.js | DEFER | pending | | `src` attribute (remote MapML doc). Phase D / parser. |
+| elements/map-layer/map-layer-media.test.js | SKIP | n/a | | matchMedia integration deferred. |
+| elements/map-link/map-link-api.test.js | PORT | pending | | `map-link.zoomTo()` + extent. Programmatic surface; small. |
+| elements/map-link/map-link-disabled.test.js | PORT | pending | | `disabled` attribute across rel types. We have `hidden` on extents but not disabled; needs a tiny addition. |
+| elements/map-link/map-link-in-shadow-root.test.js | SKIP | n/a | | host-in-shadow-root. |
+| elements/map-link/map-link-media.test.js | SKIP | n/a | | matchMedia. |
+| elements/map-link/map-link-stylesheet-media.test.js | SKIP | n/a | | matchMedia + stylesheet. |
+| elements/map-link/map-link.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Extent bounds set by associated map-inputs min/max" partially covered (we install a layer at all). Other bounds-derivation tests pending the meta/bounds work. |
+| elements/map-link/pmtiles/map-link-pmtiles-styles.test.js | DEFER | pending | | pmtiles vector styles. Behind pmtiles loader. |
+| elements/map-style/map-style-media.test.js | SKIP | n/a | | matchMedia + `<map-style>`. |
+| elements/map-style/map-style.test.js | DEFER | pending | | `<map-style>` element not implemented. |
+| elements/map-tile/map-tile-row-col-zoom-immutable.test.js | DEFER | pending | | `<map-tile>` element not implemented. |
+| elements/map-tile/map-tile.test.js | DEFER | pending | | as above. |
+| elements/map/map-in-shadow-root.test.js | SKIP | n/a | | host-in-shadow-root + `<web-map>`. |
+| elements/mapml-viewer/mapml-viewer-in-shadow-root.test.js | SKIP | n/a | | host-in-shadow-root. |
+| elements/mapml-viewer/mapml-viewer-unknown-projection.test.js | PORT | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | `viewer.projection='unknown'` warns `Undefined projection: unknown`. |
+
+---
+
+## test/e2e/features/ (1 file)
+
+| Source | Bucket | Status | Notes |
+|---|---|---|---|
+| features/mapFeature.test.js | DEFER | pending | Single test (`test('test', …)`) — likely scratch; phase D. |
+
+---
+
+## test/e2e/geojson/ (2 files)
+
+| Source | Bucket | Status | Notes |
+|---|---|---|---|
+| geojson/geojson2mapml.test.js | DEFER | pending | `M.geojson2mapml` conversion utility. Phase D / Phase B (core extraction). |
+| geojson/mapml2geojson.test.js | DEFER | pending | inverse direction. As above. |
+
+---
+
+## test/e2e/layers/ (27 files)
+
+| Source | Bucket | Status | Target | Notes |
+|---|---|---|---|---|
+| layers/CustomProjectionLayers.test.js | SKIP | n/a | | Non-OSMTILE projection. |
+| layers/clientTemplatedTileLayer.test.js | PORT | pending | | Templated tile rendering correctness. Covers the URL-template + tile-fetch pipeline that drives our `<map-link rel="tile">` work. Subsumes some of what our smoke tile-request test does. |
+| layers/featureLayer.test.js | DEFER | pending | | Static `<map-feature>` rendering. Phase D. |
+| layers/layerControl.test.js | DONE | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | Hidden when no layers, shown when on, focus stays on checkbox — all covered by smoke (control collapse/expand, fieldset shape, layer + extent checkbox regressions). |
+| layers/layerLabel.test.js | PORT | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | Unnamed `<map-layer>.label` returns `'Layer'`; control renders that. |
+| layers/layerOpacityAttribute.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Opacity slider value test" surface covered. "Setting opacity attribute" pending — `<map-layer opacity="">` attribute not yet wired (only programmatic setOpacity is). |
+| layers/mixedLayer-zindex-rendering.test.js | DEFER | pending | | z-index ordering across map-extents. Uses image snapshots; redo for MapLibre's painter order. |
+| layers/multipleExtents.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | 12 tests; basic "multiple extents display in layer control" covered (demo proves the path). Opacity per extent, retain-state-on-toggle, debug-mode bounds, out-of-bounds disable, reorder — all pending. |
+| layers/multipleExtentsOpacity.test.js | PORT | pending | | Per-extent opacity via attribute + slider. Same dependency as layerOpacityAttribute. |
+| layers/multipleHeterogeneousQueryExtents.test.js | DEFER | pending | | Query feature; deferred. |
+| layers/multipleQueryExtents.test.js | DEFER | pending | | as above. |
+| layers/queryFeatureCSFallback.test.js | DEFER | pending | | as above. |
+| layers/queryGeoJSON.test.js | DEFER | pending | | as above. |
+| layers/queryLink.test.js | DEFER | pending | | `<map-link rel="query">` + popups. Phase D+. |
+| layers/queryableMapExtent.test.js | DEFER | pending | | as above. |
+| layers/staticTileLayer.test.js | PORT | pending | | "Correct tiles render on initial zoom." A more rigorous version of our single smoke tile-request assertion. |
+| layers/step/featureStep.test.js | DEFER | pending | | Step layers (multi-zoom-level scaling). |
+| layers/step/imageStep.test.js | DEFER | pending | | as above. |
+| layers/step/tileStep.test.js | DEFER | pending | | as above. |
+| layers/templatedFeatures.test.js | DEFER | pending | | `<map-link rel="features">`. Phase D. |
+| layers/templatedFeaturesCleanup.test.js | DEFER | pending | | as above. |
+| layers/templatedFeaturesFilter.test.js | DEFER | pending | | `<map-select>` integration. TODO.md lists `<map-select>` as a known gap. |
+| layers/templatedFeaturesOrTilesLayer.test.js | DEFER | pending | | Combined feature/tile templated layers. |
+| layers/templatedImageLayer.test.js | DEFER | pending | | `<map-link rel="image">` — single-image overlay. Phase D. |
+| layers/templatedMapMLTileLayer.test.js | DEFER | pending | | Tiles that themselves embed MapML markup. |
+| layers/templatedPMTilesMVTLayer.test.js | DEFER | pending | | pmtiles vector tiles. Behind pmtiles loader. |
+| layers/templatedTileLayer.test.js | PORT | pending | | "SVG tiles load" / "without `<map-input>` for zoom." First test is image format — SVG raster; second test is an edge case our template engine should handle. |
+
+---
+
+## test/e2e/mapml-viewer/ (11 files)
+
+| Source | Bucket | Status | Target | Notes |
+|---|---|---|---|---|
+| mapml-viewer/cssDomination.test.js | PORT | pending | | "Inline CSS dominates element attribute." Tests host/light-DOM CSS precedence. Worth porting once we settle width/height attribute support. |
+| mapml-viewer/customTCRS.test.js | SKIP | n/a | | Custom TCRS — non-OSMTILE out of scope. |
+| mapml-viewer/localization.test.js | DEFER | pending | | i18n; TODO.md gap. |
+| mapml-viewer/locateButton.test.js | PORT | pending | | GeolocateControl behaviour. We install it; tests pin programmatic state transitions. Small. |
+| mapml-viewer/mapml-viewer.test.js | PORT | pending | | 21 tests: attribution role/aria-label, initial extent, panned/zoomed extent, zoomToExtent, controls/controlslist surface, paste handling, spacebar. Largest single test file; ports incrementally as features land. |
+| mapml-viewer/mapml-viewerCaption.test.js | PORT | pending | | `<map-caption>` → aria-label. We don't yet parse map-caption — listed in plan as DEFER but actually a tiny addition. |
+| mapml-viewer/mapml-viewerControls.test.js | DEFER | pending | | Context menu disabled when no controls. Behind context menu. |
+| mapml-viewer/mapml-viewerHeightAndWidthAttributes.test.js | PORT | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | `width`/`height` attributes set host inline style and resize the map; numeric getter/setter reflects to attribute. |
+| mapml-viewer/mapml-viewerScale.test.js | PORT | pending | | Scale control output at various zooms. We install ScaleControl; pin the numeric output ranges. |
+| mapml-viewer/staticAttribute.test.js | DEFER | pending | | `static` attribute (server-rendered MapML). Behind the parser hardening. |
+| mapml-viewer/viewerContextMenu.test.js | DEFER | pending | | Context menu. |
+
+---
+
+## test/e2e/web-map/ (7 files)
+
+All SKIP — we do not ship the `<web-map>` (`<map is="web-map">`) element.
+
+| Source | Bucket | Status | Notes |
+|---|---|---|---|
+| web-map/map.test.js | SKIP | n/a | `<web-map>` not shipped. |
+| web-map/mapCaption.test.js | SKIP | n/a | as above |
+| web-map/mapControls.test.js | SKIP | n/a | as above |
+| web-map/mapCssNoDomination.test.js | SKIP | n/a | as above |
+| web-map/mapHeightAndWidthAttributes.test.js | SKIP | n/a | as above |
+| web-map/mapScale.test.js | SKIP | n/a | as above |
+| web-map/mapStatic.test.js | SKIP | n/a | as above |
+
+---
+
+## Roll-up
+
+| Bucket | Files | % |
+|---|---:|---:|
+| DONE (covered by smoke) | 4 (full) + several partial | ~3% full, ~8% partial |
+| PORT (TDD targets) | 33 | ~25% |
+| DEFER (behind a deferred feature) | 64 | ~48% |
+| SKIP (out of scope v1) | 33 | ~25% |
+| **Total** | **134** | |
+
+The "PORT" column is the working roadmap; everything else is either
+already covered, already on a known feature backlog (DEFER), or
+intentionally out of scope (SKIP).
+
+## Suggested next slices (smallest-effort, highest-value first)
+
+Recent slices that landed (with tests in `tests/smoke.spec.ts`, currently
+30/30 green; Vitest 22/22):
+
+- unknown-projection warning + WGS84/CBMTILE/APSTILE distinction
+- layerLabel default `'Layer'`
+- width/height attributes + numeric getter/setters
+- attribution aria + `viewer.zoomTo()`
+- history `back()` / `forward()` + dedup on no-op moveend
+- `<map-meta>` element + `parseExtentMeta` / `parseZoomMeta`; viewer
+  applies viewer-level `<map-meta name="extent">` via `fitBounds`
+- viewer-level `<map-meta name="zoom">` forwards `min`/`max` into the
+  renderer's `minZoom`/`maxZoom` at init time (out-of-range author
+  zooms get clamped by MapLibre).
+- layer-level `<map-meta name="extent">` + `<map-meta name="zoom">`:
+  exposed via `<map-layer>.extent` / `.extentMeta` / `.zoomMeta`, and
+  per-layer zoom range forwarded to the raster source's `minzoom`/
+  `maxzoom` (descendant `<map-link rel="tile">` reads it through
+  `parentLayer.zoomMeta` at `setup()` time).
+
+Remaining low-hanging:
+
+1. **clientTemplatedTileLayer / staticTileLayer / templatedTileLayer** —
+   harden the raster pipeline; pins URL-template + tile-fetch behaviour.
+2. **history.test.js** remaining — context-menu integration + Back/Forward
+   UI buttons (the methods themselves are now tested).
+3. **PCRS extent + `layer.extent` PCRS/TCRS object** — biggest remaining
+   blocker. Needs proj4 wiring + the CRS axis tables (`src/core/crs.ts`).
+   Unlocks the rest of mapElement/metaDefault/missingMetaParameters.
+
+After those small wins, the next concentrated TDD push is either
+**`<map-link rel="image">`** (single-image overlay, opens Phase D path)
+or the **proj4 + CRS axis tables** lift (large, but unlocks ~8 PORT files).
