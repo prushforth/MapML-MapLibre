@@ -2,21 +2,23 @@
 
 > **Working on this plan? Read this first.**
 >
-> The agent's notes on what has been done, current focus, and the shape
-> of the codebase are kept in repository memory at:
+> All durable context lives **in this repository** so the work is
+> portable across machines. Read these in order before proposing the
+> next step:
 >
->   - `/memories/repo/MapML-MapLibre/status.md` — phase progress + current focus
->   - `/memories/repo/MapML-MapLibre/architecture.md` — module map + control suite
->   - `/memories/repo/MapML-MapLibre/conventions.md` — TS + custom-element gotchas
->   - `/memories/repo/MapML-MapLibre/testing.md` — Vitest + Playwright idioms
+>   1. [TODO.md](../../TODO.md) — outstanding items, with per-feature
+>      gap lists for work that's "done with caveats".
+>   2. [tests-migration.md](../../tests-migration.md) — bucketed map of
+>      every MapML.js Playwright file (DONE / PORT / DEFER / SKIP),
+>      plus the rolling "suggested next slices" list.
+>   3. [tests/smoke.spec.ts](../../tests/smoke.spec.ts) — the executable
+>      contract for everything currently shipped.
+>   4. [src/index.ts](../../src/index.ts) — public API surface.
 >
-> Source-of-truth artefacts in this repo:
->   - [TODO.md](../../TODO.md) — outstanding items
->   - [tests/smoke.spec.ts](../../tests/smoke.spec.ts) — executable contract
->
-> **To resume in a new chat**, just say "continue the MapML-MapLibre port"
-> and the agent will read the memory files, `TODO.md`, and the smoke spec
-> before proposing the next step.
+> **To resume in a new chat on any machine**, just say "continue the
+> MapML-MapLibre port" and the agent will read the four files above
+> before proposing the next step. Do not rely on Copilot's local
+> `/memories/` store — it is per-machine and not synced via git.
 
 ## Progress so far
 
@@ -33,9 +35,11 @@
   glyph centred/sized via dedicated CSS.
 - **Regression hardening** — `checked`/`hidden` no longer trigger rebuilds;
   ancestors are cached at `connectedCallback` for correct disconnect.
-- **Tests** — 15/15 Playwright + 6/6 Vitest green. Typecheck + build clean.
-- **Next work item** — TBD: either pmtiles loader (finishes Phase C step 8)
-  or Phase D feature pipeline (`<map-feature>` → GeoJSON).
+- **Tests** — Playwright + Vitest green; typecheck + build clean.
+  See [tests-migration.md](../../tests-migration.md) for the current
+  count and the bucketed roadmap of remaining MapML.js tests to port.
+- **Next work item** — see the "Suggested next slices" section at the
+  bottom of [tests-migration.md](../../tests-migration.md).
 
 Phases B (parser hardening), D-H (remaining renderer features, accessibility,
 docs, release) not started.
