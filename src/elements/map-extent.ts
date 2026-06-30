@@ -131,11 +131,16 @@ export class MapExtent extends HTMLElement {
   }
 
   attributeChangedCallback(name: string): void {
-    if (name === 'checked' || name === 'hidden') {
+    if (name === 'checked') {
       this.refreshVisibility();
-      // Don't notify the layer control; see the equivalent comment in
-      // MapLayer.attributeChangedCallback. The extent checkbox in the
+      // Don't notify the layer control; the extent checkbox in the
       // settings panel is already in the right state from the click.
+      // See the equivalent comment in MapLayer.attributeChangedCallback.
+    } else if (name === 'hidden') {
+      this.refreshVisibility();
+      // `hidden` controls whether this extent appears in the settings
+      // panel at all, so a rebuild is required (unlike `checked`).
+      this.viewer?.notifyLayersChanged();
     } else if (name === 'label') {
       this.viewer?.notifyLayersChanged();
     }

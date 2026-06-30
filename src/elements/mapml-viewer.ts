@@ -62,6 +62,9 @@ export class MapmlViewer extends HTMLElement {
    */
   #traversalCall = 0;
 
+  /** Microtask coalescing flag for {@link notifyLayersChanged}. */
+  #layersChangedScheduled = false;
+
   constructor() {
     super();
     const root = this.attachShadow({ mode: 'open' });
@@ -250,8 +253,20 @@ ${reloadButtonCss}`;
     }
   }
 
+  /**
+   * Schedule a `mapml:layerschanged` dispatch on the next microtask.
+   * Multiple calls in the same synchronous block (e.g. during HTML-parser
+   * insertion of a `<map-layer>` subtree, where the parent's connect fires
+   * before the children have finished upgrading) coalesce into a single
+   * event so consumers always observe the fully-settled DOM.
+   */
   notifyLayersChanged(): void {
-    this.dispatchEvent(new CustomEvent('mapml:layerschanged'));
+    if (this.#layersChangedScheduled) return;
+    this.#layersChangedScheduled = true;
+    queueMicrotask(() => {
+      this.#layersChangedScheduled = false;
+      this.dispatchEvent(new CustomEvent('mapml:layerschanged'));
+    });
   }
 
   /** Number of entries currently in the history ring. */

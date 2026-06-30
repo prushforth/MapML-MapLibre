@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>map-extent fixture</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      mapml-viewer {
+        display: block;
+        height: 100vh;
+      }
+    </style>
+    <script type="module" src="../src/index.ts"></script>
+  </head>
+  <body>
+    <mapml-viewer projection="OSMTILE" lat="45.4" lon="-75.7" zoom="3" controls>
+      <map-layer data-testid="lyr-a" label="Layer A" checked attribution="© OpenStreetMap contributors">
+        <map-extent data-testid="ext-visible" units="OSMTILE" checked label="Visible">
+          <map-input name="z" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+        <map-extent data-testid="ext-hidden" units="OSMTILE" checked hidden label="Hidden">
+          <map-input name="z" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+        <map-extent data-testid="ext-second" units="OSMTILE" checked label="Second visible">
+          <map-input name="z" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+    </mapml-viewer>
+    <template data-testid="extra-extent">
+      <map-extent data-testid="ext-added" units="OSMTILE" checked label="Added">
+        <map-input name="z" type="zoom" min="0" max="19"></map-input>
+        <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+        <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+        <map-link
+          rel="tile"
+          tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          type="image/png"
+        ></map-link>
+      </map-extent>
+    </template>
+  </body>
+</html>

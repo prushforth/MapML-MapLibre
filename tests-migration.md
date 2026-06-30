@@ -114,11 +114,11 @@ parity for the underlying behaviour.
 | elements/layer-/layer-dash-extent.test.js | SKIP | n/a | | `<layer->` legacy alias not shipped. |
 | elements/layer-/layer-dash-src.test.js | SKIP | n/a | | as above. |
 | elements/map-a/map-a-inline-or-remote-templated.test.js | DEFER | pending | | `<map-a>` element not yet implemented. |
-| elements/map-extent/handleChange-bug.test.js | PORT | pending | | "Doesn't throw on rapid attribute change." Regression sentinel. |
+| elements/map-extent/handleChange-bug.test.js | PORT | done | [tests/map-extent.spec.ts](tests/map-extent.spec.ts) | Remove + re-insert a `<map-layer>` via `outerHTML` no longer throws (HTML-parser upgrade order; `#extents()` now filters by `instanceof`, `notifyLayersChanged` coalesces via microtask). |
 | elements/map-extent/map-extent-api.test.js | PORT | pending | | `zoomTo` / `getMapEl` / `getLayerEl` / `getMeta` API. Some methods we'll need; some (getMeta) are content-querying. |
 | elements/map-extent/map-extent-checked-ordering.test.js | PORT | pending | | Ordering of extent rows in control after cycling checked. We don't yet rebuild on checked-change by design (regression test in smoke); revisit. |
 | elements/map-extent/map-extent-in-shadow-root.test.js | SKIP | n/a | | Host-in-shadow-root scenario; out of scope. |
-| elements/map-extent/map-extent.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | Basic checked + hidden covered. "Undefined projection throws", "empty layer's extent equals projection extent", "extent set by map-meta and/or map-inputs" pending. |
+| elements/map-extent/map-extent.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts), [tests/map-extent.spec.ts](tests/map-extent.spec.ts) | `checked` toggles visibility (renderer + control), `hidden` unhide rebuilds the settings panel, `label` reflects to `.mapml-extent-item-name` with `units` fallback, programmatic `remove()` removes the renderer layer, dynamic append via `<template>` registers a renderer layer, `<map-link rel="tile">` outside a `<map-extent>` warns and registers nothing. "Undefined projection throws" still pending (needs `whenProjectionDefined`-style API). "Empty layer's extent equals projection extent" + "extent set by map-meta and/or map-inputs" still pending behind CRS axis tables. |
 | elements/map-feature/feature-in-shadow-root.test.js | SKIP | n/a | | as above. |
 | elements/map-feature/map-feature-extent.test.js | DEFER | pending | | `<map-feature>` extent calc. Phase D. |
 | elements/map-feature/map-feature-rendering.test.js | DEFER | pending | | as above; uses image snapshots. |
@@ -244,8 +244,8 @@ intentionally out of scope (SKIP).
 
 ## Suggested next slices (smallest-effort, highest-value first)
 
-Recent slices that landed (with tests in `tests/smoke.spec.ts`, currently
-30/30 green; Vitest 22/22):
+Recent slices that landed (with tests in `tests/`, currently
+38/38 Playwright green; Vitest 22/22):
 
 - unknown-projection warning + WGS84/CBMTILE/APSTILE distinction
 - layerLabel default `'Layer'`
@@ -262,6 +262,19 @@ Recent slices that landed (with tests in `tests/smoke.spec.ts`, currently
   per-layer zoom range forwarded to the raster source's `minzoom`/
   `maxzoom` (descendant `<map-link rel="tile">` reads it through
   `parentLayer.zoomMeta` at `setup()` time).
+- `<map-extent>` element-level coverage:
+  [tests/map-extent.spec.ts](tests/map-extent.spec.ts) covers initial
+  visibility mapping to MapLibre `visibility`, `checked`/`hidden`
+  toggles, label reflection with `units` fallback, programmatic
+  `remove()`, dynamic append via `<template>`, the `outerHTML`
+  re-insertion regression (HTML-parser upgrade order), and the
+  "`<map-link rel="tile">` outside `<map-extent>`" warning path.
+  Source fixes that landed alongside: `MapLayer.#extents()` now
+  filters by `instanceof MapExtent` (no more handing out un-upgraded
+  children), `MapmlViewer.notifyLayersChanged()` coalesces via
+  `queueMicrotask` so rapid mutations rebuild the control once, and
+  `<map-extent hidden>` toggles now rebuild the panel (`checked` still
+  doesn't, by design).
 
 Remaining low-hanging:
 

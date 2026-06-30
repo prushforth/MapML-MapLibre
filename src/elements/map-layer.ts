@@ -4,7 +4,7 @@ import {
   type GcrsExtentMeta,
   type ZoomMeta
 } from '../core/mapMeta';
-import type { MapExtent } from './map-extent';
+import { MapExtent } from './map-extent';
 import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
@@ -207,7 +207,11 @@ export class MapLayer extends HTMLElement {
 
   *#extents(): IterableIterator<MapExtent & MapExtentWithCount> {
     for (const child of this.children) {
-      if (child.tagName.toLowerCase() === 'map-extent') {
+      // Filter by `instanceof` rather than tagName so that we never
+      // hand out a not-yet-upgraded child (which can happen briefly
+      // during HTML-parser insertion when the parent's callbacks fire
+      // before the children's customElements upgrade reactions run).
+      if (child instanceof MapExtent) {
         yield child as MapExtent & MapExtentWithCount;
       }
     }
