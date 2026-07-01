@@ -276,9 +276,11 @@ test.describe('controls', () => {
     // bottom-left: scale
     await expect(viewer.locator('.maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale')).toBeVisible();
 
-    // bottom-right: attribution, geolocate
+    // bottom-right: attribution (geolocate is opt-in via
+    // `controlslist="geolocation"` — see tests/controls-list.spec.ts —
+    // and must NOT be present by default).
     await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib')).toBeVisible();
-    await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-geolocate')).toBeVisible();
+    await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-geolocate')).toHaveCount(0);
   });
 });
 

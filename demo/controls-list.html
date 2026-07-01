@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>controls-list fixture</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      mapml-viewer {
+        display: block;
+        height: 100vh;
+      }
+    </style>
+    <script type="module" src="../src/index.ts"></script>
+  </head>
+  <body>
+    <!--
+      Fixture for the `controlslist` / `controlsList` DOMTokenList API.
+      The test spec drives all attribute + property mutations from the
+      outside, so this page starts in the default (no controlslist) state
+      and just needs one layer so LayerControl has something to show.
+    -->
+    <mapml-viewer
+      data-testid="viewer"
+      projection="OSMTILE"
+      lat="0"
+      lon="0"
+      zoom="0"
+      controls
+    >
+      <map-layer label="OSM">
+        <map-link
+          rel="license"
+          href="https://www.openstreetmap.org/copyright"
+          title="&copy; OpenStreetMap contributors"
+        ></map-link>
+        <map-link
+          rel="tile"
+          tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+        ></map-link>
+      </map-layer>
+    </mapml-viewer>
+  </body>
+</html>

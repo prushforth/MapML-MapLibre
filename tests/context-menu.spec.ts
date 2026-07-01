@@ -166,7 +166,6 @@ test.describe('ContextMenu', () => {
     await expect(viewer.locator('.maplibregl-ctrl-top-right .mapml-layer-control')).toBeVisible();
     await expect(viewer.locator('.maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale')).toBeVisible();
     await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib')).toBeVisible();
-    await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-geolocate')).toBeVisible();
 
     await rightClickCanvas(page);
     await viewer.locator(ITEM('toggle-controls')).click();
@@ -176,12 +175,11 @@ test.describe('ContextMenu', () => {
     await expect(viewer.locator('.maplibregl-ctrl-top-left')).toBeHidden();
     await expect(viewer.locator('.maplibregl-ctrl-top-right')).toBeHidden();
     await expect(viewer.locator('.maplibregl-ctrl-bottom-left')).toBeHidden();
-    await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-geolocate')).toBeHidden();
 
     await rightClickCanvas(page);
     await viewer.locator(ITEM('toggle-controls')).click();
     await expect(viewer.locator('.maplibregl-ctrl-top-left')).toBeVisible();
-    await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-geolocate')).toBeVisible();
+    await expect(viewer.locator('.maplibregl-ctrl-top-right .mapml-layer-control')).toBeVisible();
   });
 
   test('ContextMenu key opens the menu and focuses the first enabled item', async ({ page }) => {

@@ -45,7 +45,7 @@ parity for the underlying behaviour.
 | Source | Bucket | Status | Target | Notes |
 |---|---|---|---|---|
 | api/domApi-HTMLLayerElement.test.js | SKIP | n/a | | `<layer->` is the legacy alias; we ship `<map-layer>` only. |
-| api/domApi-mapml-viewer.test.js | PORT | pending | | 18 tests covering createElement, attach/detach, controls attr toggle, controlslist. Touches the controls and layer-control behaviours we have; would be the next *concentrated* TDD target after the next feature. |
+| api/domApi-mapml-viewer.test.js | PORT | partially done | [tests/controls-list.spec.ts](tests/controls-list.spec.ts) | 18 tests covering createElement, attach/detach, controls attr toggle, controlslist. The `controlslist` / `controlsList` DOMTokenList slice (add/remove/replace/toggle/supports + attribute reflection + `controls` toggle round-trip) is now covered end-to-end; the createElement / attach-detach / matchMedia rows remain. |
 | api/domApi-web-map.test.js | SKIP | n/a | | `<web-map>` element not shipped. |
 | api/events/map-change-event.test.js | PORT | pending | | Emits when layers/sub-layers change. We have `mapml:layerschanged`; this test pins the exact event surface. |
 | api/events/map-projectionchange.test.js | DEFER | pending | | Projection switching not yet implemented. |
@@ -201,10 +201,10 @@ parity for the underlying behaviour.
 | mapml-viewer/cssDomination.test.js | PORT | pending | | "Inline CSS dominates element attribute." Tests host/light-DOM CSS precedence. Worth porting once we settle width/height attribute support. |
 | mapml-viewer/customTCRS.test.js | SKIP | n/a | | Custom TCRS — non-OSMTILE out of scope. |
 | mapml-viewer/localization.test.js | DEFER | pending | | i18n; TODO.md gap. |
-| mapml-viewer/locateButton.test.js | PORT | pending | | GeolocateControl behaviour. We install it; tests pin programmatic state transitions. Small. |
-| mapml-viewer/mapml-viewer.test.js | PORT | pending | | 21 tests: attribution role/aria-label, initial extent, panned/zoomed extent, zoomToExtent, controls/controlslist surface, paste handling, spacebar. Largest single test file; ports incrementally as features land. |
+| mapml-viewer/locateButton.test.js | PORT | pending | | GeolocateControl behaviour (opt-in via `controlslist="geolocation"`). Presence/absence is now covered by [tests/controls-list.spec.ts](tests/controls-list.spec.ts); this file's remaining tests pin programmatic state transitions. Small. |
+| mapml-viewer/mapml-viewer.test.js | PORT | partially done | [tests/controls-list.spec.ts](tests/controls-list.spec.ts) | 21 tests: attribution role/aria-label, initial extent, panned/zoomed extent, zoomToExtent, controls/controlslist surface, paste handling, spacebar. The controls/controlslist surface + attribution role/aria-label are covered; extent + paste + spacebar remain. |
 | mapml-viewer/mapml-viewerCaption.test.js | PORT | pending | | `<map-caption>` → aria-label. We don't yet parse map-caption — listed in plan as DEFER but actually a tiny addition. |
-| mapml-viewer/mapml-viewerControls.test.js | PORT | pending | | "Context menu disabled when no controls" — we already tear down the ContextMenu / LayerContextMenu inside `#uninstallControls`, so this should be a quick asserting-observation test. |
+| mapml-viewer/mapml-viewerControls.test.js | PORT | partially done | [tests/controls-list.spec.ts](tests/controls-list.spec.ts) | The `controlslist` visibility gating (subtractive tokens + `geolocation` opt-in + `controls` on/off round-trip) is covered. "Context menu disabled when no controls" remains — quick asserting-observation test on top of `#uninstallControls`. |
 | mapml-viewer/mapml-viewerHeightAndWidthAttributes.test.js | PORT | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | `width`/`height` attributes set host inline style and resize the map; numeric getter/setter reflects to attribute. |
 | mapml-viewer/mapml-viewerScale.test.js | PORT | pending | | Scale control output at various zooms. We install ScaleControl; pin the numeric output ranges. |
 | mapml-viewer/staticAttribute.test.js | DEFER | pending | | `static` attribute (server-rendered MapML). Behind the parser hardening. |
@@ -245,7 +245,7 @@ intentionally out of scope (SKIP).
 ## Suggested next slices (smallest-effort, highest-value first)
 
 Recent slices that landed (with tests in `tests/`, currently
-67/67 Playwright green; Vitest 22/22):
+75/75 Playwright green; Vitest 22/22):
 
 - unknown-projection warning + WGS84/CBMTILE/APSTILE distinction
 - layerLabel default `'Layer'`
@@ -309,6 +309,19 @@ Recent slice that landed (context menu, first pass):
   meta until per-extent inference lands. [demo/layer-context-menu.html](demo/layer-context-menu.html)
   is the OSMTILE fixture with declared GCRS extents for two layers.
 
+Recent slice that landed (`controlslist` / `controlsList` DOMTokenList):
+
+- **ControlsTokenList** — [src/core/controlsList.ts](src/core/controlsList.ts)
+  + [tests/controls-list.spec.ts](tests/controls-list.spec.ts) (8 tests).
+  Typed port of the MapML.js `DOMTokenList` shim; supports the same 7
+  tokens (`noreload`, `nofullscreen`, `nozoom`, `nolayer`, `noscale`
+  additive-subtractive; `geolocation`, `search` opt-in). Wired into
+  `<mapml-viewer>` as `controlsList` (attribute + property). Fixes a bug
+  where `GeolocateControl` was rendered by default — it is now opt-in
+  via `controlslist="geolocation"`, matching MapML.js. `search` token is
+  accepted (with a one-shot console warning) until SearchButton lands.
+  [demo/controls-list.html](demo/controls-list.html) is the fixture.
+
 Remaining low-hanging:
 
 1. **PCRS extent + `layer.extent` PCRS/TCRS object** — biggest remaining
@@ -316,10 +329,9 @@ Remaining low-hanging:
    Unlocks the rest of mapElement/metaDefault/missingMetaParameters and
    raises `MapExtent.zoomTo()` from "fallback to layer" to "derive from
    `<map-input>` min/max".
-2. **mapml-viewerControls.test.js** — "context menu (and layer context
-   menu) disabled when `controls` attribute is absent". Our
-   `#uninstallControls` already tears both menus down; this is a small
-   assertion test.
+2. **`<map-caption>` → aria-label** — MapML.js parses the first
+   `<map-caption>` child and mirrors it as the viewer's `aria-label`.
+   Tiny addition; unblocks `mapml-viewerCaption.test.js`.
 
 After those small wins, the next concentrated TDD push is either
 **Copy submenu + View Source + Paste** (map-level menu completion —

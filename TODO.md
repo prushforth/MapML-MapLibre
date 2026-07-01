@@ -135,6 +135,36 @@ Sources of truth:
   ReloadButton; the menu's Reload item inherits it.
 
 
+## `controlslist` / `controlsList`  *(done; gaps below)*
+
+`<mapml-viewer>` exposes the same `controlslist` attribute + `controlsList`
+DOMTokenList property as MapML.js. Wired into `#installControls` so each
+token gates the corresponding install decision — subtractive tokens
+(`noreload`, `nofullscreen`, `nozoom`, `nolayer`, `noscale`) skip a
+default-on control; additive tokens (`geolocation`, `search`) opt into a
+default-off control. Matches MapML.js exactly so authors can copy pages
+across renderers.
+
+Sources of truth:
+- Token-list wrapper: [src/core/controlsList.ts](src/core/controlsList.ts)
+- Wiring: `#installControls` / `#uninstallControls` / getter+setter in
+  [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts).
+- Tests: [tests/controls-list.spec.ts](tests/controls-list.spec.ts) (8
+  tests).
+- Reference: `../MapML.js/src/mapml/utils/DOMTokenList.js` +
+  the `_controlsList` / `_showControls` machinery in
+  `../MapML.js/src/mapml-viewer.js`.
+
+### Remaining gaps
+
+- **`search` token no-ops with a one-shot warning** — SearchButton is not
+  implemented yet. The token is accepted (round-trips the attribute) but
+  emits `console.warn('… search UI is not yet implemented')` on install.
+  Remove the warning when SearchButton lands.
+- **`controlsList` on `web-map`** — MapML.js also exposes this on the
+  legacy `<web-map>` element. We ship `<mapml-viewer>` only, so N/A.
+
+
 ## `view` attribute — flat / globe / perspective  *(design; not started)*
 
 MapLibre GL JS supports globe and perspective rendering modes over a

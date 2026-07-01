@@ -12,6 +12,7 @@ import { reloadButtonCss } from '../controls/reloadButton.css';
 import { ContextMenu } from '../controls/ContextMenu';
 import { contextMenuCss } from '../controls/contextMenu.css';
 import { LayerContextMenu } from '../controls/LayerContextMenu';
+import { ControlsTokenList, CONTROLSLIST_TOKENS } from '../core/controlsList';
 import { type Locale, pickLocale } from '../i18n/locale';
 import type { MapLayer } from './map-layer';
 import type { MapMeta } from './map-meta';
@@ -25,7 +26,13 @@ import type { MapMeta } from './map-meta';
  *   top-left:    Zoom (`maplibregl.NavigationControl`), Reload, Fullscreen
  *   top-right:   LayerControl
  *   bottom-left: Scale
- *   bottom-right: Geolocate, Attribution (compact)
+ *   bottom-right: Attribution (compact) — geolocate stacks above it when
+ *                 opted in via `controlslist="geolocation"`
+ *
+ * Each individual control can be hidden or opted into via the
+ * `controlslist` attribute (subtractive tokens `noreload`, `nofullscreen`,
+ * `nozoom`, `nolayer`, `noscale`; additive tokens `geolocation`, `search`),
+ * exposed as a live {@link ControlsTokenList} on {@link MapmlViewer.controlsList}.
  *
  * `<map-layer>` children register themselves with this viewer so the
  * LayerControl can list them; changes are broadcast via the
@@ -45,6 +52,7 @@ export class MapmlViewer extends HTMLElement {
     'zoom',
     'projection',
     'controls',
+    'controlslist',
     'width',
     'height'
   ] as const;
@@ -56,6 +64,18 @@ export class MapmlViewer extends HTMLElement {
   #connected = false;
   #layers: MapLayer[] = [];
   #controls: ControlsBag = {};
+  /**
+   * Tokenised `controlslist` attribute. Created in {@link connectedCallback}
+   * (needs `this` to be in the DOM before we can reflect back to the
+   * attribute without hitting an infinite loop via `attributeChangedCallback`).
+   */
+  #controlsList: ControlsTokenList | null = null;
+  /**
+   * Set to `true` after warning once about the `search` token, which is
+   * accepted but has no UI yet. Reset by {@link #uninstallControls} so a
+   * fresh install can warn again if the token is later re-added.
+   */
+  #searchWarned = false;
 
   #history: HistoryEntry[] = [];
   #historyIndex = -1;
@@ -90,6 +110,16 @@ ${contextMenuCss}`;
   connectedCallback(): void {
     if (this.#connected) return;
     this.#connected = true;
+
+    // Initialise the token list before we install controls, since the
+    // install logic reads `contains('geolocation')` etc. Reflect the
+    // attribute's initial value in without triggering a re-entrant call.
+    this.#controlsList = new ControlsTokenList(
+      this.getAttribute('controlslist'),
+      this,
+      'controlslist',
+      CONTROLSLIST_TOKENS
+    );
 
     const projAttr = this.getAttribute('projection');
     if (projAttr !== null) this.#warnIfBadProjection(projAttr);
@@ -144,6 +174,18 @@ ${contextMenuCss}`;
       } else {
         this.#uninstallControls();
       }
+    } else if (name === 'controlslist') {
+      // Guard against re-entrance: our own setter reflects back here.
+      if (this.#controlsList && !this.#controlsList.valueSet) {
+        this.#controlsList.value = newValue;
+      }
+      // Re-install controls so the new token set takes effect. Cheap:
+      // MapLibre's addControl/removeControl are idempotent per instance,
+      // and #installControls guards on `!this.#controls.<key>`.
+      if (this.hasAttribute('controls')) {
+        this.#uninstallControls();
+        void this.#installControls();
+      }
     } else if (name === 'projection') {
       if (newValue !== null) this.#warnIfBadProjection(newValue);
       // Live projection switching is not supported in v1; the warning is
@@ -155,6 +197,27 @@ ${contextMenuCss}`;
 
   get renderer(): MapLibreRenderer {
     return this.#renderer;
+  }
+
+  /**
+   * Tokenised representation of the `controlslist` attribute. Read/write:
+   * assigning a string is equivalent to `setAttribute('controlslist', v)`;
+   * use the DOMTokenList methods (`add`, `remove`, `toggle`, `replace`,
+   * `contains`, `supports`) for finer-grained mutation.
+   *
+   * Returns `null` before `connectedCallback` has run.
+   */
+  get controlsList(): ControlsTokenList | null {
+    return this.#controlsList;
+  }
+  set controlsList(value: string) {
+    if (this.#controlsList) {
+      this.#controlsList.value = value;
+    } else {
+      // Pre-connect: fall back to attribute reflection; the token list
+      // will be built off this value in connectedCallback.
+      this.setAttribute('controlslist', value);
+    }
   }
 
   /** Resolves once the underlying MapLibre map has finished loading. */
@@ -442,17 +505,23 @@ ${contextMenuCss}`;
     if (!this.#connected || !this.hasAttribute('controls')) return;
 
     // Order matters: MapLibre stacks each position vertically in install order.
+    // `controlslist` tokens gate each install decision. Subtractive tokens
+    // (`nozoom`, `noreload`, `nofullscreen`, `nolayer`, `noscale`) skip a
+    // default-on control; additive tokens (`geolocation`, `search`) opt
+    // *in* to a default-off control. See CONTROLSLIST_TOKENS.
+    const list = this.#controlsList;
+    const has = (token: string): boolean => !!list && list.contains(token);
 
     // top-left: zoom, reload, fullscreen
-    if (!this.#controls.nav) {
+    if (!this.#controls.nav && !has('nozoom')) {
       this.#controls.nav = new maplibregl.NavigationControl({ showCompass: false });
       this.#renderer.addControl(this.#controls.nav, 'top-left');
     }
-    if (!this.#controls.reload) {
+    if (!this.#controls.reload && !has('noreload')) {
       this.#controls.reload = new ReloadButton(this);
       this.#renderer.addControl(this.#controls.reload, 'top-left');
     }
-    if (!this.#controls.fullscreen) {
+    if (!this.#controls.fullscreen && !has('nofullscreen')) {
       // Fullscreen the viewer host (not just the map container) so the
       // shadow-DOM context menu, which is a sibling of the map container,
       // remains rendered in fullscreen mode.
@@ -460,12 +529,13 @@ ${contextMenuCss}`;
       this.#renderer.addControl(this.#controls.fullscreen, 'top-left');
     }
 
-    // top-right: layer control
-    if (!this.#controls.layerControl) {
+    // top-right: layer control (and its right-click menu piggybacks on the
+    // same `nolayer` gate — no menu if there's no control to target)
+    if (!this.#controls.layerControl && !has('nolayer')) {
       this.#controls.layerControl = new LayerControl(this);
       this.#renderer.addControl(this.#controls.layerControl, 'top-right');
     }
-    if (!this.#controls.layerContextMenu) {
+    if (!this.#controls.layerContextMenu && !has('nolayer')) {
       // Owns the .mapml-layer-menu / .mapml-extent-menu right-click menus
       // that target the LayerControl's fieldsets. Independent of the main
       // map-canvas ContextMenu, but mounted in the same shadow root so its
@@ -478,12 +548,14 @@ ${contextMenuCss}`;
     }
 
     // bottom-left: scale
-    if (!this.#controls.scale) {
+    if (!this.#controls.scale && !has('noscale')) {
       this.#controls.scale = new maplibregl.ScaleControl({ unit: 'metric' });
       this.#renderer.addControl(this.#controls.scale, 'bottom-left');
     }
 
-    // bottom-right: attribution pinned to the corner, geolocate stacked above it.
+    // bottom-right: attribution (always on — upstream also keeps
+    // attribution outside the toggleable set), geolocate stacked above it
+    // when opted in via `controlslist="geolocation"`.
     if (!this.#controls.attribution) {
       this.#controls.attribution = new maplibregl.AttributionControl({ compact: true });
       this.#renderer.addControl(this.#controls.attribution, 'bottom-right');
@@ -512,15 +584,27 @@ ${contextMenuCss}`;
         });
       }
     }
-    if (!this.#controls.geolocate) {
+    if (!this.#controls.geolocate && has('geolocation')) {
       this.#controls.geolocate = new maplibregl.GeolocateControl({
         positionOptions: { enableHighAccuracy: false },
         trackUserLocation: true
       });
       this.#renderer.addControl(this.#controls.geolocate, 'bottom-right');
     }
+    if (has('search') && !this.#searchWarned) {
+      // SearchButton is not implemented yet (blocked on <map-link rel="search">).
+      // Accept the token so authors can start using it, but warn once so
+      // the missing UI isn't silent.
+      console.warn(
+        '<mapml-viewer>: controlslist token "search" is accepted but the ' +
+          'search UI is not yet implemented in MapML-MapLibre.'
+      );
+      this.#searchWarned = true;
+    }
 
     // Context menu — not a MapLibre IControl; mounted in the shadow root.
+    // Always installed alongside the map itself: none of the upstream
+    // controlslist tokens gate it.
     if (!this.#controls.contextMenu) {
       this.#controls.contextMenu = new ContextMenu(this, this.shadowRoot!, this.locale);
     }
@@ -539,6 +623,9 @@ ${contextMenuCss}`;
       }
       delete this.#controls[key];
     }
+    // Reset one-shot warnings so a subsequent re-install can warn again
+    // if the token is still (or now) present.
+    this.#searchWarned = false;
   }
 }
 
