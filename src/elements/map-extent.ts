@@ -22,13 +22,29 @@ import type { Locale } from '../i18n/locale';
  * list before evaluating their `tref`.
  */
 export class MapExtent extends HTMLElement {
-  static readonly observedAttributes = ['units', 'checked', 'hidden', 'label', 'opacity'] as const;
+  static readonly observedAttributes = [
+    'units',
+    'checked',
+    'hidden',
+    'label',
+    'opacity',
+    'disabled'
+  ] as const;
 
   #childLayerIds = new Set<string>();
   #opacity = 1;
   /** Cached at connect-time; see the equivalent field on `MapLayer`. */
   #owningViewer: MapmlViewer | null = null;
   #owningLayer: MapLayer | null = null;
+  /**
+   * Set while {@link #validateDisabled} is writing the `disabled`
+   * attribute so the observer doesn't re-enter this element's own
+   * validation. External writes still fall through to the observer,
+   * where they get overwritten by the next validation pass — the
+   * `disabled` attribute is a computed read-only reflection of
+   * `#validateDisabled`, matching MapML.js semantics.
+   */
+  #writingDisabled = false;
 
   get viewer(): MapmlViewer | null {
     return this.#owningViewer ?? (this.closest('mapml-viewer') as MapmlViewer | null);
@@ -50,6 +66,20 @@ export class MapExtent extends HTMLElement {
   set checked(value: boolean) {
     if (value) this.setAttribute('checked', '');
     else this.removeAttribute('checked');
+  }
+
+  /**
+   * Read-only reflection of the `disabled` attribute. The attribute is
+   * written only by {@link #validateDisabled}; setting it from author
+   * code has no persistent effect — the next validation pass will
+   * overwrite it. Matches MapML.js's `map-extent.disabled` semantics.
+   *
+   * An extent is disabled when its `units` don't match the viewer's
+   * `projection` (planned: also when its bounds fall outside the map's
+   * view or zoom range, once bounds derivation lands).
+   */
+  get disabled(): boolean {
+    return this.hasAttribute('disabled');
   }
 
   get label(): string {
@@ -90,6 +120,7 @@ export class MapExtent extends HTMLElement {
 
   /** Visibility considering both this extent and its owning layer. */
   get effectivelyVisible(): boolean {
+    if (this.disabled) return false;
     const layer = this.parentLayer;
     const layerOn = layer ? layer.checked && !layer.hasAttribute('hidden') : true;
     return layerOn && this.checked && !this.hasAttribute('hidden');
@@ -155,15 +186,27 @@ export class MapExtent extends HTMLElement {
   connectedCallback(): void {
     this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
     this.#owningLayer = this.closest('map-layer') as MapLayer | null;
+    // Compute the projection-mismatch disabled state now that we have
+    // a reference to the viewer. Also nudges the owning layer to
+    // re-tally its extents so its own `disabled` state stays in sync.
+    this.#validateDisabled();
+    this.#owningLayer?.validateDisabled();
   }
 
   disconnectedCallback(): void {
+    // Snapshot the layer we were attached to before we clear it, so
+    // the removal can trigger a re-tally on the (still-connected)
+    // layer's remaining extents. Without this, removing the last
+    // disabled extent from an otherwise-disabled layer would leave
+    // the layer stuck in the disabled state.
+    const layer = this.#owningLayer;
     // The extent's child <map-link>s have already torn themselves down via
     // their own disconnectedCallback, but if this extent had no child links
     // the viewer still needs to refresh the layer control.
     this.#owningViewer?.notifyLayersChanged();
     this.#owningViewer = null;
     this.#owningLayer = null;
+    layer?.validateDisabled();
   }
 
   attributeChangedCallback(
@@ -183,6 +226,23 @@ export class MapExtent extends HTMLElement {
       this.viewer?.notifyLayersChanged();
     } else if (name === 'label') {
       this.viewer?.notifyLayersChanged();
+    } else if (name === 'units') {
+      // A projection change re-runs the disable check; the owning
+      // layer then re-tallies its extents.
+      this.#validateDisabled();
+      this.parentLayer?.validateDisabled();
+    } else if (name === 'disabled') {
+      if (this.#writingDisabled) return;
+      // Author writes to `disabled` don't stick — recompute from the
+      // canonical inputs. If the author-written value happens to
+      // match the computed value the recomputation is a no-op; if
+      // not, the attribute snaps back on the next microtask.
+      this.#validateDisabled();
+      // Disabled extents don't render; force visibility fan-out.
+      this.refreshVisibility();
+      // Rebuild the layer control so the fieldset picks up the new
+      // disabled styling (italic label, disabled checkbox/slider).
+      this.viewer?.notifyLayersChanged();
     } else if (name === 'opacity') {
       // Parse the attribute; missing/blank/non-numeric falls back to 1.
       const parsed = newValue === null ? 1 : Number(newValue);
@@ -192,6 +252,61 @@ export class MapExtent extends HTMLElement {
       // fieldset is built).
       this.viewer?.notifyLayersChanged();
     }
+  }
+
+  /**
+   * Public entry point for parents/tests to force a disabled recheck.
+   * Delegates to the private `#validateDisabled`. Named without a
+   * leading `_` because it's a real API surface (called from the
+   * owning `<map-layer>`'s own `validateDisabled`).
+   */
+  validateDisabled(): boolean {
+    return this.#validateDisabled();
+  }
+
+  /**
+   * Compare this extent's raw `units` attribute against the viewer's
+   * raw `projection` attribute. We deliberately bypass the sanitising
+   * `units` getter (which folds unknown values to `OSMTILE`) so that
+   * an author-written `units="CBMTILE"` is correctly detected as a
+   * mismatch when the viewer is `OSMTILE`. Missing attributes fall
+   * back to the same `OSMTILE` default the getters use.
+   */
+  #projectionMatch(): boolean {
+    const rawUnits = this.getAttribute('units') ?? 'OSMTILE';
+    const rawViewerProj =
+      this.viewer?.getAttribute('projection') ?? 'OSMTILE';
+    return rawUnits.toUpperCase() === rawViewerProj.toUpperCase();
+  }
+
+  /**
+   * Recompute the `disabled` state and reflect it to the attribute.
+   * Currently the only trigger is a projection mismatch between this
+   * extent's `units` and the viewer's `projection`; once per-extent
+   * bounds derivation lands, out-of-view / out-of-zoom-range extents
+   * will also flip disabled here.
+   *
+   * Returns the boolean `disabled` state so `<map-layer>` can tally
+   * without re-reading the attribute.
+   */
+  #validateDisabled(): boolean {
+    const shouldBeDisabled = !this.#projectionMatch();
+    const isDisabled = this.hasAttribute('disabled');
+    if (shouldBeDisabled === isDisabled) return shouldBeDisabled;
+    // Guard the observer so `attributeChangedCallback('disabled')`
+    // doesn't loop back into this method.
+    this.#writingDisabled = true;
+    try {
+      if (shouldBeDisabled) this.setAttribute('disabled', '');
+      else this.removeAttribute('disabled');
+    } finally {
+      this.#writingDisabled = false;
+    }
+    // Author-visible state changed → renderer visibility and layer
+    // control both need a refresh.
+    this.refreshVisibility();
+    this.viewer?.notifyLayersChanged();
+    return shouldBeDisabled;
   }
 
   /**
@@ -295,6 +410,28 @@ export class MapExtent extends HTMLElement {
       this.setOpacity(Number(opacitySlider.value));
     });
     opacityDetails.appendChild(opacitySlider);
+
+    // Reflect the current `disabled` state onto the freshly-built
+    // fieldset. Matches MapML.js's `toggleLayerControlDisabled`:
+    // disable the checkbox + opacity slider and italicise the label
+    // and opacity summary. Buttons (remove, settings) stay enabled so
+    // that the context menu and settings drawer remain reachable —
+    // matching MapML.js's accessibility contract for disabled items.
+    //
+    // NB: we tag the fieldset with the class `mapml-layer-item-disabled`
+    // (and not `aria-disabled="true"` on the outer fieldset) because
+    // ARIA's disabled semantics cascade to descendants — including the
+    // remove/settings buttons, which we deliberately want to stay
+    // reachable.
+    if (this.disabled) {
+      fieldset.classList.add('mapml-layer-item-disabled');
+      checkbox.disabled = true;
+      checkbox.setAttribute('aria-disabled', 'true');
+      opacitySlider.disabled = true;
+      opacitySlider.setAttribute('aria-disabled', 'true');
+      toggleLabel.style.fontStyle = 'italic';
+      opacitySummary.style.fontStyle = 'italic';
+    }
 
     return fieldset;
   }

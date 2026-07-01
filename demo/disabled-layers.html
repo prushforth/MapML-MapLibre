@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Disabled layers &amp; sub-layers</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      mapml-viewer {
+        display: block;
+        height: 100vh;
+      }
+    </style>
+    <script type="module" src="../src/index.ts"></script>
+  </head>
+  <body>
+    <!--
+      Three <map-layer> children showcase the disabled-state accessibility
+      feature:
+
+        1. "Fully enabled" — its single OSMTILE extent matches the viewer's
+           projection; nothing is disabled.
+
+        2. "Mixed extents" — has one OSMTILE (enabled) sub-layer and one
+           CBMTILE (disabled) sub-layer. The layer itself stays enabled;
+           only the CBMTILE sub-layer entry appears italic + inert.
+
+        3. "All CBMTILE" — every extent is CBMTILE; the whole layer entry
+           (and its extent entry) become italic + inert, matching the
+           MapML.js rule for a layer whose extents all mismatch the map
+           projection.
+    -->
+    <mapml-viewer projection="OSMTILE" lat="45.4" lon="-75.7" zoom="3" controls>
+      <map-layer data-testid="lyr-enabled" label="Fully enabled" checked>
+        <map-extent data-testid="ext-enabled" units="OSMTILE" checked label="OSMTILE">
+          <map-input name="z" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+          <map-link
+            rel="license"
+            href="https://www.openstreetmap.org/copyright"
+            title="© OpenStreetMap contributors"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+
+      <map-layer data-testid="lyr-mixed" label="Mixed extents" checked>
+        <map-extent data-testid="ext-mixed-osm" units="OSMTILE" checked label="OSMTILE (enabled)">
+          <map-input name="z" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+        <map-extent data-testid="ext-mixed-cbm" units="CBMTILE" checked label="CBMTILE (disabled)">
+          <map-input name="z" type="zoom" min="0" max="17"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://example.invalid/cbm/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+
+      <map-layer data-testid="lyr-all-cbm" label="All CBMTILE" checked>
+        <map-extent data-testid="ext-cbm-only" units="CBMTILE" checked label="CBMTILE">
+          <map-input name="z" type="zoom" min="0" max="17"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://example.invalid/cbm/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+    </mapml-viewer>
+  </body>
+</html>

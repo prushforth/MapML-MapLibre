@@ -40,7 +40,7 @@ export interface LayerExtent {
  * and the `checked` state, and toggles `checked` when the user clicks.
  */
 export class MapLayer extends HTMLElement {
-  static readonly observedAttributes = ['checked', 'label', 'hidden', 'opacity'] as const;
+  static readonly observedAttributes = ['checked', 'label', 'hidden', 'opacity', 'disabled'] as const;
 
   /** Child ids registered without going through a `<map-extent>` (rare; legacy path). */
   #directChildIds = new Set<string>();
@@ -51,6 +51,14 @@ export class MapLayer extends HTMLElement {
    * returns `null` — we'd otherwise silently fail to unregister.
    */
   #owningViewer: MapmlViewer | null = null;
+  /**
+   * Set while `validateDisabled` is writing the `disabled` attribute
+   * so the observer doesn't re-enter the tally. External writes still
+   * fall through to the observer, where they get overwritten by the
+   * next validation pass — the attribute is a read-only reflection of
+   * `validateDisabled`, matching MapML.js.
+   */
+  #writingDisabled = false;
 
   get viewer(): MapmlViewer | null {
     return this.#owningViewer ?? (this.closest('mapml-viewer') as MapmlViewer | null);
@@ -63,6 +71,18 @@ export class MapLayer extends HTMLElement {
   set checked(value: boolean) {
     if (value) this.setAttribute('checked', '');
     else this.removeAttribute('checked');
+  }
+
+  /**
+   * Read-only reflection of the `disabled` attribute. Set only by
+   * {@link MapLayer.validateDisabled}; author writes get overwritten
+   * on the next validation pass. Matches MapML.js's
+   * `map-layer.disabled` semantics: `true` when every non-hidden
+   * `<map-extent>` child is disabled (and the layer has at least one
+   * such extent).
+   */
+  get disabled(): boolean {
+    return this.hasAttribute('disabled');
   }
 
   get label(): string {
@@ -234,6 +254,11 @@ export class MapLayer extends HTMLElement {
   connectedCallback(): void {
     this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
     this.#owningViewer?.registerLayer(this);
+    // Extents that upgraded before this layer already called
+    // validateDisabled on us during their own connect; run one more
+    // pass now that we're fully wired so a layer with no extents
+    // (yet) still lands in a defined state.
+    this.validateDisabled();
   }
 
   disconnectedCallback(): void {
@@ -266,6 +291,14 @@ export class MapLayer extends HTMLElement {
       // we add a more granular update path.
     } else if (name === 'label') {
       this.viewer?.notifyLayersChanged();
+    } else if (name === 'disabled') {
+      if (this.#writingDisabled) return;
+      // Author writes to `disabled` don't stick — recompute from the
+      // extents. If the author-written value matches the computed
+      // value the recomputation is a no-op; if not, it snaps back on
+      // the next microtask.
+      this.validateDisabled();
+      this.viewer?.notifyLayersChanged();
     } else if (name === 'opacity') {
       // Parse the attribute; missing/blank/non-numeric falls back to 1.
       const parsed = newValue === null ? 1 : Number(newValue);
@@ -275,6 +308,43 @@ export class MapLayer extends HTMLElement {
       // fieldset is built).
       this.viewer?.notifyLayersChanged();
     }
+  }
+
+  /**
+   * Tally direct-child `<map-extent>` elements to derive this layer's
+   * own `disabled` state and reflect it to the attribute. Matches
+   * MapML.js's `map-layer._validateDisabled`: the layer becomes
+   * disabled when it has at least one non-hidden extent and every one
+   * of them is disabled.
+   *
+   * Called by each `<map-extent>` after its own `#validateDisabled`
+   * flips state, and by `connectedCallback` so a layer with no
+   * extents lands in a defined state.
+   */
+  validateDisabled(): boolean {
+    let total = 0;
+    let disabled = 0;
+    for (const ext of this.#extents()) {
+      // MapML.js's tally excludes `hidden` extents (they can't be
+      // seen by the user anyway). Match that: a layer whose only
+      // visible extent is enabled shouldn't be flagged disabled just
+      // because a hidden sibling has a projection mismatch.
+      if (ext.hasAttribute('hidden')) continue;
+      total += 1;
+      if (ext.disabled) disabled += 1;
+    }
+    const shouldBeDisabled = total > 0 && disabled === total;
+    const isDisabled = this.hasAttribute('disabled');
+    if (shouldBeDisabled === isDisabled) return shouldBeDisabled;
+    this.#writingDisabled = true;
+    try {
+      if (shouldBeDisabled) this.setAttribute('disabled', '');
+      else this.removeAttribute('disabled');
+    } finally {
+      this.#writingDisabled = false;
+    }
+    this.viewer?.notifyLayersChanged();
+    return shouldBeDisabled;
   }
 
   *#extents(): IterableIterator<MapExtent & MapExtentWithCount> {
@@ -415,6 +485,23 @@ export class MapLayer extends HTMLElement {
       extentsFieldset.setAttribute('hidden', '');
     }
     settings.appendChild(extentsFieldset);
+
+    // Reflect the current `disabled` state onto the freshly-built
+    // fieldset. Matches MapML.js's `toggleLayerControlDisabled`:
+    // disable the checkbox + opacity slider and italicise the label
+    // and opacity summary. Buttons stay enabled so the context menu
+    // remains reachable. See the equivalent block in
+    // MapExtent.getLayerControlHTML for why we use a class instead of
+    // aria-disabled on the outer fieldset.
+    if (this.disabled) {
+      fieldset.classList.add('mapml-layer-item-disabled');
+      checkbox.disabled = true;
+      checkbox.setAttribute('aria-disabled', 'true');
+      opacitySlider.disabled = true;
+      opacitySlider.setAttribute('aria-disabled', 'true');
+      toggleLabel.style.fontStyle = 'italic';
+      opacitySummary.style.fontStyle = 'italic';
+    }
 
     return fieldset;
   }

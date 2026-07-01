@@ -302,8 +302,16 @@ button.mapml-button:disabled,
   cursor: row-resize;
 }
 
-/* Disabled extents show their name in italic */
-.leaflet-control-layers-overlays fieldset:disabled span.mapml-layer-item-name {
+/* Disabled layer/extent fieldsets show their name in italic. Matches
+ * MapML.js's mapml.css rule but also targets .mapml-layer-item-disabled
+ * (added by MapLayer/MapExtent.getLayerControlHTML) because we don't
+ * put aria-disabled on the outer fieldset — that would cascade the
+ * disabled state to descendants including the remove/settings buttons,
+ * breaking the context-menu contract MapML.js preserves for disabled
+ * layers. */
+.leaflet-control-layers-overlays fieldset:disabled span.mapml-layer-item-name,
+.leaflet-control-layers-overlays fieldset.mapml-layer-item-disabled span.mapml-layer-item-name,
+.leaflet-control-layers-overlays fieldset.mapml-layer-item-disabled span.mapml-extent-item-name {
   font-style: italic;
 }
 
