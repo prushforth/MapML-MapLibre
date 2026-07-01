@@ -8,6 +8,7 @@ import { MapExtent } from './map-extent';
 import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
+import type { Locale } from '../i18n/locale';
 
 /**
  * Simple-shape extent surface for `<map-layer>`. Both fields may be
@@ -65,7 +66,11 @@ export class MapLayer extends HTMLElement {
   }
 
   get label(): string {
-    return this.getAttribute('label') ?? 'Layer';
+    // Fall back to the localized default (`dfLayer`) so authors who omit
+    // `label` see the same string MapML.js would show. `viewer` is null
+    // between construction and connectedCallback, in which case we
+    // return the English literal — matches the pre-locale behaviour.
+    return this.getAttribute('label') ?? this.viewer?.locale.dfLayer ?? 'Layer';
   }
 
   /**
@@ -297,8 +302,12 @@ export class MapLayer extends HTMLElement {
    *         summary + range input
    *       fieldset.mapml-layer-grouped-extents
    *         (each <map-extent>.getLayerControlHTML())
+   *
+   * `locale` is passed in by the {@link LayerControl} so all UI strings
+   * (button titles, opacity summary) come from the same {@link Locale}
+   * object that drives the rest of the viewer's chrome.
    */
-  getLayerControlHTML(): HTMLFieldSetElement {
+  getLayerControlHTML(locale: Locale): HTMLFieldSetElement {
     const fieldset = document.createElement('fieldset');
     fieldset.className = 'mapml-layer-item';
     fieldset.setAttribute('aria-grabbed', 'false');
@@ -342,7 +351,7 @@ export class MapLayer extends HTMLElement {
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
     removeBtn.className = 'mapml-layer-item-remove-control mapml-button';
-    removeBtn.title = 'Remove layer';
+    removeBtn.title = locale.lmRemoveLayer;
     removeBtn.innerHTML = "<span aria-hidden='true'>&#10005;</span>";
     removeBtn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -354,7 +363,7 @@ export class MapLayer extends HTMLElement {
     const settingsBtn = document.createElement('button');
     settingsBtn.type = 'button';
     settingsBtn.className = 'mapml-layer-item-settings-control mapml-button';
-    settingsBtn.title = 'Layer settings';
+    settingsBtn.title = locale.lmLayerSettings;
     settingsBtn.setAttribute('aria-expanded', 'false');
     const settingsIconHost = document.createElement('span');
     settingsIconHost.className = 'mapml-button-icon';
@@ -374,7 +383,7 @@ export class MapLayer extends HTMLElement {
     settings.appendChild(opacityDetails);
 
     const opacitySummary = document.createElement('summary');
-    opacitySummary.textContent = 'Opacity';
+    opacitySummary.textContent = locale.lcOpacity;
     const summaryId = `mapml-layer-item-opacity-${nextControlId()}`;
     opacitySummary.id = summaryId;
     opacityDetails.appendChild(opacitySummary);
@@ -399,7 +408,7 @@ export class MapLayer extends HTMLElement {
     let visibleExtentCount = 0;
     for (const ext of this.#extents()) {
       if (ext.hasAttribute('hidden')) continue;
-      extentsFieldset.appendChild(ext.getLayerControlHTML());
+      extentsFieldset.appendChild(ext.getLayerControlHTML(locale));
       visibleExtentCount += 1;
     }
     if (visibleExtentCount === 0) {

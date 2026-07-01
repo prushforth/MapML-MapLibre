@@ -4,6 +4,7 @@ import type { MapInput } from './map-input';
 import type { MapLayer } from './map-layer';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
+import type { Locale } from '../i18n/locale';
 
 /**
  * `<map-extent>` — projection-scoped grouping of `<map-input>` and `<map-link>`.
@@ -52,7 +53,13 @@ export class MapExtent extends HTMLElement {
   }
 
   get label(): string {
-    return this.getAttribute('label') ?? this.units;
+    // MapML.js falls back to `mapEl.locale.dfExtent` (e.g. "Sub-layer"),
+    // not the projection identifier. `viewer` is null between construction
+    // and connectedCallback — in that window we return `units` as a
+    // technical placeholder so unlabelled extents still self-describe.
+    const attr = this.getAttribute('label');
+    if (attr !== null) return attr;
+    return this.viewer?.locale.dfExtent ?? this.units;
   }
 
   get opacity(): number {
@@ -191,8 +198,12 @@ export class MapExtent extends HTMLElement {
    * Build the MapML.js-style layer-control fieldset for this extent. The
    * returned `<fieldset class="mapml-layer-extent">` carries the same class
    * structure as MapML.js so authors can target it with the same CSS.
+   *
+   * `locale` is passed in by the parent {@link MapLayer.getLayerControlHTML}
+   * so all UI strings come from the same {@link Locale} object that
+   * drives the rest of the viewer's chrome.
    */
-  getLayerControlHTML(): HTMLFieldSetElement {
+  getLayerControlHTML(locale: Locale): HTMLFieldSetElement {
     const fieldset = document.createElement('fieldset');
     fieldset.className = 'mapml-layer-extent';
     fieldset.setAttribute('aria-grabbed', 'false');
@@ -236,7 +247,7 @@ export class MapExtent extends HTMLElement {
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
     removeBtn.className = 'mapml-layer-item-remove-control mapml-button';
-    removeBtn.title = 'Remove sub-layer';
+    removeBtn.title = locale.lmRemoveExtent;
     removeBtn.innerHTML = "<span aria-hidden='true'>&#10005;</span>";
     removeBtn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -248,7 +259,7 @@ export class MapExtent extends HTMLElement {
     const settingsBtn = document.createElement('button');
     settingsBtn.type = 'button';
     settingsBtn.className = 'mapml-layer-item-settings-control mapml-button';
-    settingsBtn.title = 'Sub-layer settings';
+    settingsBtn.title = locale.lmExtentSettings;
     settingsBtn.setAttribute('aria-expanded', 'false');
     const settingsIconHost = document.createElement('span');
     settingsIconHost.className = 'mapml-button-icon';
@@ -268,7 +279,7 @@ export class MapExtent extends HTMLElement {
     settings.appendChild(opacityDetails);
 
     const opacitySummary = document.createElement('summary');
-    opacitySummary.textContent = 'Opacity';
+    opacitySummary.textContent = locale.lcOpacity;
     const summaryId = `mapml-extent-item-opacity-${nextControlId()}`;
     opacitySummary.id = summaryId;
     opacityDetails.appendChild(opacitySummary);

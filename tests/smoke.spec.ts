@@ -113,7 +113,10 @@ test.describe('controls', () => {
     const grouped = item.locator('fieldset.mapml-layer-grouped-extents');
     await expect(grouped).not.toHaveAttribute('hidden', '');
     await expect(grouped.locator('fieldset.mapml-layer-extent')).toHaveCount(1);
-    await expect(grouped.locator('.mapml-extent-item-name')).toContainText('OSMTILE');
+    // Unlabelled <map-extent> falls back to `locale.dfExtent` ("Sub-layer" in
+    // English) — matches MapML.js's `<map-extent>` default label, not the
+    // `units` attribute.
+    await expect(grouped.locator('.mapml-extent-item-name')).toContainText('Sub-layer');
   });
 
   test('Clicking the layer checkbox hides and re-shows the raster layer', async ({ page }) => {

@@ -4,9 +4,24 @@ import type { Locale } from '../i18n/locale';
 /**
  * Right-click / keyboard-activated context menu for `<mapml-viewer>`.
  *
- * Scope (MVP — matches MapML.js item ordering, deferring Copy / Paste /
- * Debug / ViewSource until those features land):
- *   Back / Forward / Reload / View Fullscreen / — / Toggle Controls
+ * Item ordering matches MapML.js's `src/mapml/handlers/ContextMenu.js`
+ * verbatim (Back / Forward / Reload / Fullscreen / — / Copy / Paste /
+ * — / Toggle Controls / Toggle Debug Mode). Items whose backing
+ * feature isn't ported yet ship *disabled* (aria-disabled=true) so:
+ *
+ *   1. Authors can see, in every shipped language, which UI is
+ *      coming — the localized labels reserve their slots.
+ *   2. Focus order and keyboard navigation match MapML.js today, so
+ *      when the underlying features land the enabled state is the only
+ *      thing that flips.
+ *   3. The View Map Source item at MapML.js index 10 is intentionally
+ *      omitted for now; add it back alongside the actual serializer.
+ *
+ * Currently active items: Back / Forward / Reload / Fullscreen /
+ * Toggle Controls.  Deferred (disabled) items: Copy (Map / Extent /
+ * Location submenu — parent shown as a single disabled entry with a
+ * `\u25B8` submenu indicator; the submenu itself is not built yet),
+ * Paste, Toggle Debug Mode.
  *
  * The menu is rendered into the viewer's shadow root (not into a
  * MapLibre control well) so its positioning is unconstrained.
@@ -126,7 +141,13 @@ export class ContextMenu {
       btn.setAttribute('role', 'menuitem');
       btn.dataset.id = def.id;
       btn.tabIndex = -1;
-      btn.innerHTML = `<span>${def.label}</span>${def.kbd ? `<kbd>${def.kbd}</kbd>` : ''}`;
+      // `<span class="mapml-contextmenu-submenu-indicator">` — separate
+      // element (not concatenated into the label text) so tests can
+      // assert against the label alone with `:has-text` / `toContainText`.
+      const indicator = def.submenuIndicator
+        ? '<span class="mapml-contextmenu-submenu-indicator" aria-hidden="true">\u25B8</span>'
+        : '';
+      btn.innerHTML = `<span>${def.label}</span>${indicator}${def.kbd ? `<kbd>${def.kbd}</kbd>` : ''}`;
       btn.addEventListener('click', () => {
         if (btn.disabled) return;
         def.run();
@@ -142,13 +163,28 @@ export class ContextMenu {
     };
 
     // Order and shortcut-hint text taken from MapML.js ContextMenu.js.
+    // Items whose backing feature isn't ported yet are added disabled so
+    // the localized label reserves its slot and focus order stays stable.
+    // MapML.js index → our index (mapping shown for clarity):
+    //   0 Back, 1 Forward, 2 Reload, 3 Fullscreen, 4 sep,
+    //   5 Copy (submenu), 6 Paste, 7 sep, 8 Toggle Controls, 9 Debug,
+    //   (10 View Source — deferred, not added here).
     this.#items = [
       make({ kind: 'item', id: 'back', label: L.cmBack, kbd: 'Alt+Left Arrow', run: () => this.#viewer.back(), isEnabled: () => this.#viewer.historyIndex > 0 }),
       make({ kind: 'item', id: 'forward', label: L.cmForward, kbd: 'Alt+Right Arrow', run: () => this.#viewer.forward(), isEnabled: () => this.#viewer.historyIndex + 1 < this.#viewer.historyLength }),
       make({ kind: 'item', id: 'reload', label: L.cmReload, kbd: 'Ctrl+R', run: () => this.#viewer.reload(), isEnabled: () => this.#viewer.historyIndex > 0 }),
       make({ kind: 'item', id: 'fullscreen', label: L.btnFullScreen, kbd: 'F', run: () => this.#toggleFullscreen() }),
       make({ kind: 'separator' }),
-      make({ kind: 'item', id: 'toggle-controls', label: L.cmToggleControls, kbd: 'T', run: () => this.#toggleControls() })
+      // Copy has a Map / Extent / Location submenu in MapML.js. The
+      // parent entry is disabled today; the submenu popup is not built
+      // yet (deferred with the copy feature). The trailing `\u25B8`
+      // marks it visually as a "will open a submenu" item so we don't
+      // silently change the DOM shape when the submenu ships.
+      make({ kind: 'item', id: 'copy', label: L.cmCopyCoords, kbd: 'C', submenuIndicator: true, run: () => {}, isEnabled: () => false }),
+      make({ kind: 'item', id: 'paste', label: L.cmPasteLayer, kbd: 'P', run: () => {}, isEnabled: () => false }),
+      make({ kind: 'separator' }),
+      make({ kind: 'item', id: 'toggle-controls', label: L.cmToggleControls, kbd: 'T', run: () => this.#toggleControls() }),
+      make({ kind: 'item', id: 'toggle-debug', label: L.cmToggleDebug, kbd: 'D', run: () => {}, isEnabled: () => false })
     ];
   }
 
@@ -465,6 +501,14 @@ type ItemDef =
       id: string;
       label: string;
       kbd?: string;
+      /**
+       * If true, the item renders a trailing `\u25B8` glyph indicating
+       * that activating it will open a submenu. Used today only by the
+       * disabled Copy item (submenu popup is deferred); when the actual
+       * submenu ships, this flag stays true and the click handler is
+       * what changes.
+       */
+      submenuIndicator?: boolean;
       run: () => void;
       isEnabled?: () => boolean;
     };

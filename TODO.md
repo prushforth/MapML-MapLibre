@@ -34,8 +34,9 @@ Sources of truth:
   alternate-style support yet.
 - **`<map-select>`** — each extent's `<map-select>` produces a
   `<details>` in the settings panel. No `<map-select>` element yet.
-- **Localisation** — MapML.js reads `mapEl.locale.lmRemoveLayer` /
-  `lcOpacity` / `lmLayerSettings`. We use hardcoded English strings.
+- **Localisation** — done for this control (see the dedicated
+  [Localisation](#localisation-mapmljs-parity-done-gaps-below) section
+  below for the whole picture).
 - **Legend link** — when a layer has `_legendUrl`, the name span wraps an
   `<a target="_blank">`. We always render plain text.
 - **Opacity blend** — `MapLayer.setOpacity()` overwrites per-extent opacity
@@ -111,15 +112,23 @@ Sources of truth:
 
 - **Copy submenu** (map / extent / location) — MapML.js opens on `C`, with
   three items each writing a serialised representation to the clipboard.
-  Ours currently has no Copy item on the map-level menu. Location-in-tcrs
-  / tilematrix is blocked on proj4 + the CRS axis tables (`src/core/crs.ts`).
-- **Paste** — MapML.js accepts `<map-feature>` / `<map-layer>` / GeoJSON
-  from the clipboard and inserts into the viewer. Blocked on `<map-feature>`
-  + parser hardening (Phase D / Phase B).
+  We now ship a **disabled** top-level `Copy` entry with a `▸` submenu
+  indicator so the localized label reserves its slot and MapML.js item
+  order (Back/Forward/Reload/Fullscreen/—/Copy/Paste/—/Toggle Controls/
+  Toggle Debug) is preserved for focus navigation. The submenu popup
+  itself is not built yet. Location-in-tcrs / tilematrix is blocked on
+  proj4 + the CRS axis tables (`src/core/crs.ts`). Submenu string keys
+  (`cmCopyMapML` / `cmCopyExtent` / `cmCopyLocation`) are already in
+  {@link Locale}, so the popup just needs to consume them when it lands.
+- **Paste** — same story: shipped as a disabled `paste` menu item with
+  its localized label + `P` shortcut hint. Enable it when the parser +
+  `<map-feature>` (Phase D / Phase B) can accept clipboard input.
 - **View Source** — MapML.js opens a new window with the serialised viewer
-  DOM. Small; would land alongside Copy.
-- **Debug Toggle** — MapML.js has a `D` shortcut + menu item that toggles
-  a debug overlay. Blocked on the debug overlay itself (Phase D).
+  DOM. Small; would land alongside Copy. Not yet added to the menu
+  (localized as `cmViewSource` but no `view-source` item exists yet).
+- **Debug Toggle** — shipped as a disabled `toggle-debug` menu item with
+  its localized label + `D` shortcut. Enable it when the debug overlay
+  itself lands (Phase D).
 - **Per-extent Zoom-To fidelity** — `MapExtent.zoomTo()` currently falls
   back to the parent layer's `<map-meta name="extent">`. Once
   `<map-input>` + CRS axis tables land, each extent should derive its own
@@ -206,11 +215,9 @@ Sources of truth:
 
 ### Remaining gaps
 
-- **Keyboard shortcuts dialog link** — MapML.js's `AttributionButton`
-  also injects a `<dialog class="shortcuts-dialog">` with the localised
-  `kbdShortcuts` / `kbdMovement` tables and an opener link in the
-  attribution popover. Not ported yet; awaits localisation work
-  (`mapEl.locale.*` is currently hardcoded English throughout).
+- **Keyboard shortcuts dialog link** — captured in the
+  [Localisation](#localisation--mapmljs-parity--done-gaps-below) section
+  below (the whole thing is a localised popup, so tracking it there).
 - **Ukraine flag + Leaflet link** — MapML.js's prefix also includes a
   Ukraine flag and the Leaflet "made with" link. Intentionally omitted:
   MapLibre isn't Leaflet, and the flag is an author-level choice, not a
@@ -219,6 +226,120 @@ Sources of truth:
   `innerHTML` directly, any future path that lets author-supplied HTML
   reach `source.attribution` must escape at the source. Today the only
   such path is `formatLicenseLink` in `map-link.ts`, and it escapes.
+
+
+## Localisation — MapML.js parity  *(done; gaps below)*
+
+Full MapML.js localisation model ported.
+
+**Model** (mirrors MapML.js's `_setLocale` in `src/mapml-viewer.js` +
+`GlobalM.js`):
+
+- Five bundles are frozen at module load and exposed on the `M`
+  singleton (`M.options.localeEn` / `localeFr` / `localeJa` / `localeSv` /
+  `localeUk`). MapML.js only bundles `localeEn` + `localeFr`; we ship
+  more, but the shape is identical.
+- `M.options.locale` starts as the bundle that best matches
+  `navigator.language`, defaulting to English. Overridable at load time
+  by a `<map-options>` element in `<head>` whose `innerHTML` is a JSON
+  object with a `locale` field — same `Object.assign(M.options, …)`
+  semantics MapML.js uses.
+- Per-viewer, `getViewerLocale(viewer)` matches the viewer against the
+  CSS `:lang()` selector for every bundled tag and falls through to
+  `M.options.locale` when no bundled tag matches — `<html lang="…">`
+  and `lang="browser-language"` both work as in MapML.js.
+- `window.M` is attached as a compatibility escape hatch so pages that
+  inspect `M.options.locale` from author JS keep working.
+
+**Localised surfaces**:
+
+- Custom controls read `viewer.locale` at install time:
+  - Context menu / LayerContextMenu items + shortcut hints
+  - LayerControl fieldset button titles, opacity summary
+  - ReloadButton title + aria-label
+  - `<map-layer>.label` default → `dfLayer`
+  - `<map-extent>.label` default → `dfExtent`
+- MapLibre-native controls get their strings via MapLibre's own
+  `locale` MapOption at Map construction (see `mapmlLocaleToMapLibre`
+  in [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts)):
+  - `NavigationControl.ZoomIn` / `.ZoomOut` → `btnZoomIn` / `btnZoomOut`
+  - `FullscreenControl.Enter` / `.Exit` → `btnFullScreen` / `btnExitFullScreen`
+  - `AttributionControl.ToggleAttribution` → `btnAttribution`
+  - `GeolocateControl.FindMyLocation` → `btnLocTrackOff` (initial state)
+- [MapmlGeolocateControl](src/controls/MapmlGeolocateControl.ts)
+  installs a `MutationObserver` on the geolocate button and flips
+  `title`/`aria-label` between `btnLocTrackOff` / `btnLocTrackOn` /
+  `btnLocTrackLastKnown` as MapLibre changes the button's state
+  classes — same three-state contract as MapML.js's `GeolocationButton`.
+  It also subscribes to MapLibre's `geolocate` /
+  `trackuserlocationend` events to:
+  - label the `.maplibregl-user-location-dot` (`title` +
+    `aria-label`) with `btnMyLocTrackOn` (ACTIVE_LOCK) or
+    `btnMyLastKnownLocTrackOn` (BACKGROUND);
+  - mount a permanent `maplibregl.Popup`
+    (`.mapml-user-location-popup`, `closeButton: false`,
+    `closeOnClick/Move: false`, `focusAfterOpen: false`) pinned to
+    the current location fix while tracking is active — same
+    visible-label semantics MapML.js gets for free from Leaflet's
+    `bindTooltip(text, { permanent: true })`;
+  - mark the dot as a keyboard tab stop (`tabindex="0"` +
+    `role="img"`) so Tab out of the map canvas focuses the dot
+    before reaching the top-left controls — matches the natural tab
+    order Leaflet Markers give MapML.js (`keyboard: true` default).
+
+**Tests**: [tests/i18n.spec.ts](tests/i18n.spec.ts) ports each block of
+MapML.js's `test/e2e/mapml-viewer/localization.test.js`, adapted to our
+control set (Tests 1–4 + 6, plus a `<html lang>` inheritance case and
+an M-options invariants block). Coverage across en / fr / uk on
+[demo/i18n.html](demo/i18n.html), plus a runtime `<map-options>` override
+on [demo/i18n-options.html](demo/i18n-options.html).
+
+### Remaining gaps
+
+- **Attribution keyboard-shortcuts dialog** — MapML.js's
+  `AttributionButton` injects a `<dialog class="shortcuts-dialog">` with
+  the `kbdShortcuts` / `kbdMovement` tables plus an opener link in the
+  attribution popover. Not ported yet. When it lands, extend `Locale`
+  with `kbdShortcuts`, `kbdMovement`, `kbd*` (all already in the
+  vendored `mapml-extension` bundle) and consume them.
+- **Screen-reader announcements** (`amZoom` / `amColumn` / `amRow` /
+  `am{Max,Min}Zoom` / `am{Draggedout,Zoomedout}` /
+  `am{East,West,North,South}Bound`) — MapML.js fires these into an
+  aria-live region on zoom/pan boundary hits. No announcement
+  infrastructure yet.
+- **Feature-related strings** (`popupZoom` / `popupPropName` /
+  `popupPropValue` / `fIndexNoFeatures` / `dfPastedLayer` /
+  `dfFeatureCaption`) — blocked on `<map-feature>` port.
+- **Alternate-style menu label** (`lmStyle`) — blocked on `<map-style>` /
+  `rel="style"|"self style"` port.
+- **Search UI strings** (`btnSearch` / `searchPlaceholder` /
+  `btnSearchClose`) — blocked on `SearchButton` port; already accepted
+  as a `controlslist` token with a one-shot warning.
+- **Geolocate: visible last-known tooltip** — for the BACKGROUND
+  state, MapML.js/Leaflet still shows a hover-only tooltip; we set
+  `title` + `aria-label` on the dot (both hover + AT visible) but
+  don't render an on-map label. Add a second `maplibregl.Popup`
+  variant for BACKGROUND if we want full visual parity there too.
+- **Geolocate: user-location marker as a proper `FeatureIndex`
+  member** — our dot is `tabindex="0"` so it sits between the
+  canvas and the controls, but it isn't integrated with a
+  MapML.js-style `FeatureIndex` (arrow-key navigation through the map's
+  focusable features). That integration lands with `<map-feature>`.
+- **`MapmlGeolocateControl` observer covers state-transition titles
+  only**; MapLibre still owns the initial title (via
+  `_getUIString('GeolocateControl.FindMyLocation')`), which we redirect
+  through the MapOption. Both paths converge on `btnLocTrackOff`.
+- **`<map-a>`, `<map-caption>`, `<map-select>`** and future new
+  elements each need to consume `viewer.locale` when they land.
+  Nothing in the current model resists that — each new custom element
+  should take a `Locale` in whatever DOM-building entry point it
+  exposes (mirrors `MapLayer.getLayerControlHTML(locale)` /
+  `MapExtent.getLayerControlHTML(locale)`).
+- **Locale-change reactivity** — like MapML.js, we read locale once at
+  install time. Changing a viewer's `lang` after connect (or mutating
+  `M.options.locale` at runtime) doesn't relabel already-mounted DOM.
+  A rebuild-on-lang-change reactivity story would go here if we ever
+  want it.
 
 
 ## `view` attribute — flat / globe / perspective  *(design; not started)*
@@ -293,4 +414,73 @@ These are *not* immediate but worth keeping in view:
 - `SearchButton` (`../MapML.js/src/mapml/control/SearchButton.js`).
 - Pulling the MapML core (parser, template engine, CRS metadata) out of
   this repo into a `@mapml/core` package shared with MapML.js (plan Phase B).
+
+
+## Behaviours worth codifying for Web Platform Tests  *(cross-implementation parity)*
+
+MapML aspires to be a web standard. Today there are two Leaflet-backed
+implementations (MapML.js and the older `web-map` variant) and this
+MapML-MapLibre port; more renderers may follow. That means the tests
+which live in each implementation's repo describe *implementation*
+behaviour, not *specification* behaviour, and some of what "just works"
+today only does so because of a specific renderer's defaults.
+
+To make future [Web Platform
+Tests](https://web-platform-tests.org/) possible — WPT verifies that
+different browser/implementation combinations produce the same
+observable behaviour from the user's POV — we should **flag every
+behaviour we implement that (a) isn't described anywhere in the MapML
+specification / vocabulary docs today, and (b) came for free from the
+underlying renderer in one implementation but has to be built by hand
+in another**.
+
+### Working discipline for future feature work
+
+When implementing or porting a feature:
+
+1. If you find yourself writing code that reproduces something the
+   other implementation gets from Leaflet / MapLibre / Web Components /
+   the browser's default a11y, note that behaviour here (or in the
+   feature's own "Remaining gaps" list) so it's discoverable.
+2. Prefer describing the behaviour in **user-observable terms** ("dot
+   focused first after canvas", "reload button disabled when history
+   is at initial") rather than internals ("Leaflet Marker
+   `keyboard: true`") — that's the shape WPT expects.
+3. If the behaviour maps to a MapML.js test that already asserts it,
+   link the test path.
+4. If it doesn't yet have a test in either implementation, mark it
+   `⚑ needs-cross-impl-test`.
+
+### Inventory of behaviours discovered so far
+
+(Not exhaustive — grow this list as you touch each feature.)
+
+| Behaviour (user-observable) | MapML.js source of truth | MapML-MapLibre implementation | Notes |
+|---|---|---|---|
+| `<map-options>` in `<head>` overrides `M.options.locale` before viewers connect | `src/mapml/GlobalM.js` | `applyMapOptionsOverride` in [src/i18n/locale.ts](src/i18n/locale.ts) | Locale keys covered by [tests/i18n.spec.ts](tests/i18n.spec.ts). |
+| `viewer.matches(':lang(TAG)')` selects the matching bundle; other tags fall through to `M.options.locale` | `_setLocale` in `src/mapml-viewer.js` | `getViewerLocale` in [src/i18n/locale.ts](src/i18n/locale.ts) | Applies to inherited `<html lang>` too. |
+| `window.M.options` singleton exposes `locale{En,Fr,…}` + mutable `locale` | `GlobalM.js` | [src/i18n/locale.ts](src/i18n/locale.ts) | `localeEn` etc. are frozen. |
+| Attribution control installs unconditionally on connect, ignores `controls` + `controlslist` | `Map.addInitHook` + `toggleableAttributionControl: true` | `#installAttribution` in [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts) | "Sacred" policy — user can't suppress data-licensing UI. |
+| Prefix (Maps4HTML CG icon + link) is left-most in the attribution popover | `_updateAttributions` override in MapML.js AttributionControl | [src/controls/MapmlAttributionControl.ts](src/controls/MapmlAttributionControl.ts) | MapLibre's stock control length-sorts; we override. |
+| Layer/source attributions appear in `<map-layer>` DOM order | same | same | MapLibre's stock control length-sorts + dedupes; we preserve insertion order. |
+| History ring: bounded (64) capture of centre/zoom on every `moveend` after `load`; programmatic `reload()`/`back()`/`forward()` don't push duplicates | `_history`/`reload` in `mapml-viewer.js` | history ring in [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts) | Ring cap matters for parity — MapML.js is 64. |
+| Reload button + menu item disabled when `historyIndex === 0` | `ReloadButton.js` | [src/controls/ReloadButton.ts](src/controls/ReloadButton.ts) + ContextMenu item | Both surfaces flip in lockstep off `mapml:historychanged`. |
+| Ctrl+R reloads only when history ring has >1 entry (else browser reload passes through) | `mapml-viewer.js` keydown handler | ContextMenu `#handleMapWideShortcut` | Prevents keyboard trap for authors who want to full-refresh. |
+| Alt+ArrowLeft / Alt+ArrowRight map-wide back/forward | `mapml-viewer.js` keydown | ContextMenu `#handleMapWideShortcut` | Works with menu closed. |
+| Right-click / `Shift+F10` / `ContextMenu` opens the map-level context menu | `ContextMenu.js` | [src/controls/ContextMenu.ts](src/controls/ContextMenu.ts) | Menu-open shortcuts (F, T) only work while open. |
+| Layer/extent fieldset shape: `fieldset.mapml-layer-item > .mapml-layer-item-properties + .mapml-layer-item-settings` | `createLayerControlForLayer.js` / `createLayerControlForExtent.js` | `MapLayer.getLayerControlHTML` / `MapExtent.getLayerControlHTML` | Author CSS + Playwright selectors target this shape. |
+| Right-click on layer/extent fieldset opens `.mapml-layer-menu` / `.mapml-extent-menu`; extent nests inside layer, extent wins | `ContextMenu.js`'s `_show` | [src/controls/LayerContextMenu.ts](src/controls/LayerContextMenu.ts) | |
+| Layer control auto-collapses on `movestart`, *unless* a layer/extent right-click menu is open | LayerControl `_expand`/`_collapse` | [src/controls/LayerControl.ts](src/controls/LayerControl.ts) | |
+| `controlslist` is a DOMTokenList; subtractive `no*` tokens gate default-on controls, additive tokens (`geolocation`, `search`) opt in | MapML.js `_controlsList` | [src/core/controlsList.ts](src/core/controlsList.ts) | Mirrors HTML `controlslist` DOMTokenList precedent. |
+| **User-location marker (dot) is a keyboard tab stop** between map canvas and controls | Leaflet Marker `keyboard: true` default | [src/controls/MapmlGeolocateControl.ts](src/controls/MapmlGeolocateControl.ts) sets `tabindex="0"` + `role="img"` | ⚑ needs-cross-impl-test — MapML.js gets this "for free" and has no test asserting it. |
+| **User-location marker shows a permanent visible label while ACTIVE_LOCK** | Leaflet `bindTooltip(text, {permanent:true})` | `#ensurePopup` in [MapmlGeolocateControl.ts](src/controls/MapmlGeolocateControl.ts) mounts a `maplibregl.Popup` | ⚑ needs-cross-impl-test — MapML.js has no assertion on visibility, only on `._tooltip._content`. |
+| **User-location marker `title`/`aria-label` flips between `btnMyLocTrackOn` and `btnMyLastKnownLocTrackOn`** | GeolocationButton MutationObserver | GeolocateControl observer here | Covered by our [tests/i18n.spec.ts](tests/i18n.spec.ts); MapML.js has no explicit assertion. |
+| Geolocate button title cycles `btnLocTrackOff` → `btnLocTrackOn` → `btnLocTrackLastKnown` | GeolocationButton | GeolocateControl observer | Covered on both sides. |
+| Locale is resolved once per install; runtime `viewer.lang` change doesn't relabel already-mounted DOM | `_setLocale` called from `initialize` | our controls read `viewer.locale` at their own `onAdd` / connect | Matches MapML.js's implicit contract; worth explicit spec. |
+
+**Adding to the inventory**: when you find yourself replicating a
+Leaflet/MapLibre default with hand-rolled code (or vice versa), append
+a row here with (a) a user-observable description of the behaviour,
+(b) the MapML.js file it's implemented in, (c) our implementation
+site, and (d) any note about test coverage on either side.
 

@@ -11,6 +11,18 @@ export interface RendererInitOptions {
   /** Optional upper zoom bound; defaults to MapLibre's own maximum. */
   maxZoom?: number;
   controls?: boolean;
+  /**
+   * Localized UI strings for renderer-owned controls (zoom, fullscreen,
+   * attribution, geolocate). Keys use the renderer's own namespace —
+   * for MapLibre that's `NavigationControl.ZoomIn`, `FullscreenControl.Enter`,
+   * etc. — because we can't retroactively change MapLibre's stock
+   * button labels without hijacking its constructor.
+   *
+   * Set once at map creation; changing the viewer's locale later won't
+   * relabel these buttons, matching MapML.js which also picks locale
+   * once per install.
+   */
+  locale?: Record<string, string>;
 }
 
 export interface RasterTileLayerOptions {

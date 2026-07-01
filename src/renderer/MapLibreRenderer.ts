@@ -16,7 +16,7 @@ export class MapLibreRenderer implements MapRenderer {
   #map: MapLibreMap | undefined;
   #ready: Promise<void> | undefined;
 
-  init({ container, projection, center, zoom, minZoom, maxZoom, controls }: RendererInitOptions): void {
+  init({ container, projection, center, zoom, minZoom, maxZoom, controls, locale }: RendererInitOptions): void {
     const opts: maplibregl.MapOptions = {
       container,
       style: EMPTY_STYLE,
@@ -26,6 +26,12 @@ export class MapLibreRenderer implements MapRenderer {
     };
     if (minZoom !== undefined) opts.minZoom = minZoom;
     if (maxZoom !== undefined) opts.maxZoom = maxZoom;
+    // MapLibre-native locale map. Keys use MapLibre's internal
+    // namespace (`NavigationControl.ZoomIn` etc.); values are the
+    // MapML locale strings the viewer resolved for us. Passing this at
+    // Map creation is the only supported hook — subsequent locale
+    // changes don't propagate to already-mounted stock controls.
+    if (locale) opts.locale = locale;
     const map = new maplibregl.Map(opts);
 
     if (projection === 'GLOBE') {

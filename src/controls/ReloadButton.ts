@@ -34,8 +34,13 @@ export class ReloadButton implements IControl {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'mapml-button';
-    button.title = 'Reload';
-    button.setAttribute('aria-label', 'Reload');
+    // Localized via the viewer's active {@link Locale} — `cmReload`
+    // matches MapML.js's ReloadButton title in `src/mapml/control/ReloadButton.js`.
+    // Locale is read once at install time; a subsequent lang change on
+    // the viewer will not relabel this button (matches MapML.js).
+    const title = this.#viewer.locale.cmReload;
+    button.title = title;
+    button.setAttribute('aria-label', title);
     button.innerHTML =
       "<span class='mapml-reload-button-icon' aria-hidden='true'>&#x021BA;</span>";
     button.addEventListener('click', this.#onClick);

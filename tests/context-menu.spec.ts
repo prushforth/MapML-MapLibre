@@ -387,4 +387,71 @@ test.describe('ContextMenu', () => {
     await page.keyboard.press('Shift+F10');
     await expect(viewer.locator(MENU)).toBeHidden();
   });
+
+  test('deferred items (Copy / Paste / Toggle Debug) are present, disabled, and use localized labels', async ({ page }) => {
+    // These items ship disabled today so the localized label reserves
+    // its slot and item order matches MapML.js. When the backing feature
+    // lands (copy, paste, debug overlay) the enabled state flips —
+    // labels and shortcuts should stay unchanged.
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    await rightClickCanvas(page);
+
+    const copy = viewer.locator(ITEM('copy'));
+    const paste = viewer.locator(ITEM('paste'));
+    const debug = viewer.locator(ITEM('toggle-debug'));
+
+    for (const item of [copy, paste, debug]) {
+      await expect(item).toBeVisible();
+      await expect(item).toBeDisabled();
+      await expect(item).toHaveAttribute('aria-disabled', 'true');
+    }
+
+    // English labels from the vendored mapml-extension bundle.
+    await expect(copy.locator('> span').first()).toHaveText('Copy');
+    await expect(paste.locator('> span').first()).toHaveText('Paste');
+    await expect(debug.locator('> span').first()).toHaveText('Toggle Debug Mode');
+
+    // Shortcut hints (kept English by policy — they mirror physical keys).
+    await expect(copy.locator('kbd')).toHaveText('C');
+    await expect(paste.locator('kbd')).toHaveText('P');
+    await expect(debug.locator('kbd')).toHaveText('D');
+
+    // Copy carries the submenu indicator (▸) — parent for a future
+    // Map / Extent / Location popup submenu.
+    await expect(copy.locator('.mapml-contextmenu-submenu-indicator')).toHaveText('\u25B8');
+    await expect(paste.locator('.mapml-contextmenu-submenu-indicator')).toHaveCount(0);
+    await expect(debug.locator('.mapml-contextmenu-submenu-indicator')).toHaveCount(0);
+  });
+
+  test('menu item order matches MapML.js (Back/Forward/Reload/Fullscreen/—/Copy/Paste/—/Toggle Controls/Toggle Debug)', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    await rightClickCanvas(page);
+
+    const ids = await viewer.evaluate((el) => {
+      const menu = (el.shadowRoot as ShadowRoot).querySelector(
+        '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu)'
+      ) as HTMLElement;
+      return Array.from(menu.children).map((c) => {
+        if (c.getAttribute('role') === 'separator') return '---';
+        return (c as HTMLButtonElement).dataset.id ?? '?';
+      });
+    });
+
+    expect(ids).toEqual([
+      'back',
+      'forward',
+      'reload',
+      'fullscreen',
+      '---',
+      'copy',
+      'paste',
+      '---',
+      'toggle-controls',
+      'toggle-debug'
+    ]);
+  });
 });

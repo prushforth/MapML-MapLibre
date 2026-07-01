@@ -139,7 +139,7 @@ test.describe('map-extent', () => {
     ).toHaveLength(3);
   });
 
-  test('extent label reflects to the control name span; removing the attribute falls back to units', async ({ page }) => {
+  test('extent label reflects to the control name span; removing the attribute falls back to locale.dfExtent', async ({ page }) => {
     await page.goto(FIXTURE);
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
@@ -163,10 +163,11 @@ test.describe('map-extent', () => {
         .removeAttribute('label');
     });
     // The control rebuilds on `label` change via `notifyLayersChanged`;
-    // re-acquire the name span.
+    // re-acquire the name span. Fallback is `locale.dfExtent`
+    // ("Sub-layer" in English) — matches MapML.js's default.
     await expect(
       item.locator('fieldset.mapml-layer-extent').first().locator('.mapml-extent-item-name')
-    ).toHaveText('OSMTILE');
+    ).toHaveText('Sub-layer');
   });
 
   test('programmatic extent.remove() removes its renderer layer', async ({ page }) => {

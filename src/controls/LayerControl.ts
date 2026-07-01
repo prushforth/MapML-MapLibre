@@ -137,7 +137,10 @@ export class LayerControl implements IControl {
   }
 
   #renderItem(layer: MapLayer): HTMLElement {
-    return layer.getLayerControlHTML();
+    // Pass the viewer's active Locale so per-layer button titles,
+    // opacity summary, and nested extent labels come from the same
+    // locale bundle as the rest of the viewer chrome.
+    return layer.getLayerControlHTML(this.#viewer.locale);
   }
 
   /**

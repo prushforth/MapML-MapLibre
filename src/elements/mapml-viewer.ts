@@ -14,8 +14,9 @@ import { contextMenuCss } from '../controls/contextMenu.css';
 import { LayerContextMenu } from '../controls/LayerContextMenu';
 import { ControlsTokenList, CONTROLSLIST_TOKENS } from '../core/controlsList';
 import { MapmlAttributionControl } from '../controls/MapmlAttributionControl';
+import { MapmlGeolocateControl } from '../controls/MapmlGeolocateControl';
 import { MapmlScaleControl } from '../controls/MapmlScaleControl';
-import { type Locale, pickLocale } from '../i18n/locale';
+import { type Locale, getViewerLocale } from '../i18n/locale';
 import type { MapLayer } from './map-layer';
 import type { MapMeta } from './map-meta';
 
@@ -177,7 +178,13 @@ ${contextMenuCss}`;
         Number(this.getAttribute('lon') ?? 0),
         Number(this.getAttribute('lat') ?? 0)
       ],
-      zoom: Number(this.getAttribute('zoom') ?? 0)
+      zoom: Number(this.getAttribute('zoom') ?? 0),
+      // Pipe our MapML locale into MapLibre's own i18n so stock
+      // controls (zoom / fullscreen / attribution toggle / geolocate)
+      // pick up the same language as our custom controls and menus.
+      // Set once at map construction — same lifetime constraint as
+      // MapML.js, where `_setLocale` runs once per install.
+      locale: mapmlLocaleToMapLibre(this.locale)
     };
     // Honour viewer-level <map-meta name="zoom" content="min=…,max=…">
     // as the renderer's zoom bounds. Layer-level meta is handled
@@ -307,12 +314,24 @@ ${contextMenuCss}`;
   }
 
   /**
-   * Active locale for UI strings (context menu, control labels). Resolved
-   * from `navigator.language` against the bundled MapML locale set
-   * (`en`/`fr`/`ja`/`sv`/`uk`), falling back to English.
+   * Active locale for UI strings (context menu, control labels).
+   *
+   * Resolution mirrors MapML.js's `_setLocale`
+   * (`src/mapml-viewer.js`): match the viewer against the CSS
+   * `:lang()` selector for every bundled tag (`en`/`fr`/`ja`/`sv`/
+   * `uk`), which automatically respects the `lang` attribute inherited
+   * from `<html lang="…">` all the way down. Anything that doesn't
+   * match a bundled tag (including `lang="browser-language"`) falls
+   * through to `M.options.locale` — the browser-picked default or an
+   * `<map-options>`-injected bundle.
+   *
+   * The getter re-reads on every access, so authors can swap
+   * `M.options.locale` at runtime — though controls already mounted
+   * won't relabel (matches MapML.js, which reads locale once per
+   * install).
    */
   get locale(): Locale {
-    return pickLocale(typeof navigator !== 'undefined' ? navigator.language : null);
+    return getViewerLocale(this);
   }
 
   /** Reflected projection — value is one of {@link MapmlProjection}. */
@@ -685,10 +704,13 @@ ${contextMenuCss}`;
     // #installAttribution / connectedCallback). Geolocate stacks above it
     // when opted in via `controlslist="geolocation"`.
     if (!this.#controls.geolocate && has('geolocation')) {
-      this.#controls.geolocate = new maplibregl.GeolocateControl({
-        positionOptions: { enableHighAccuracy: false },
-        trackUserLocation: true
-      });
+      this.#controls.geolocate = new MapmlGeolocateControl(
+        {
+          positionOptions: { enableHighAccuracy: false },
+          trackUserLocation: true
+        },
+        this.locale
+      );
       this.#renderer.addControl(this.#controls.geolocate, 'bottom-right');
     }
     if (has('search') && !this.#searchWarned) {
@@ -751,4 +773,29 @@ interface HistoryEntry {
   center: [number, number];
   zoom: number;
   projection: MapmlProjection;
+}
+
+/**
+ * Translate a MapML {@link Locale} into MapLibre's own i18n key
+ * namespace (`NavigationControl.ZoomIn`, `FullscreenControl.Enter`,
+ * etc.). Only surfaces MapML.js localizes are mapped; MapLibre-only
+ * strings (`NavigationControl.ResetBearing`, `LogoControl.Title`,
+ * `ScaleControl.*`, `AttributionControl.MapFeedback`,
+ * `GeolocateControl.LocationNotAvailable`) fall back to MapLibre's
+ * English defaults because we have no MapML equivalent yet.
+ *
+ * `GeolocateControl.FindMyLocation` is redirected to `btnLocTrackOff`
+ * (the "Show my location" affordance) — matches MapML.js's initial
+ * state. The tracking-state transitions (ACTIVE_LOCK / BACKGROUND)
+ * are handled dynamically by {@link MapmlGeolocateControl}.
+ */
+function mapmlLocaleToMapLibre(locale: Locale): Record<string, string> {
+  return {
+    'NavigationControl.ZoomIn': locale.btnZoomIn,
+    'NavigationControl.ZoomOut': locale.btnZoomOut,
+    'FullscreenControl.Enter': locale.btnFullScreen,
+    'FullscreenControl.Exit': locale.btnExitFullScreen,
+    'AttributionControl.ToggleAttribution': locale.btnAttribution,
+    'GeolocateControl.FindMyLocation': locale.btnLocTrackOff
+  };
 }
