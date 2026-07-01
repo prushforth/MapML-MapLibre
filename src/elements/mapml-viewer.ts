@@ -14,6 +14,7 @@ import { contextMenuCss } from '../controls/contextMenu.css';
 import { LayerContextMenu } from '../controls/LayerContextMenu';
 import { ControlsTokenList, CONTROLSLIST_TOKENS } from '../core/controlsList';
 import { MapmlAttributionControl } from '../controls/MapmlAttributionControl';
+import { MapmlScaleControl } from '../controls/MapmlScaleControl';
 import { type Locale, pickLocale } from '../i18n/locale';
 import type { MapLayer } from './map-layer';
 import type { MapMeta } from './map-meta';
@@ -676,7 +677,7 @@ ${contextMenuCss}`;
 
     // bottom-left: scale
     if (!this.#controls.scale && !has('noscale')) {
-      this.#controls.scale = new maplibregl.ScaleControl({ unit: 'metric' });
+      this.#controls.scale = new MapmlScaleControl({ unit: 'metric' });
       this.#renderer.addControl(this.#controls.scale, 'bottom-left');
     }
 
@@ -741,7 +742,7 @@ interface ControlsBag {
   reload?: ReloadButton;
   fullscreen?: maplibregl.FullscreenControl;
   layerControl?: LayerControl;
-  scale?: maplibregl.ScaleControl;
+  scale?: MapmlScaleControl;
   geolocate?: maplibregl.GeolocateControl;
   layerContextMenu?: LayerContextMenu;
 }

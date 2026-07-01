@@ -103,6 +103,35 @@ export const layerControlCss = /* css */ `
   box-shadow: none;
 }
 
+/* Restore a visible keyboard focus ring on the remove / settings buttons
+ * inside each layer & extent fieldset. MapLibre's control CSS resets
+ * outline and paints its own focus box-shadow; the .mapml-button reset
+ * above then removes that box-shadow. Without this rule, tabbing from
+ * the checkbox to the ✕ or the settings gear leaves no visible focus
+ * marker. Uses :focus-visible so mouse clicks don't leave a persistent
+ * ring, matching browser conventions. */
+.mapml-layer-control button.mapml-button:focus-visible {
+  outline: 2px solid -webkit-focus-ring-color;
+  outline: 2px solid Highlight;
+  outline-offset: -2px;
+}
+
+/* Draw the checkbox's keyboard focus ring around the whole
+ * layer/sub-layer name label instead of just the tiny checkbox glyph.
+ * The checkbox is nested inside label.mapml-layer-item-toggle, so
+ * :has(:focus-visible) lifts the outline up to the label. The nested
+ * checkbox's own outline is suppressed to avoid a doubled ring. */
+label.mapml-layer-item-toggle:has(:focus-visible) {
+  outline: 2px solid -webkit-focus-ring-color;
+  outline: 2px solid Highlight;
+  outline-offset: -2px;
+  border-radius: 2px;
+}
+label.mapml-layer-item-toggle:has(:focus-visible)
+  input[type='checkbox']:focus-visible {
+  outline: none;
+}
+
 /* Per-layer / per-extent fieldsets */
 
 .mapml-layer-item,
@@ -276,6 +305,28 @@ button.mapml-button:disabled,
 /* Disabled extents show their name in italic */
 .leaflet-control-layers-overlays fieldset:disabled span.mapml-layer-item-name {
   font-style: italic;
+}
+
+/* Visually-hidden ARIA live region used by MapmlScaleControl to
+ * announce the current scale to screen readers. Same rules as
+ * MapML.js's mapml.css. */
+.mapml-screen-reader-output-scale {
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+/* Scale control: keyboard focus ring. MapLibre's control CSS doesn't
+ * paint a visible focus indicator; matches the pattern used by the
+ * mapml-button rule above. */
+.mapml-control-scale:focus-visible {
+  outline: 2px solid -webkit-focus-ring-color;
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
 }
 
 [hidden] {

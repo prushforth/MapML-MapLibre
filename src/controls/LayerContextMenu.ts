@@ -47,6 +47,14 @@ export class LayerContextMenu {
   /** The DOM element the user right-clicked, used by item callbacks. */
   #subject: MapLayer | MapExtent | undefined;
 
+  /**
+   * The element that held focus before the menu opened; restored on
+   * close so keyboard users don’t get dropped back to `<body>`.
+   * Matches MapML.js's ContextMenu, which returns focus to the map
+   * canvas after keyboard-triggered close.
+   */
+  #previouslyFocused: Element | null = null;
+
   readonly #onShadowContextMenu: EventListener;
   readonly #onDocumentMouseDown: (e: MouseEvent) => void;
   readonly #onDocumentKeyDown: (e: KeyboardEvent) => void;
@@ -93,6 +101,16 @@ export class LayerContextMenu {
     this.#activeItems = [];
     this.#activeIndex = 0;
     this.#subject = undefined;
+    // Return focus to whatever the user was on before the menu opened.
+    // Falls back to the map canvas so keyboard users never land on
+    // <body> after Escape.
+    const restore = this.#previouslyFocused;
+    this.#previouslyFocused = null;
+    if (restore instanceof HTMLElement && restore.isConnected) {
+      restore.focus();
+    } else {
+      this.#viewer.renderer.map?.getCanvas().focus();
+    }
   }
 
   // -------------------------------------------------------------------
@@ -265,6 +283,15 @@ export class LayerContextMenu {
     clientX: number,
     clientY: number
   ): void {
+    // Remember the element that had focus so `close()` can restore it.
+    // Walk into nested shadow roots for correctness (activeElement on a
+    // shadow root returns the outer host — we want the innermost focus).
+    let focused: Element | null = this.#shadow.activeElement;
+    while (focused?.shadowRoot?.activeElement) {
+      focused = focused.shadowRoot.activeElement;
+    }
+    this.#previouslyFocused = focused;
+
     // Close any already-open menu (could be the other one).
     if (this.#activeMenu && this.#activeMenu !== menu) {
       this.#activeMenu.hidden = true;
@@ -288,6 +315,51 @@ export class LayerContextMenu {
     this.#focusItem(0);
   }
 
+  /**
+   * Returns the layer or extent fieldset currently containing focus,
+   * or undefined if focus is elsewhere. Extent fieldsets take
+   * precedence when both match (extent is nested inside layer),
+   * matching the mouse right-click behaviour above.
+   */
+  #focusedLayerFieldset(): { kind: 'layer' | 'extent'; el: Element } | undefined {
+    // Walk down through nested shadow roots (unlikely here, but future-proof).
+    let active: Element | null = this.#shadow.activeElement;
+    if (!active) return undefined;
+    while (active.shadowRoot && active.shadowRoot.activeElement) {
+      active = active.shadowRoot.activeElement;
+    }
+    const extentEl = active.closest('fieldset.mapml-layer-extent');
+    if (extentEl) return { kind: 'extent', el: extentEl };
+    const layerEl = active.closest('fieldset.mapml-layer-item');
+    if (layerEl) return { kind: 'layer', el: layerEl };
+    return undefined;
+  }
+
+  /**
+   * Open the appropriate menu from a Shift+F10 / ContextMenu keypress.
+   * Position defaults to the top-left corner of the fieldset (matching
+   * how browsers place their native context menu for keyboard-triggered
+   * `contextmenu` events on a focused element).
+   */
+  #openFromKeyboard(e: KeyboardEvent): void {
+    const hit = this.#focusedLayerFieldset();
+    if (!hit) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = hit.el.getBoundingClientRect();
+    if (hit.kind === 'extent') {
+      const ext = this.#findMapExtentFor(hit.el);
+      if (!ext) return;
+      this.#subject = ext;
+      this.#openMenu(this.#extentMenu, this.#extentItems, rect.left, rect.top);
+    } else {
+      const layer = this.#findMapLayerFor(hit.el);
+      if (!layer) return;
+      this.#subject = layer;
+      this.#openMenu(this.#layerMenu, this.#layerItems, rect.left, rect.top);
+    }
+  }
+
   async #copy(text: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
@@ -304,7 +376,16 @@ export class LayerContextMenu {
   // -------------------------------------------------------------------
 
   #handleDocumentKeyDown(e: KeyboardEvent): void {
-    if (!this.#activeMenu) return;
+    if (!this.#activeMenu) {
+      // No menu open yet — check for the keyboard "open menu" hotkeys
+      // (Shift+F10 and the ContextMenu key). These should open the
+      // layer / extent menu if focus is inside the corresponding
+      // fieldset, matching MapML.js's `_showAtMousePos` fallback.
+      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+        this.#openFromKeyboard(e);
+      }
+      return;
+    }
     // Only act when focus is inside our viewer (the menu lives in the
     // viewer's shadow root, so its activeElement chain leads back to it).
     if (!e.composedPath().includes(this.#viewer)) return;
@@ -321,6 +402,14 @@ export class LayerContextMenu {
       case 'ArrowUp':
         e.preventDefault();
         this.#moveFocus(-1);
+        return;
+      case 'Tab':
+        // Trap Tab / Shift+Tab inside the menu and cycle like the
+        // arrow keys. Matches MapML.js's ContextMenu handling, which
+        // treats Tab and ArrowDown as equivalent (and Shift+Tab as
+        // ArrowUp).
+        e.preventDefault();
+        this.#moveFocus(e.shiftKey ? -1 : 1);
         return;
       case 'Home':
         e.preventDefault();

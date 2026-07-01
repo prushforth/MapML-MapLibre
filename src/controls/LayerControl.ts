@@ -61,8 +61,21 @@ export class LayerControl implements IControl {
     const expand = (event?: Event): void => {
       event?.preventDefault();
       container.classList.add('leaflet-control-layers-expanded');
+      // When expanded via keyboard (Enter/Space on the toggle anchor)
+      // move focus to the first layer\u2019s checkbox so the user can
+      // immediately navigate the list. Mouse-triggered clicks have
+      // `detail > 0`; keyboard-triggered "clicks" have `detail === 0`.
+      // Matches MapML.js's `_focusFirstLayer` behaviour on the toggle.
+      if (event instanceof MouseEvent && event.detail === 0) {
+        // Defer so the freshly-shown fieldsets are laid out first.
+        setTimeout(() => this.#focusFirstFieldsetCheckbox(), 0);
+      }
     };
     const collapse = (): void => {
+      // Match MapML.js: don't collapse while a layer/extent right-click
+      // menu is open, otherwise the fieldset the menu targets disappears
+      // as soon as the pointer moves off it toward the menu.
+      if (this.#isLayerContextMenuOpen()) return;
       container.classList.remove('leaflet-control-layers-expanded');
     };
 
@@ -125,6 +138,41 @@ export class LayerControl implements IControl {
 
   #renderItem(layer: MapLayer): HTMLElement {
     return layer.getLayerControlHTML();
+  }
+
+  /**
+   * True while either the layer or extent right-click menu (owned by
+   * {@link LayerContextMenu}, mounted as a sibling in the same shadow
+   * root) is visible. Used by the collapse handler so that moving the
+   * pointer from the layer fieldset toward the popup menu doesn't
+   * strand the menu by hiding the fieldset it targets.
+   */
+  #isLayerContextMenuOpen(): boolean {
+    const container = this.#container;
+    if (!container) return false;
+    const root = container.getRootNode();
+    if (!(root instanceof ShadowRoot) && !(root instanceof Document)) return false;
+    const menus = (root as ShadowRoot | Document).querySelectorAll<HTMLElement>(
+      '.mapml-contextmenu.mapml-layer-menu, .mapml-contextmenu.mapml-extent-menu'
+    );
+    for (const menu of menus) {
+      if (!menu.hidden) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Move focus to the first checkbox in the first layer fieldset,
+   * used when the user opens the panel via keyboard. Mirrors
+   * MapML.js's `_focusFirstLayer`.
+   */
+  #focusFirstFieldsetCheckbox(): void {
+    const list = this.#list;
+    if (!list) return;
+    const first = list.querySelector<HTMLInputElement>(
+      'fieldset.mapml-layer-item input.leaflet-control-layers-selector'
+    );
+    first?.focus();
   }
 }
 

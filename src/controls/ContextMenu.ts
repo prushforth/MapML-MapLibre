@@ -259,6 +259,12 @@ export class ContextMenu {
    */
   #handleMapWideShortcut(e: KeyboardEvent): void {
     if (this.#menu.hidden && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+      // Defer to LayerContextMenu when focus is inside a layer or
+      // extent fieldset — that menu will open at the fieldset instead
+      // of at map center. Also stand down if a layer / extent menu is
+      // already open (focus is on its buttons, not in a fieldset, but
+      // stealing the shortcut would open a second menu on top).
+      if (this.#isFocusInLayerFieldset() || this.#isLayerContextMenuOpen()) return;
       e.preventDefault();
       const rect = this.#viewer.renderer.map!.getCanvas().getBoundingClientRect();
       const host = this.#viewer.getBoundingClientRect();
@@ -290,6 +296,42 @@ export class ContextMenu {
   }
 
   /**
+   * True when focus is currently on an element inside a layer or extent
+   * fieldset of the LayerControl. Lives here (rather than being pulled
+   * from LayerContextMenu) so ContextMenu stays self-sufficient — the
+   * check is a couple of `closest()` calls against the shadow root.
+   */
+  #isFocusInLayerFieldset(): boolean {
+    const shadow = this.#viewer.shadowRoot;
+    if (!shadow) return false;
+    let active: Element | null = shadow.activeElement;
+    if (!active) return false;
+    while (active.shadowRoot && active.shadowRoot.activeElement) {
+      active = active.shadowRoot.activeElement;
+    }
+    return !!active.closest(
+      'fieldset.mapml-layer-item, fieldset.mapml-layer-extent'
+    );
+  }
+
+  /**
+   * True while either the layer-menu or extent-menu popup owned by
+   * `LayerContextMenu` is visible. Same detection strategy as
+   * LayerControl uses when deciding whether to auto-collapse.
+   */
+  #isLayerContextMenuOpen(): boolean {
+    const shadow = this.#viewer.shadowRoot;
+    if (!shadow) return false;
+    const menus = shadow.querySelectorAll<HTMLElement>(
+      '.mapml-contextmenu.mapml-layer-menu, .mapml-contextmenu.mapml-extent-menu'
+    );
+    for (const menu of menus) {
+      if (!menu.hidden) return true;
+    }
+    return false;
+  }
+
+  /**
    * Menu-open bindings: single-letter item shortcuts plus navigation.
    * Mirrors `_onKeyDown` in MapML.js's ContextMenu.js — which exits
    * early when the menu isn't visible, so the same keys do nothing when
@@ -308,6 +350,13 @@ export class ContextMenu {
       case 'ArrowUp':
         e.preventDefault();
         this.#moveFocus(-1);
+        return;
+      case 'Tab':
+        // Trap Tab / Shift+Tab inside the menu and cycle like the arrow
+        // keys. Matches MapML.js's ContextMenu, which treats Tab as
+        // ArrowDown and Shift+Tab as ArrowUp (see `_onKeyDown`).
+        e.preventDefault();
+        this.#moveFocus(e.shiftKey ? -1 : 1);
         return;
       case 'Home':
         e.preventDefault();
