@@ -4,10 +4,13 @@
  * Lives inside the viewer's shadow root, not in MapLibre's control wells,
  * so it can be positioned freely over the canvas.
  *
- * The `:host([data-controls-hidden])` rules implement the "Toggle Controls"
- * menu item: every MapLibre control corner is hidden EXCEPT the attribution
- * control, which is project policy — authors can omit `<map-link rel="license">`
- * but they cannot suppress the attribution control's existence.
+ * "Toggle Controls" adds/removes the viewer's `controls` attribute (see
+ * `#toggleControls` in ContextMenu.ts and the attribute observer in
+ * `MapmlViewer.attributeChangedCallback`), so control visibility is
+ * managed by installing/uninstalling the controls themselves rather
+ * than by CSS. The attribution control is *sacred* and lives outside
+ * that install path — authors can omit `<map-link rel="license">` but
+ * they cannot suppress the attribution control's existence.
  */
 export const contextMenuCss = /* css */ `
 .mapml-contextmenu {
@@ -69,12 +72,5 @@ export const contextMenuCss = /* css */ `
   height: 1px;
   margin: 4px 0;
   background: #ddd;
-}
-
-:host([data-controls-hidden]) .maplibregl-ctrl-top-left,
-:host([data-controls-hidden]) .maplibregl-ctrl-top-right,
-:host([data-controls-hidden]) .maplibregl-ctrl-bottom-left,
-:host([data-controls-hidden]) .maplibregl-ctrl-bottom-right > .maplibregl-ctrl:not(.maplibregl-ctrl-attrib) {
-  display: none;
 }
 `;

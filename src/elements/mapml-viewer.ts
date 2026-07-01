@@ -98,6 +98,16 @@ export class MapmlViewer extends HTMLElement {
    */
   #attribution: MapmlAttributionControl | null = null;
   /**
+   * The map-level context menu. Sacred (same lifecycle as attribution):
+   * installed once on {@link connectedCallback}, torn down on disconnect.
+   * It must survive `controls=false` because it hosts the very item
+   * ("Toggle Controls") and keyboard shortcut (`T`) that flip the
+   * attribute back on — mirroring MapML.js's approach, where the map's
+   * context menu lives on the map itself (`contextMenu: true` at
+   * construction) rather than on the toggleable control bag.
+   */
+  #contextMenu: ContextMenu | null = null;
+  /**
    * Tokenised `controlslist` attribute. Created in {@link connectedCallback}
    * (needs `this` to be in the DOM before we can reflect back to the
    * attribute without hitting an infinite loop via `attributeChangedCallback`).
@@ -191,6 +201,12 @@ ${contextMenuCss}`;
     // HTML Community Group attribution.
     void this.#installAttribution();
 
+    // The map-level context menu is also *sacred*: it hosts the
+    // "Toggle Controls" item and the `T` keyboard shortcut that flip
+    // the `controls` attribute, so tearing it down when controls are
+    // off would strand the user with no way to bring them back.
+    this.#installContextMenu();
+
     if (this.hasAttribute('controls')) {
       void this.#installControls();
     }
@@ -198,6 +214,8 @@ ${contextMenuCss}`;
 
   disconnectedCallback(): void {
     this.#uninstallControls();
+    this.#contextMenu?.destroy();
+    this.#contextMenu = null;
     this.#renderer.destroy();
     this.#history = [];
     this.#historyIndex = -1;
@@ -236,6 +254,29 @@ ${contextMenuCss}`;
 
   get renderer(): MapLibreRenderer {
     return this.#renderer;
+  }
+
+  /**
+   * Boolean reflection of the `controls` attribute. Assigning a truthy
+   * value adds the attribute (which triggers `#installControls` via
+   * {@link attributeChangedCallback}); assigning a falsy value removes
+   * it (triggering `#uninstallControls`). Mirrors MapML.js's
+   * `get controls() / set controls(value)` in `src/mapml-viewer.js`.
+   *
+   * This is the property surface the context menu's "Toggle Controls"
+   * item and the `T` keyboard shortcut flip — all UI state changes
+   * flow through the attribute observer, so there is exactly one code
+   * path controlling install/uninstall.
+   */
+  get controls(): boolean {
+    return this.hasAttribute('controls');
+  }
+  set controls(value: boolean) {
+    if (value) {
+      this.setAttribute('controls', '');
+    } else {
+      this.removeAttribute('controls');
+    }
   }
 
   /**
@@ -659,22 +700,30 @@ ${contextMenuCss}`;
       );
       this.#searchWarned = true;
     }
+  }
 
-    // Context menu — not a MapLibre IControl; mounted in the shadow root.
-    // Always installed alongside the map itself: none of the upstream
-    // controlslist tokens gate it.
-    if (!this.#controls.contextMenu) {
-      this.#controls.contextMenu = new ContextMenu(this, this.shadowRoot!, this.locale);
-    }
+  /**
+   * Installs the map-level context menu. Sacred lifecycle: called once
+   * from {@link connectedCallback}, torn down only on disconnect. Lives
+   * outside {@link #installControls} because the menu itself is how the
+   * user (via right-click, `Shift+F10`, or the ContextMenu key) or
+   * shortcut (`T`) flips the `controls` attribute back on — destroying
+   * it with `controls=false` would strand them.
+   *
+   * Matches MapML.js, where the map's context menu is enabled at map
+   * construction (`contextMenu: true`) and individual items are
+   * enabled/disabled rather than the whole menu torn down.
+   */
+  #installContextMenu(): void {
+    if (this.#contextMenu) return;
+    this.#contextMenu = new ContextMenu(this, this.shadowRoot!, this.locale);
   }
 
   #uninstallControls(): void {
     for (const key of Object.keys(this.#controls) as (keyof ControlsBag)[]) {
       const ctrl = this.#controls[key];
       if (!ctrl) continue;
-      if (key === 'contextMenu') {
-        (ctrl as ContextMenu).destroy();
-      } else if (key === 'layerContextMenu') {
+      if (key === 'layerContextMenu') {
         (ctrl as LayerContextMenu).destroy();
       } else {
         this.#renderer.removeControl(ctrl as maplibregl.IControl);
@@ -694,7 +743,6 @@ interface ControlsBag {
   layerControl?: LayerControl;
   scale?: maplibregl.ScaleControl;
   geolocate?: maplibregl.GeolocateControl;
-  contextMenu?: ContextMenu;
   layerContextMenu?: LayerContextMenu;
 }
 

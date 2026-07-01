@@ -32,9 +32,13 @@ import type { Locale } from '../i18n/locale';
  * shipped language. Shortcut hints stay English by policy — they
  * mirror physical keys, not the UI text.
  *
- * Project policy: "Toggle Controls" hides every MapLibre control corner
- * except the attribution control. That control is always visible so
- * authors cannot, even inadvertently, suppress the data-licensing UI.
+ * Project policy: "Toggle Controls" adds or removes the viewer's
+ * `controls` attribute (matching MapML.js's `_toggleControls` in
+ * src/mapml/handlers/ContextMenu.js, which flips `mapEl.controls`).
+ * The attribute observer in {@link MapmlViewer} then installs or
+ * uninstalls every optional control. The attribution control is
+ * *sacred* — it lives outside `#installControls` / `#uninstallControls`
+ * so authors cannot, even inadvertently, suppress the data-licensing UI.
  */
 export class ContextMenu {
   readonly #viewer: MapmlViewer;
@@ -48,7 +52,6 @@ export class ContextMenu {
   #onDocumentKeyDown: (e: KeyboardEvent) => void;
   #onFullscreenChange: () => void;
   #mapContextHandler: ((e: { point: { x: number; y: number } }) => void) | undefined;
-  #controlsHidden = false;
 
   constructor(viewer: MapmlViewer, mountInto: ShadowRoot, locale: Locale) {
     this.#viewer = viewer;
@@ -95,10 +98,6 @@ export class ContextMenu {
     }
 
     this.#menu.remove();
-    if (this.#controlsHidden) {
-      this.#viewer.removeAttribute('data-controls-hidden');
-      this.#controlsHidden = false;
-    }
   }
 
   async #bindToCanvas(): Promise<void> {
@@ -387,13 +386,17 @@ export class ContextMenu {
   // --- Actions ---
 
   /**
-   * Toggle visibility of every MapLibre control corner except the
-   * attribution control. Attribution remains visible by project policy.
+   * Flip the viewer's `controls` property, mirroring MapML.js's
+   * `_toggleControls` in `src/mapml/handlers/ContextMenu.js`
+   * (`if (mapEl.controls) mapEl.controls = false; else mapEl.controls = true;`).
+   * The setter on {@link MapmlViewer} reflects to the `controls`
+   * attribute, and the viewer's `attributeChangedCallback` handles
+   * install/uninstall of the individual controls (zoom, fullscreen,
+   * layer control, reload, scale, geolocate). Attribution is sacred
+   * and lives outside that path.
    */
   #toggleControls(): void {
-    this.#controlsHidden = !this.#controlsHidden;
-    if (this.#controlsHidden) this.#viewer.setAttribute('data-controls-hidden', '');
-    else this.#viewer.removeAttribute('data-controls-hidden');
+    this.#viewer.controls = !this.#viewer.controls;
   }
 
   #toggleFullscreen(): void {
