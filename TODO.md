@@ -135,6 +135,65 @@ Sources of truth:
   ReloadButton; the menu's Reload item inherits it.
 
 
+## `view` attribute — flat / globe / perspective  *(design; not started)*
+
+MapLibre GL JS supports globe and perspective rendering modes over a
+Mercator tile pyramid. We want to expose that via a new **viewer-level
+`view` attribute**, orthogonal to `projection` so that PCRS semantics
+stay intact.
+
+### Vocabulary
+
+- `view="map"` — 2D flat rendering (**default when absent**, so existing
+  pages keep working unchanged — progressive enhancement).
+- `view="globe"` — MapLibre globe mode.
+- `view="perspective"` — pitched 3D view (still flat Mercator, tilt only).
+
+Absent `view` **must** behave identically to today. Swapping in a
+MapML-MapLibre viewer for a MapML.js viewer on an existing OSMTILE page
+should be a drop-in.
+
+### Constraints
+
+- `view="globe"` is only valid with `projection="OSMTILE"`. Any other
+  projection (`CBMTILE`, `WGS84`, `APSTILE`) combined with
+  `view="globe"` is an **error** (console warn + refuse to enable globe
+  mode; keep rendering flat). WGS84-on-globe *may* be revisited later —
+  it could be useful for polar work — but is out of scope for the first
+  pass.
+- `view="perspective"` should be permissive across projections that
+  MapLibre supports flat (i.e. OSMTILE for now; other projections stay
+  flat until proj4 + CRS axis tables land).
+- PCRS coords in `<map-meta name="extent">`, `<map-link rel="tile">`
+  templates, `layer.extent`, etc. continue to speak the declared
+  `projection`'s PCRS. `view` is a **rendering hint only** — it never
+  changes how markup is authored or interpreted.
+
+### Sub-tasks
+
+- Attribute + observedAttribute wiring on `<mapml-viewer>`; validate the
+  projection/view combination in `attributeChangedCallback`.
+- Apply on `load`: call `renderer.setProjection({type: 'globe'})` /
+  `renderer.setPitch(...)` / plain 2D per attribute value.
+- New **ViewControl** (or a submenu in the ContextMenu) that toggles
+  between the valid values for the current projection. Disabled entries
+  for globe when projection ≠ OSMTILE.
+- Tests: fixture `demo/view-modes.html`; spec asserts default = flat, that
+  `view="globe"` flips MapLibre's projection and that OSMTILE tiles still
+  load, that non-OSMTILE + globe warns and stays flat, that the control
+  toggles.
+- History-ring interaction: `view` changes should probably **not** push
+  a history entry (view is a UI mode, not a location). Confirm during
+  implementation.
+- Update `MapmlViewer.reload()` to also restore `view` alongside centre/
+  zoom (once the ReloadButton "restores projection" gap is also
+  addressed).
+
+Reference for MapLibre side:
+- `renderer.setProjection({type: 'globe' | 'mercator'})`
+- `renderer.setPitch(deg)` / `renderer.setBearing(deg)` for perspective.
+
+
 ## Out-of-scope reminders (already noted in the porting plan)
 
 These are *not* immediate but worth keeping in view:
