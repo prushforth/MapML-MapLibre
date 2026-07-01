@@ -39,7 +39,7 @@ export interface LayerExtent {
  * and the `checked` state, and toggles `checked` when the user clicks.
  */
 export class MapLayer extends HTMLElement {
-  static readonly observedAttributes = ['checked', 'label', 'hidden'] as const;
+  static readonly observedAttributes = ['checked', 'label', 'hidden', 'opacity'] as const;
 
   /** Child ids registered without going through a `<map-extent>` (rare; legacy path). */
   #directChildIds = new Set<string>();
@@ -123,6 +123,18 @@ export class MapLayer extends HTMLElement {
 
   get opacity(): number {
     return this.#opacity;
+  }
+
+  /**
+   * Reflect the numeric opacity back to the `opacity` attribute so
+   * `element.opacity = 0.5` and `element.setAttribute('opacity', '0.5')`
+   * both round-trip through the same code path. Out-of-range values are
+   * ignored to match MapML.js's setter contract.
+   */
+  set opacity(value: number) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0 || n > 1) return;
+    this.setAttribute('opacity', String(n));
   }
 
   /**
@@ -224,7 +236,11 @@ export class MapLayer extends HTMLElement {
     this.#owningViewer = null;
   }
 
-  attributeChangedCallback(name: string): void {
+  attributeChangedCallback(
+    name: string,
+    _oldValue: string | null,
+    newValue: string | null
+  ): void {
     if (name === 'checked' || name === 'hidden') {
       const renderer = this.viewer?.renderer;
       if (renderer) {
@@ -244,6 +260,14 @@ export class MapLayer extends HTMLElement {
       // programmatically should not expect the control to re-sync until
       // we add a more granular update path.
     } else if (name === 'label') {
+      this.viewer?.notifyLayersChanged();
+    } else if (name === 'opacity') {
+      // Parse the attribute; missing/blank/non-numeric falls back to 1.
+      const parsed = newValue === null ? 1 : Number(newValue);
+      this.setOpacity(Number.isFinite(parsed) ? parsed : 1);
+      // Rebuild the layer control so the slider's `value` reflects the
+      // new opacity (the slider is initialised from `#opacity` when the
+      // fieldset is built).
       this.viewer?.notifyLayersChanged();
     }
   }

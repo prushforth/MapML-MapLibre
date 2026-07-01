@@ -21,7 +21,7 @@ import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
  * list before evaluating their `tref`.
  */
 export class MapExtent extends HTMLElement {
-  static readonly observedAttributes = ['units', 'checked', 'hidden', 'label'] as const;
+  static readonly observedAttributes = ['units', 'checked', 'hidden', 'label', 'opacity'] as const;
 
   #childLayerIds = new Set<string>();
   #opacity = 1;
@@ -57,6 +57,18 @@ export class MapExtent extends HTMLElement {
 
   get opacity(): number {
     return this.#opacity;
+  }
+
+  /**
+   * Reflect the numeric opacity back to the `opacity` attribute so
+   * `element.opacity = 0.5` and `element.setAttribute('opacity', '0.5')`
+   * both round-trip through the same code path. Out-of-range values are
+   * ignored to match MapML.js's setter contract.
+   */
+  set opacity(value: number) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0 || n > 1) return;
+    this.setAttribute('opacity', String(n));
   }
 
   setOpacity(value: number): void {
@@ -147,7 +159,11 @@ export class MapExtent extends HTMLElement {
     this.#owningLayer = null;
   }
 
-  attributeChangedCallback(name: string): void {
+  attributeChangedCallback(
+    name: string,
+    _oldValue: string | null,
+    newValue: string | null
+  ): void {
     if (name === 'checked') {
       this.refreshVisibility();
       // Don't notify the layer control; the extent checkbox in the
@@ -159,6 +175,14 @@ export class MapExtent extends HTMLElement {
       // panel at all, so a rebuild is required (unlike `checked`).
       this.viewer?.notifyLayersChanged();
     } else if (name === 'label') {
+      this.viewer?.notifyLayersChanged();
+    } else if (name === 'opacity') {
+      // Parse the attribute; missing/blank/non-numeric falls back to 1.
+      const parsed = newValue === null ? 1 : Number(newValue);
+      this.setOpacity(Number.isFinite(parsed) ? parsed : 1);
+      // Rebuild the layer control so the slider's `value` reflects the
+      // new opacity (the slider is initialised from `#opacity` when the
+      // fieldset is built).
       this.viewer?.notifyLayersChanged();
     }
   }
