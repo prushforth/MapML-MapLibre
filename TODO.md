@@ -165,6 +165,48 @@ Sources of truth:
   legacy `<web-map>` element. We ship `<mapml-viewer>` only, so N/A.
 
 
+## Attribution control — *sacred*  *(done; gaps below)*
+
+Attribution is installed unconditionally on `connectedCallback` — the
+`controls` attribute and every `controlslist` token are ignored. Removing
+`controls` at runtime leaves attribution in place. Matches MapML.js's
+`toggleableAttributionControl: true` + `Map.addInitHook` policy: a
+developer might forget to include `<map-link rel="license">`, but the
+attribution control still shows up to remind them.
+
+Injected content: the Maps4HTML W3C Community and Business Groups icon +
+link (via MapLibre's `customAttribution`). Author-declared license links
+(from any `<map-link rel="license">`) still concatenate onto the same
+line.
+
+Sources of truth:
+- `#installAttribution` + `MAPS4HTML_W3CCG_ICON` / `MAPS4HTML_ATTRIBUTION_HTML`
+  in [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts).
+- Fixture: [demo/no-controls.html](demo/no-controls.html) (viewer with
+  no `controls` attribute; attribution still renders).
+- Tests: [tests/attribution.spec.ts](tests/attribution.spec.ts) (4 tests).
+- Reference: `../MapML.js/src/mapml/control/AttributionButton.js` and
+  the `Map.mergeOptions({attributionControl: false, toggleableAttributionControl: true})`
+  init hook.
+
+### Remaining gaps
+
+- **Keyboard shortcuts dialog link** — MapML.js's `AttributionButton`
+  also injects a `<dialog class="shortcuts-dialog">` with the localised
+  `kbdShortcuts` / `kbdMovement` tables and an opener link in the
+  attribution popover. Not ported yet; awaits localisation work
+  (`mapEl.locale.*` is currently hardcoded English throughout).
+- **Ukraine flag + Leaflet link** — MapML.js's prefix also includes a
+  Ukraine flag and the Leaflet "made with" link. Intentionally omitted:
+  MapLibre isn't Leaflet, and the flag is an author-level choice, not a
+  library concern. Authors can add either via `<map-link rel="license">`.
+- **True prefix vs concatenated `customAttribution`** — MapLibre's
+  `AttributionControl` concatenates `customAttribution` onto the source
+  attribution list rather than prepending a distinct prefix span. Close
+  enough for v1; revisit if we ever need to guarantee Maps4HTML appears
+  first regardless of source-declared order.
+
+
 ## `view` attribute — flat / globe / perspective  *(design; not started)*
 
 MapLibre GL JS supports globe and perspective rendering modes over a

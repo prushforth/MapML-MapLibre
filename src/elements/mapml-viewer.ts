@@ -18,6 +18,27 @@ import type { MapLayer } from './map-layer';
 import type { MapMeta } from './map-meta';
 
 /**
+ * Attribution prefix inserted into every viewer's attribution popover.
+ *
+ * The base64 payload is the W3C Community-and-Business-Groups icon,
+ * mirrored from `../MapML.js/src/mapml/control/AttributionButton.js` so
+ * MapML-MapLibre pages carry the same badge as MapML.js. The Ukraine
+ * flag + Leaflet link that upstream also injects are omitted here — the
+ * former is a policy decision authors can add themselves via
+ * `<map-link rel="license">`, and Leaflet is not our renderer.
+ *
+ * Injected as `customAttribution` on the `AttributionControl` so MapLibre
+ * concatenates it with the tile sources' own attribution strings and
+ * still handles deduping and the compact-popover DOM.
+ */
+const MAPS4HTML_W3CCG_ICON =
+  'data:image/x-icon;base64,AAABAAEAEBAAAAEAIABoBAAAFgAAACgAAAAQAAAAIAAAAAEAIAAAAAAAAAQAABMLAAATCwAAAAAAAAAAAAD///8A////AP///wD///8A6/X+N/3+/zL///8A////AP///wD///8A////AP///wD///8A////AP///wD///8A+fz/APn8/wD7/f8A5vP9EZDI+JPL5vyA////B////wD///8A////AP///wD///8A////AP///wD///8A////ADif8wA4n/MAO6DzACSW8msAdO7/MZzz8////yD///8L////Dv///wD///8A////AP///wD///8A////AP///wAOi/EADovxAA6L8QAUjvE3HZDx1Vqw9bF7vvelX7L2wsPg+zbAvPIg9PT9QP///wD///8A////Bv///wD///8A8/n+APP5/gDz+f4A4PD9B2y49p1AoPPXDojw9bjf/EjN3PkAIBvTSDs52PTY1/dwj43pfnp45cHy8fxH////ANvu/QDc7v0A4PD9BFmv9aMAfO//AHnu/5LL+Zb///8A////AKek7T4AAMr/SUXb4gcCzv4AAMj/paPtkf///wBOrf8AT67/AC+c/A1EpPRaJJbySQB97+vA4ft/////AO3s+xgzMdfSAADL/zs32OxNSdzeJyXUv9PT9iz///8A7tuqAO7cqwDi4tAi8fr/AJrQ/QAZjvVCmtD6VtLO9Sg7ONnRAADL/wQAzv8AAMz/V1Te3e7t/Br///8A////ANu9agDSrUQAzJwclfrw14P//vA74eroPsHU9hiBduc6MS7XWyci1UIhHdQ+AADLoC0p1vn///8k////AP///wD///8A////AM+oOozBjwr/xpYb++GvRNil59E+wPjnY/nv/wC6tvIAl5LrAIF26QBhXeFy/Pz+EP///wD///8A7uC6L+DGf5jfxXy9yZ0k5r+JAP/537Vbb+DQDg3Bmuue69e4///+Q////yC3+d9z3vnxN////wD///8A////AMKQBIe8hgD/yJsd+NOvSbfOpTL4////IoThzwAAv5baAL2T/yjKqPopyaftP9Cxx/T9+hT37uMA2reLAPLm1gLDkQccwI0AZty+bE/ew3YZwY0IuPjnx23L9fI1B8Ga+QK/l/8oyqjXRNCz0uf59UH///8A5s6yAKROAADfwZsBw5IIAMGOAADjy4oA4smGAMaGAAalrVQjGcyxeAjBmbQ1za2NQdCyxiHFofR63snM////Ff///wDAhD0A27mQAMOSCADBjgAA4smGAOHIhADKhwAAjqhNAAfIqQAZxqMAEMSeAAC/l70AvZL2UNS4pf///wn///8A5MqqANy7kwDDkggAwY4AAOLJhgDhyIQAyYcAAJGpTwALyasAGcajAAfCmwACwZllAL6WoHzeyk7///8B////AOjStwDdvJUA8/8AAOH/AADgfwAA4BsAAOCBAADBgQAAwQEAANgDAADAAwAAwPMAAAAHAAACBgAAAA4AAP';
+
+const MAPS4HTML_ATTRIBUTION_HTML =
+  `<img src="${MAPS4HTML_W3CCG_ICON}" style="position: relative; top: 5px" alt="W3C Community and Business Groups logo"> ` +
+  `<a href="https://www.w3.org/community/maps4html/" target="_blank" rel="noopener">Maps for HTML Community Group</a>`;
+
+/**
  * `<mapml-viewer>` — top-level MapML map element.
  *
  * Wires the element shell to a {@link MapLibreRenderer} and, when the
@@ -29,10 +50,13 @@ import type { MapMeta } from './map-meta';
  *   bottom-right: Attribution (compact) — geolocate stacks above it when
  *                 opted in via `controlslist="geolocation"`
  *
- * Each individual control can be hidden or opted into via the
- * `controlslist` attribute (subtractive tokens `noreload`, `nofullscreen`,
- * `nozoom`, `nolayer`, `noscale`; additive tokens `geolocation`, `search`),
- * exposed as a live {@link ControlsTokenList} on {@link MapmlViewer.controlsList}.
+ * The attribution control is **sacred**: it's installed on connect
+ * regardless of the `controls` attribute or `controlslist` tokens, and
+ * always carries the Maps for HTML Community Group prefix. Every other
+ * control can be hidden or opted into via the `controlslist` attribute
+ * (subtractive tokens `noreload`, `nofullscreen`, `nozoom`, `nolayer`,
+ * `noscale`; additive tokens `geolocation`, `search`), exposed as a live
+ * {@link ControlsTokenList} on {@link MapmlViewer.controlsList}.
  *
  * `<map-layer>` children register themselves with this viewer so the
  * LayerControl can list them; changes are broadcast via the
@@ -64,6 +88,13 @@ export class MapmlViewer extends HTMLElement {
   #connected = false;
   #layers: MapLayer[] = [];
   #controls: ControlsBag = {};
+  /**
+   * The attribution control. Not part of {@link ControlsBag} because it's
+   * installed once on {@link connectedCallback} and only removed on
+   * disconnect — the `controls` attribute and `controlslist` tokens have
+   * no effect on it. See {@link #installAttribution}.
+   */
+  #attribution: maplibregl.AttributionControl | null = null;
   /**
    * Tokenised `controlslist` attribute. Created in {@link connectedCallback}
    * (needs `this` to be in the DOM before we can reflect back to the
@@ -151,6 +182,12 @@ ${contextMenuCss}`;
     this.#applySizeAttribute('height');
 
     void this.#initialView();
+
+    // Attribution is *sacred* — installed once on connect regardless of the
+    // `controls` attribute, and only torn down on disconnect. Authors who
+    // forget `<map-link rel="license">` still get haunted by the Maps for
+    // HTML Community Group attribution.
+    void this.#installAttribution();
 
     if (this.hasAttribute('controls')) {
       void this.#installControls();
@@ -500,6 +537,53 @@ ${contextMenuCss}`;
     );
   }
 
+  /**
+   * Installs the attribution control. Called once from {@link connectedCallback};
+   * lives outside {@link #installControls} so the `controls` attribute and
+   * `controlslist` tokens can never hide it. Authors who forget
+   * `<map-link rel="license">` still get haunted by the Maps for HTML
+   * Community Group attribution in the compact popover.
+   *
+   * The `customAttribution` value is the Maps4HTML Community Group icon
+   * (base64-inlined W3C-CG icon, mirrored from MapML.js's `AttributionButton.js`)
+   * plus a link. MapLibre appends this to whatever the tile sources supply.
+   */
+  async #installAttribution(): Promise<void> {
+    await this.#renderer.whenReady();
+    if (!this.#connected || this.#attribution) return;
+
+    this.#attribution = new maplibregl.AttributionControl({
+      compact: true,
+      customAttribution: MAPS4HTML_ATTRIBUTION_HTML
+    });
+    this.#renderer.addControl(this.#attribution, 'bottom-right');
+
+    const map = this.#renderer.map;
+    if (!map) return;
+
+    const attrib = map
+      .getContainer()
+      .querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
+    if (attrib) {
+      // Match MapML.js's ARIA shape so screen readers announce the
+      // attribution as a labelled group.
+      attrib.setAttribute('role', 'group');
+      attrib.setAttribute('aria-label', 'Map data attribution');
+    }
+    // MapLibre opens the compact <details> on initial render; close it
+    // once after the map settles. Subsequent attribution updates leave
+    // the open state alone because the compact classes are already set.
+    map.once('idle', () => {
+      const a = map
+        .getContainer()
+        .querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
+      if (a) {
+        a.removeAttribute('open');
+        a.classList.remove('maplibregl-compact-show');
+      }
+    });
+  }
+
   async #installControls(): Promise<void> {
     await this.#renderer.whenReady();
     if (!this.#connected || !this.hasAttribute('controls')) return;
@@ -553,37 +637,9 @@ ${contextMenuCss}`;
       this.#renderer.addControl(this.#controls.scale, 'bottom-left');
     }
 
-    // bottom-right: attribution (always on — upstream also keeps
-    // attribution outside the toggleable set), geolocate stacked above it
+    // bottom-right: attribution is sacred and installed elsewhere (see
+    // #installAttribution / connectedCallback). Geolocate stacks above it
     // when opted in via `controlslist="geolocation"`.
-    if (!this.#controls.attribution) {
-      this.#controls.attribution = new maplibregl.AttributionControl({ compact: true });
-      this.#renderer.addControl(this.#controls.attribution, 'bottom-right');
-      // MapLibre opens the compact <details> on initial render; close it
-      // once after the map settles. Subsequent attribution updates leave
-      // the open state alone because the compact classes are already set.
-      const map = this.#renderer.map;
-      if (map) {
-        const attrib = map
-          .getContainer()
-          .querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
-        if (attrib) {
-          // Match MapML.js's ARIA shape (role + label) so screen readers
-          // announce the attribution as a labelled group.
-          attrib.setAttribute('role', 'group');
-          attrib.setAttribute('aria-label', 'Map data attribution');
-        }
-        map.once('idle', () => {
-          const a = map
-            .getContainer()
-            .querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
-          if (a) {
-            a.removeAttribute('open');
-            a.classList.remove('maplibregl-compact-show');
-          }
-        });
-      }
-    }
     if (!this.#controls.geolocate && has('geolocation')) {
       this.#controls.geolocate = new maplibregl.GeolocateControl({
         positionOptions: { enableHighAccuracy: false },
@@ -636,7 +692,6 @@ interface ControlsBag {
   layerControl?: LayerControl;
   scale?: maplibregl.ScaleControl;
   geolocate?: maplibregl.GeolocateControl;
-  attribution?: maplibregl.AttributionControl;
   contextMenu?: ContextMenu;
   layerContextMenu?: LayerContextMenu;
 }

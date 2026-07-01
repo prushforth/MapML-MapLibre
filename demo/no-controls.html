@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>no-controls fixture</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      mapml-viewer {
+        display: block;
+        height: 100vh;
+      }
+    </style>
+    <script type="module" src="../src/index.ts"></script>
+  </head>
+  <body>
+    <!--
+      No `controls` attribute — proves the attribution control is
+      installed regardless (sacred), and that authors who forget a
+      <map-link rel="license"> still see the Maps for HTML Community
+      Group badge.
+    -->
+    <mapml-viewer projection="OSMTILE" lat="0" lon="0" zoom="0">
+      <map-layer label="OSM">
+        <map-link
+          rel="tile"
+          tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+        ></map-link>
+      </map-layer>
+    </mapml-viewer>
+  </body>
+</html>

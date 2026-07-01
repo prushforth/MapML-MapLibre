@@ -202,7 +202,7 @@ parity for the underlying behaviour.
 | mapml-viewer/customTCRS.test.js | SKIP | n/a | | Custom TCRS — non-OSMTILE out of scope. |
 | mapml-viewer/localization.test.js | DEFER | pending | | i18n; TODO.md gap. |
 | mapml-viewer/locateButton.test.js | PORT | pending | | GeolocateControl behaviour (opt-in via `controlslist="geolocation"`). Presence/absence is now covered by [tests/controls-list.spec.ts](tests/controls-list.spec.ts); this file's remaining tests pin programmatic state transitions. Small. |
-| mapml-viewer/mapml-viewer.test.js | PORT | partially done | [tests/controls-list.spec.ts](tests/controls-list.spec.ts) | 21 tests: attribution role/aria-label, initial extent, panned/zoomed extent, zoomToExtent, controls/controlslist surface, paste handling, spacebar. The controls/controlslist surface + attribution role/aria-label are covered; extent + paste + spacebar remain. |
+| mapml-viewer/mapml-viewer.test.js | PORT | partially done | [tests/controls-list.spec.ts](tests/controls-list.spec.ts), [tests/attribution.spec.ts](tests/attribution.spec.ts) | 21 tests: attribution role/aria-label, initial extent, panned/zoomed extent, zoomToExtent, controls/controlslist surface, paste handling, spacebar. The controls/controlslist surface, attribution role/aria-label, and Maps4HTML prefix + sacred-lifecycle guarantees are now covered; extent + paste + spacebar remain. |
 | mapml-viewer/mapml-viewerCaption.test.js | PORT | pending | | `<map-caption>` → aria-label. We don't yet parse map-caption — listed in plan as DEFER but actually a tiny addition. |
 | mapml-viewer/mapml-viewerControls.test.js | PORT | partially done | [tests/controls-list.spec.ts](tests/controls-list.spec.ts) | The `controlslist` visibility gating (subtractive tokens + `geolocation` opt-in + `controls` on/off round-trip) is covered. "Context menu disabled when no controls" remains — quick asserting-observation test on top of `#uninstallControls`. |
 | mapml-viewer/mapml-viewerHeightAndWidthAttributes.test.js | PORT | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | `width`/`height` attributes set host inline style and resize the map; numeric getter/setter reflects to attribute. |
@@ -245,7 +245,7 @@ intentionally out of scope (SKIP).
 ## Suggested next slices (smallest-effort, highest-value first)
 
 Recent slices that landed (with tests in `tests/`, currently
-75/75 Playwright green; Vitest 22/22):
+79/79 Playwright green; Vitest 22/22):
 
 - unknown-projection warning + WGS84/CBMTILE/APSTILE distinction
 - layerLabel default `'Layer'`
@@ -321,6 +321,26 @@ Recent slice that landed (`controlslist` / `controlsList` DOMTokenList):
   via `controlslist="geolocation"`, matching MapML.js. `search` token is
   accepted (with a one-shot console warning) until SearchButton lands.
   [demo/controls-list.html](demo/controls-list.html) is the fixture.
+
+Recent slice that landed (attribution is *sacred*):
+
+- **Sacred attribution** — the attribution control is installed
+  unconditionally on `connectedCallback` (dedicated `#attribution` field
+  + `#installAttribution` method in
+  [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts)), so the
+  `controls` attribute and every `controlslist` token are ignored.
+  Removing `controls` at runtime leaves attribution in place. Injected
+  content: the Maps4HTML W3C Community and Business Groups icon + link
+  (`MAPS4HTML_W3CCG_ICON` + `MAPS4HTML_ATTRIBUTION_HTML` constants;
+  icon base64 mirrored from upstream `AttributionButton.js`). Fixture:
+  [demo/no-controls.html](demo/no-controls.html) (no `controls`
+  attribute; attribution still renders). Tests:
+  [tests/attribution.spec.ts](tests/attribution.spec.ts) (4 tests —
+  installed without `controls`, Maps4HTML prefix present, survives
+  runtime `removeAttribute('controls')`, unaffected by any
+  `controlslist` token). Flips more of `mapml-viewer.test.js` from
+  PORT-pending to PORT-partial (attribution role/aria-label + prefix
+  now covered; keyboard-shortcuts dialog link remains — see TODO).
 
 Remaining low-hanging:
 
