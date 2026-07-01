@@ -203,7 +203,7 @@ parity for the underlying behaviour.
 | mapml-viewer/localization.test.js | DEFER | pending | | i18n; TODO.md gap. |
 | mapml-viewer/locateButton.test.js | PORT | pending | | GeolocateControl behaviour (opt-in via `controlslist="geolocation"`). Presence/absence is now covered by [tests/controls-list.spec.ts](tests/controls-list.spec.ts); this file's remaining tests pin programmatic state transitions. Small. |
 | mapml-viewer/mapml-viewer.test.js | PORT | partially done | [tests/controls-list.spec.ts](tests/controls-list.spec.ts), [tests/attribution.spec.ts](tests/attribution.spec.ts) | 21 tests: attribution role/aria-label, initial extent, panned/zoomed extent, zoomToExtent, controls/controlslist surface, paste handling, spacebar. The controls/controlslist surface, attribution role/aria-label, and Maps4HTML prefix + sacred-lifecycle guarantees are now covered; extent + paste + spacebar remain. |
-| mapml-viewer/mapml-viewerCaption.test.js | PORT | pending | | `<map-caption>` → aria-label. We don't yet parse map-caption — listed in plan as DEFER but actually a tiny addition. |
+| mapml-viewer/mapml-viewerCaption.test.js | PORT | done | [tests/map-caption.spec.ts](tests/map-caption.spec.ts) | `<map-caption>` shipped. First-caption text mirrored onto viewer `aria-label`; author-set aria-label wins; text edits sync; non-first captions ignored; removal of the tracked caption clears aria-label; nested captions inside `<map-layer>` don't relabel the layer. Adds 7 tests. |
 | mapml-viewer/mapml-viewerControls.test.js | PORT | partially done | [tests/controls-list.spec.ts](tests/controls-list.spec.ts) | The `controlslist` visibility gating (subtractive tokens + `geolocation` opt-in + `controls` on/off round-trip) is covered. "Context menu disabled when no controls" remains — quick asserting-observation test on top of `#uninstallControls`. |
 | mapml-viewer/mapml-viewerHeightAndWidthAttributes.test.js | PORT | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | `width`/`height` attributes set host inline style and resize the map; numeric getter/setter reflects to attribute. |
 | mapml-viewer/mapml-viewerScale.test.js | PORT | pending | | Scale control output at various zooms. We install ScaleControl; pin the numeric output ranges. |
@@ -358,6 +358,26 @@ Recent slice that landed (attribution is *sacred*):
   PORT-partial (attribution role/aria-label + Maps4HTML prefix + order
   now covered; keyboard-shortcuts dialog link remains — see TODO).
 
+Recent slice that landed (`<map-caption>` → `aria-label`):
+
+- **MapCaption** — [src/elements/map-caption.ts](src/elements/map-caption.ts)
+  is a bare custom-element tag; all observation lives on the viewer in
+  [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts)
+  (`#installCaptionObserver` + `#syncCaptionAriaLabel`). A single
+  `MutationObserver` on the viewer subtree tracks caption additions,
+  removals, and `characterData` edits, and mirrors the first
+  `<map-caption>` descendant's `textContent` onto the viewer's
+  `aria-label`. Locks onto the caption element identity (matches
+  MapML.js's `mapCaptionObserver`), so removing the tracked caption
+  clears `aria-label` rather than falling through to a sibling.
+  Author-set `aria-label` is respected (never clobbered). Nested
+  captions inside `<map-layer>` don't relabel the layer.
+  [demo/map-caption.html](demo/map-caption.html) +
+  [demo/map-caption-author-label.html](demo/map-caption-author-label.html)
+  are the fixtures; [tests/map-caption.spec.ts](tests/map-caption.spec.ts)
+  is the 7-test port of MapML.js's
+  `test/e2e/mapml-viewer/mapml-viewerCaption.test.js`.
+
 Remaining low-hanging:
 
 1. **PCRS extent + `layer.extent` PCRS/TCRS object** — biggest remaining
@@ -365,9 +385,6 @@ Remaining low-hanging:
    Unlocks the rest of mapElement/metaDefault/missingMetaParameters and
    raises `MapExtent.zoomTo()` from "fallback to layer" to "derive from
    `<map-input>` min/max".
-2. **`<map-caption>` → aria-label** — MapML.js parses the first
-   `<map-caption>` child and mirrors it as the viewer's `aria-label`.
-   Tiny addition; unblocks `mapml-viewerCaption.test.js`.
 
 After those small wins, the next concentrated TDD push is either
 **Copy submenu + View Source + Paste** (map-level menu completion —

@@ -19,6 +19,7 @@ import { MapmlScaleControl } from '../controls/MapmlScaleControl';
 import { type Locale, getViewerLocale } from '../i18n/locale';
 import type { MapLayer } from './map-layer';
 import type { MapMeta } from './map-meta';
+import type { MapCaption } from './map-caption';
 
 /**
  * Attribution prefix inserted into every viewer's attribution popover.
@@ -134,6 +135,32 @@ export class MapmlViewer extends HTMLElement {
   /** Microtask coalescing flag for {@link notifyLayersChanged}. */
   #layersChangedScheduled = false;
 
+  /**
+   * Watches this element's subtree for `<map-caption>` additions,
+   * removals, and text edits, and mirrors the first caption's
+   * `textContent` onto our `aria-label`. Installed once in
+   * {@link connectedCallback}, torn down in {@link disconnectedCallback}.
+   * See {@link #syncCaptionAriaLabel}.
+   */
+  #captionObserver: MutationObserver | null = null;
+  /**
+   * The `<map-caption>` element whose `textContent` we're currently
+   * mirroring into `aria-label`. `null` when we don't own the
+   * attribute (either no caption exists, or the author set aria-label
+   * themselves).
+   *
+   * We track the element identity — not just the text — because
+   * MapML.js's behaviour is to abandon aria-label when the originally
+   * adopted caption is removed, even if a sibling caption remains.
+   */
+  #trackedCaption: MapCaption | null = null;
+  /**
+   * The last `aria-label` value we wrote. Used to detect author
+   * overrides: if `getAttribute('aria-label')` differs from this,
+   * the author has taken over and we release management.
+   */
+  #lastWrittenAriaLabel: string | null = null;
+
   constructor() {
     super();
     const root = this.attachShadow({ mode: 'open' });
@@ -215,6 +242,11 @@ ${contextMenuCss}`;
     // off would strand the user with no way to bring them back.
     this.#installContextMenu();
 
+    // Mirror the first <map-caption>'s text into aria-label. Also
+    // sacred: if the author bothered to write a caption, we honour
+    // it even when controls are off.
+    this.#installCaptionObserver();
+
     if (this.hasAttribute('controls')) {
       void this.#installControls();
     }
@@ -224,6 +256,10 @@ ${contextMenuCss}`;
     this.#uninstallControls();
     this.#contextMenu?.destroy();
     this.#contextMenu = null;
+    this.#captionObserver?.disconnect();
+    this.#captionObserver = null;
+    this.#trackedCaption = null;
+    this.#lastWrittenAriaLabel = null;
     this.#renderer.destroy();
     this.#history = [];
     this.#historyIndex = -1;
@@ -740,6 +776,90 @@ ${contextMenuCss}`;
   #installContextMenu(): void {
     if (this.#contextMenu) return;
     this.#contextMenu = new ContextMenu(this, this.shadowRoot!, this.locale);
+  }
+
+  /**
+   * Install the `<map-caption>` observer. Watches this element's
+   * subtree for caption additions/removals and text-content edits,
+   * calling {@link #syncCaptionAriaLabel} on any change. Ports the
+   * `mapCaptionObserver` behaviour from `../MapML.js/src/mapml-viewer.js`
+   * plus the per-caption `MutationObserver` from `../MapML.js/src/map-caption.js`,
+   * but consolidated onto the viewer so `<map-caption>` itself stays
+   * a bare tag.
+   *
+   * Runs an initial sync in case captions were parsed before this
+   * observer was hooked up (unlikely — `connectedCallback` fires
+   * before children are attached — but harmless and cheap).
+   */
+  #installCaptionObserver(): void {
+    if (this.#captionObserver) return;
+    this.#syncCaptionAriaLabel();
+    this.#captionObserver = new MutationObserver(() => this.#syncCaptionAriaLabel());
+    this.#captionObserver.observe(this, {
+      childList: true,
+      subtree: true,
+      characterData: true
+    });
+  }
+
+  /**
+   * Reconcile our `aria-label` with the first `<map-caption>`
+   * descendant. Rules (mirroring MapML.js):
+   *
+   *   - Adopt the first `<map-caption>` descendant only when
+   *     aria-label is absent — never clobber an author-set value.
+   *   - Once adopted, mirror text edits to the adopted caption onto
+   *     aria-label.
+   *   - When the adopted caption is removed, remove aria-label —
+   *     don't re-elect a sibling caption (matches MapML.js's
+   *     `mapCaptionObserver`, which watches for the original caption
+   *     identity and clears the attribute when it disappears).
+   *   - If the author sets aria-label out from under us (value
+   *     differs from what we last wrote), release management and
+   *     never touch aria-label again unless it's cleared.
+   *
+   * "First" means the first descendant in tree order — same as
+   * MapML.js's `this.querySelector('map-caption')`. Nested captions
+   * inside `<map-layer>` are eligible if they precede any top-level
+   * caption, matching MapML.js.
+   */
+  #syncCaptionAriaLabel(): void {
+    const currentAria = this.getAttribute('aria-label');
+
+    // Author overrode our value → release management.
+    if (
+      this.#trackedCaption !== null &&
+      currentAria !== this.#lastWrittenAriaLabel
+    ) {
+      this.#trackedCaption = null;
+      this.#lastWrittenAriaLabel = null;
+    }
+
+    if (this.#trackedCaption !== null) {
+      // We're managing. If the tracked caption was removed, abandon.
+      if (!this.contains(this.#trackedCaption)) {
+        this.removeAttribute('aria-label');
+        this.#trackedCaption = null;
+        this.#lastWrittenAriaLabel = null;
+        return;
+      }
+      // Otherwise sync any text changes.
+      const text = this.#trackedCaption.textContent ?? '';
+      if (text !== currentAria) {
+        this.setAttribute('aria-label', text);
+        this.#lastWrittenAriaLabel = text;
+      }
+      return;
+    }
+
+    // Not managing. Only adopt if aria-label is absent (respect the author).
+    if (currentAria !== null) return;
+    const firstCaption = this.querySelector<MapCaption>('map-caption');
+    if (firstCaption === null) return;
+    const text = firstCaption.textContent ?? '';
+    this.setAttribute('aria-label', text);
+    this.#trackedCaption = firstCaption;
+    this.#lastWrittenAriaLabel = text;
   }
 
   #uninstallControls(): void {

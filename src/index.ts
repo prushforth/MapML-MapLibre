@@ -4,8 +4,9 @@ import { MapExtent } from './elements/map-extent';
 import { MapInput } from './elements/map-input';
 import { MapLink } from './elements/map-link';
 import { MapMeta } from './elements/map-meta';
+import { MapCaption } from './elements/map-caption';
 
-export { MapmlViewer, MapLayer, MapExtent, MapInput, MapLink, MapMeta };
+export { MapmlViewer, MapLayer, MapExtent, MapInput, MapLink, MapMeta, MapCaption };
 export type { LayerExtent } from './elements/map-layer';
 export type { MapmlProjection, UnsupportedMapmlProjection } from './core/projection';
 export {
@@ -41,4 +42,5 @@ if (typeof customElements !== 'undefined') {
   define('map-input', MapInput);
   define('map-link', MapLink);
   define('map-meta', MapMeta);
+  define('map-caption', MapCaption);
 }

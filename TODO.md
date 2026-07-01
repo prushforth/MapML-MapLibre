@@ -228,6 +228,53 @@ Sources of truth:
   such path is `formatLicenseLink` in `map-link.ts`, and it escapes.
 
 
+## `<map-caption>` → viewer `aria-label`  *(done; gaps below)*
+
+The `<map-caption>` element ships as a bare tag
+([src/elements/map-caption.ts](src/elements/map-caption.ts)) — no
+per-element observer, no side effects. All logic lives on the viewer
+in [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts):
+`#installCaptionObserver` mounts one `MutationObserver` on the viewer
+subtree (`childList` + `subtree` + `characterData`) that calls
+`#syncCaptionAriaLabel` on any mutation.
+
+Rules, mirroring MapML.js's `mapCaptionObserver` +
+`HTMLMapCaptionElement`:
+
+- Adopt the first `<map-caption>` descendant only when `aria-label`
+  is absent — never clobber an author-set value.
+- Once adopted, keep aria-label in sync with the caption's
+  `textContent`.
+- Lock onto the caption **element identity** (not the text): if the
+  tracked caption is removed, clear aria-label rather than falling
+  through to a sibling caption.
+- If the author sets aria-label out from under us, release
+  management for good.
+
+Sources of truth:
+- Element: [src/elements/map-caption.ts](src/elements/map-caption.ts)
+- Observer + sync: `#installCaptionObserver` / `#syncCaptionAriaLabel`
+  in [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts)
+- Fixtures: [demo/map-caption.html](demo/map-caption.html),
+  [demo/map-caption-author-label.html](demo/map-caption-author-label.html)
+- Tests: [tests/map-caption.spec.ts](tests/map-caption.spec.ts) —
+  7 tests porting MapML.js's
+  `test/e2e/mapml-viewer/mapml-viewerCaption.test.js`.
+
+### Remaining gaps
+
+- **`<map-caption>` inside `<map-layer>` → layer name in LayerControl**
+  — MapML.js uses a nested `<map-caption>` as a fallback for the
+  layer's control label when no `label` attribute is present.
+  We currently only fall back to the localised `dfLayer`. Small
+  addition when we revisit LayerControl labels.
+- **Screen-reader announcement of the aria-label change** — swapping
+  aria-label on the viewer while an AT is focused there doesn't
+  reliably re-announce. Same limitation MapML.js has; would need an
+  `aria-live` region for a fix. Track under the wider a11y-announce
+  work.
+
+
 ## Localisation — MapML.js parity  *(done; gaps below)*
 
 Full MapML.js localisation model ported.
@@ -329,12 +376,14 @@ on [demo/i18n-options.html](demo/i18n-options.html).
   only**; MapLibre still owns the initial title (via
   `_getUIString('GeolocateControl.FindMyLocation')`), which we redirect
   through the MapOption. Both paths converge on `btnLocTrackOff`.
-- **`<map-a>`, `<map-caption>`, `<map-select>`** and future new
+- **`<map-a>`, `<map-select>`** and future new
   elements each need to consume `viewer.locale` when they land.
   Nothing in the current model resists that — each new custom element
   should take a `Locale` in whatever DOM-building entry point it
   exposes (mirrors `MapLayer.getLayerControlHTML(locale)` /
   `MapExtent.getLayerControlHTML(locale)`).
+  `<map-caption>` itself has no locale-facing surface today
+  (its `textContent` is author-supplied).
 - **Locale-change reactivity** — like MapML.js, we read locale once at
   install time. Changing a viewer's `lang` after connect (or mutating
   `M.options.locale` at runtime) doesn't relabel already-mounted DOM.
@@ -405,7 +454,7 @@ Reference for MapLibre side:
 
 These are *not* immediate but worth keeping in view:
 
-- `<map-meta>`, `<map-style>`, `<map-caption>`, `<map-a>`, `<map-select>` elements.
+- `<map-style>`, `<map-a>`, `<map-select>` elements.
 - `rel="alternate"` projection negotiation.
 - Non-OSMTILE `<map-input>` axis/unit combinations (needs `proj4` + the
   CRS axis tables in `../MapML.js/src/mapml/GlobalM.js`).
@@ -472,6 +521,7 @@ When implementing or porting a feature:
 | Right-click on layer/extent fieldset opens `.mapml-layer-menu` / `.mapml-extent-menu`; extent nests inside layer, extent wins | `ContextMenu.js`'s `_show` | [src/controls/LayerContextMenu.ts](src/controls/LayerContextMenu.ts) | |
 | Layer control auto-collapses on `movestart`, *unless* a layer/extent right-click menu is open | LayerControl `_expand`/`_collapse` | [src/controls/LayerControl.ts](src/controls/LayerControl.ts) | |
 | `controlslist` is a DOMTokenList; subtractive `no*` tokens gate default-on controls, additive tokens (`geolocation`, `search`) opt in | MapML.js `_controlsList` | [src/core/controlsList.ts](src/core/controlsList.ts) | Mirrors HTML `controlslist` DOMTokenList precedent. |
+| First `<map-caption>` descendant's `textContent` is mirrored onto the viewer's `aria-label`; author-set aria-label is respected; removing the tracked caption clears aria-label rather than falling through to a sibling | `HTMLMapCaptionElement` + `mapCaptionObserver` in `src/map-caption.js` / `src/mapml-viewer.js` | `#installCaptionObserver` + `#syncCaptionAriaLabel` in [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts) | Covered by [tests/map-caption.spec.ts](tests/map-caption.spec.ts). |
 | **User-location marker (dot) is a keyboard tab stop** between map canvas and controls | Leaflet Marker `keyboard: true` default | [src/controls/MapmlGeolocateControl.ts](src/controls/MapmlGeolocateControl.ts) sets `tabindex="0"` + `role="img"` | ⚑ needs-cross-impl-test — MapML.js gets this "for free" and has no test asserting it. |
 | **User-location marker shows a permanent visible label while ACTIVE_LOCK** | Leaflet `bindTooltip(text, {permanent:true})` | `#ensurePopup` in [MapmlGeolocateControl.ts](src/controls/MapmlGeolocateControl.ts) mounts a `maplibregl.Popup` | ⚑ needs-cross-impl-test — MapML.js has no assertion on visibility, only on `._tooltip._content`. |
 | **User-location marker `title`/`aria-label` flips between `btnMyLocTrackOn` and `btnMyLastKnownLocTrackOn`** | GeolocationButton MutationObserver | GeolocateControl observer here | Covered by our [tests/i18n.spec.ts](tests/i18n.spec.ts); MapML.js has no explicit assertion. |
