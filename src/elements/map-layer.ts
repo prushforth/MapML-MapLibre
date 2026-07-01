@@ -171,6 +171,49 @@ export class MapLayer extends HTMLElement {
     return false;
   }
 
+  /**
+   * Pan + zoom the viewer to this layer's extent.
+   *
+   * Sources the bounds and zoom range from this layer's direct-child
+   * `<map-meta name="extent">` / `<map-meta name="zoom">` (i.e. the
+   * GCRS simple-shape extent exposed by {@link MapLayer.extent}). When
+   * those metas are absent the call is a no-op with a console warning —
+   * full extent inference from `<map-input>` + CRS axis tables lands
+   * alongside `src/core/crs.ts`.
+   */
+  zoomTo(): void {
+    const map = this.viewer?.renderer.map;
+    if (!map) return;
+    const ext = this.extent;
+    if (ext === null || (ext.bounds === null && ext.zoom === null)) {
+      console.warn(
+        '<map-layer>.zoomTo(): no <map-meta name="extent"|"zoom"> on this layer; ' +
+          'cannot derive a target extent. Add a GCRS <map-meta name="extent"> or ' +
+          'wait for the full extent-inference work to land.'
+      );
+      return;
+    }
+    if (ext.bounds !== null) {
+      map.fitBounds([ext.bounds.southWest, ext.bounds.northEast], {
+        animate: false,
+        padding: 0
+      });
+    }
+    if (ext.zoom !== null) {
+      map.setZoom(ext.zoom.min);
+    }
+  }
+
+  /**
+   * Outer HTML for this layer, suitable for the layer-context-menu's
+   * “Copy Layer” action. Just `this.outerHTML` today; the upstream
+   * MapML.js version additionally strips Leaflet-internal data
+   * attributes that we never emit.
+   */
+  getOuterHTML(): string {
+    return this.outerHTML;
+  }
+
   connectedCallback(): void {
     this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
     this.#owningViewer?.registerLayer(this);

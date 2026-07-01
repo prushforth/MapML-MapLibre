@@ -11,6 +11,7 @@ import { ReloadButton } from '../controls/ReloadButton';
 import { reloadButtonCss } from '../controls/reloadButton.css';
 import { ContextMenu } from '../controls/ContextMenu';
 import { contextMenuCss } from '../controls/contextMenu.css';
+import { LayerContextMenu } from '../controls/LayerContextMenu';
 import { type Locale, pickLocale } from '../i18n/locale';
 import type { MapLayer } from './map-layer';
 import type { MapMeta } from './map-meta';
@@ -464,6 +465,17 @@ ${contextMenuCss}`;
       this.#controls.layerControl = new LayerControl(this);
       this.#renderer.addControl(this.#controls.layerControl, 'top-right');
     }
+    if (!this.#controls.layerContextMenu) {
+      // Owns the .mapml-layer-menu / .mapml-extent-menu right-click menus
+      // that target the LayerControl's fieldsets. Independent of the main
+      // map-canvas ContextMenu, but mounted in the same shadow root so its
+      // positioning is unconstrained by MapLibre's control wells.
+      this.#controls.layerContextMenu = new LayerContextMenu(
+        this,
+        this.shadowRoot!,
+        this.locale
+      );
+    }
 
     // bottom-left: scale
     if (!this.#controls.scale) {
@@ -520,6 +532,8 @@ ${contextMenuCss}`;
       if (!ctrl) continue;
       if (key === 'contextMenu') {
         (ctrl as ContextMenu).destroy();
+      } else if (key === 'layerContextMenu') {
+        (ctrl as LayerContextMenu).destroy();
       } else {
         this.#renderer.removeControl(ctrl as maplibregl.IControl);
       }
@@ -537,6 +551,7 @@ interface ControlsBag {
   geolocate?: maplibregl.GeolocateControl;
   attribution?: maplibregl.AttributionControl;
   contextMenu?: ContextMenu;
+  layerContextMenu?: LayerContextMenu;
 }
 
 interface HistoryEntry {

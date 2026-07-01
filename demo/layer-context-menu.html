@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>layer-context-menu fixture</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      mapml-viewer {
+        display: block;
+        height: 100vh;
+      }
+    </style>
+    <script type="module" src="../src/index.ts"></script>
+  </head>
+  <body>
+    <!--
+      Two layers with declared GCRS extents so the layer/extent context
+      menu's "Zoom To" item is verifiable end-to-end with current
+      coverage (no proj4 / CRS axis tables wired yet).
+    -->
+    <mapml-viewer projection="OSMTILE" lat="0" lon="0" zoom="0" controls>
+      <map-layer data-testid="lyr-uk" label="UK">
+        <!--
+          Roughly the British Isles. top-left (lon, lat) = (-11, 61);
+          bottom-right = (3, 49). Zoom 4 is a reasonable fit at typical
+          viewport sizes.
+        -->
+        <map-meta
+          name="extent"
+          content="top-left-longitude=-11, top-left-latitude=61, bottom-right-longitude=3, bottom-right-latitude=49"
+        ></map-meta>
+        <map-meta name="zoom" content="min=4,max=4"></map-meta>
+        <map-link
+          rel="license"
+          href="https://www.openstreetmap.org/copyright"
+          title="© OpenStreetMap contributors"
+        ></map-link>
+        <map-extent data-testid="ext-uk-osm" units="OSMTILE" checked label="OSM tiles">
+          <map-input name="z" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+      <map-layer data-testid="lyr-au" label="Australia" checked>
+        <!--
+          Roughly Australia. top-left = (112, -10); bottom-right = (155, -44).
+          Zoom 3 fits the continent at typical viewport sizes.
+        -->
+        <map-meta
+          name="extent"
+          content="top-left-longitude=112, top-left-latitude=-10, bottom-right-longitude=155, bottom-right-latitude=-44"
+        ></map-meta>
+        <map-meta name="zoom" content="min=3,max=3"></map-meta>
+        <map-link
+          rel="license"
+          href="https://www.openstreetmap.org/copyright"
+          title="© OpenStreetMap contributors"
+        ></map-link>
+        <map-extent data-testid="ext-au-osm" units="OSMTILE" checked label="OSM tiles">
+          <map-input name="z" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+    </mapml-viewer>
+  </body>
+</html>

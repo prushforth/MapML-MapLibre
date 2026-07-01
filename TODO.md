@@ -69,13 +69,12 @@ Sources of truth:
 
 ### Remaining gaps
 
-- **Back/Forward UI** — `MapmlViewer.back()` / `forward()` exist but
-  there's no exposed control yet. MapML.js exposes them via the context
-  menu; we'll likely surface them through the same when the context menu
-  port lands.
-- **Context-menu integration** — MapML.js toggles `Back` / `Forward` /
-  `Reload` context-menu items in lockstep with the button. Out of scope
-  until the context menu itself is ported.
+- **Back/Forward UI** — shipped via the context menu (Alt+ArrowLeft /
+  Alt+ArrowRight and the menu items themselves). A dedicated toolbar
+  button pair is not planned.
+- **Context-menu integration** — shipped. The menu's Back / Forward /
+  Reload items toggle in lockstep with the ReloadButton off
+  `mapml:historychanged`.
 - **Projection changes** are stored in the entry but not yet acted on by
   `reload()` (it only applies center + zoom). When projection-switch
   support lands, `reload()` should also restore the projection.
@@ -83,6 +82,57 @@ Sources of truth:
   map's center/zoom is at the `load` event. If the page sets `lat`/`lon`/
   `zoom` *after* connect, the "initial" entry will be from before that
   change. Acceptable for v1.
+
+
+## ContextMenu / LayerContextMenu  *(done first-pass; gaps below)*
+
+Two menu owners share the `.mapml-contextmenu` shell CSS:
+
+- **Map-level** menu ([src/controls/ContextMenu.ts](src/controls/ContextMenu.ts))
+  — shown by right-clicking the map canvas or via Shift+F10 / ContextMenu.
+  Items: Back / Forward / Reload / (View | Exit) fullscreen / Toggle Controls.
+  Map-wide shortcuts (Alt+ArrowLeft/Right, Ctrl+R) work whether or not the
+  menu is open; single-letter shortcuts (F, T) only work while the menu is
+  open, matching MapML.js.
+- **Layer & Extent** menus ([src/controls/LayerContextMenu.ts](src/controls/LayerContextMenu.ts))
+  — shown by right-clicking a `fieldset.mapml-layer-item` (`.mapml-layer-menu`)
+  or `fieldset.mapml-layer-extent` (`.mapml-extent-menu`). Items:
+  Zoom To Layer/Sub-layer (Z), Copy Layer/Sub-layer (L).
+
+Sources of truth:
+- [tests/context-menu.spec.ts](tests/context-menu.spec.ts) — 14 tests.
+- [tests/layer-context-menu.spec.ts](tests/layer-context-menu.spec.ts) — 9 tests.
+- [demo/layer-context-menu.html](demo/layer-context-menu.html) — fixture with
+  `<map-meta name="extent"|"zoom">` so Zoom-To is verifiable end-to-end
+  for OSMTILE.
+- Reference: `../MapML.js/src/mapml/handlers/ContextMenu.js`.
+
+### Remaining gaps
+
+- **Copy submenu** (map / extent / location) — MapML.js opens on `C`, with
+  three items each writing a serialised representation to the clipboard.
+  Ours currently has no Copy item on the map-level menu. Location-in-tcrs
+  / tilematrix is blocked on proj4 + the CRS axis tables (`src/core/crs.ts`).
+- **Paste** — MapML.js accepts `<map-feature>` / `<map-layer>` / GeoJSON
+  from the clipboard and inserts into the viewer. Blocked on `<map-feature>`
+  + parser hardening (Phase D / Phase B).
+- **View Source** — MapML.js opens a new window with the serialised viewer
+  DOM. Small; would land alongside Copy.
+- **Debug Toggle** — MapML.js has a `D` shortcut + menu item that toggles
+  a debug overlay. Blocked on the debug overlay itself (Phase D).
+- **Per-extent Zoom-To fidelity** — `MapExtent.zoomTo()` currently falls
+  back to the parent layer's `<map-meta name="extent">`. Once
+  `<map-input>` + CRS axis tables land, each extent should derive its own
+  bounds from the min/max of its `type="location"` inputs.
+- **Layer / Extent Remove item** — MapML.js's per-layer menu also has a
+  "Remove Layer" / "Remove Sub-layer" item (in addition to the ✕ button in
+  the LayerControl fieldset). Trivial to add if desired.
+- **Layer / Extent keyboard-triggered open** — right-click is the only
+  entry point today; MapML.js also opens the layer menu via Shift+F10 on
+  the layer fieldset. Small addition; wait for the layer-control
+  keyboard-nav work.
+- **Reload restores projection** — same gap already listed under
+  ReloadButton; the menu's Reload item inherits it.
 
 
 ## Out-of-scope reminders (already noted in the porting plan)

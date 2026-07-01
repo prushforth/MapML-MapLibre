@@ -63,7 +63,7 @@ parity for the underlying behaviour.
 
 | Source | Bucket | Status | Target | Notes |
 |---|---|---|---|---|
-| core/ArrowKeyNavContextMenu.test.js | DEFER | pending | | Context menu not yet ported. |
+| core/ArrowKeyNavContextMenu.test.js | DEFER | pending | | Arrow-key navigation across the copy submenu; deferred until the Copy submenu itself lands. Simple in-menu ArrowUp/Down is already covered by our own context-menu specs. |
 | core/announceMovement.test.js | DEFER | pending | | aria-live announcements; a11y pass. |
 | core/axisInferring.test.js | PORT | pending | | TCRS/PCRS/GCRS axis inference from `<map-input>`. Will need re-derivation when those axis types land. OSMTILE-only for now → only the TileMatrix inference is currently relevant. |
 | core/debugMode.test.js | DEFER | pending | | Debug overlay feature. |
@@ -76,14 +76,14 @@ parity for the underlying behaviour.
 | core/featureNavigation.test.js | DEFER | pending | | Tab/arrow navigation among features. |
 | core/focusControls.test.js | DEFER | pending | | "Focus controls" mechanism after popup interactions. |
 | core/fullscreenControl.test.js | PORT | pending | | We have `FullscreenControl`; assert it makes the viewer the fullscreen element. Quick win, small test. |
-| core/history.test.js | DONE/PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | Four of five tests covered (initial-disabled / enabled-after-jump, reload click rewinds, `back()`/`forward()` navigate the ring, no-op moveend dedup). Remaining: context-menu integration + Back/Forward UI buttons per TODO.md. |
+| core/history.test.js | DONE | done | [tests/smoke.spec.ts](tests/smoke.spec.ts), [tests/context-menu.spec.ts](tests/context-menu.spec.ts) | All five upstream slices covered: initial-disabled / enabled-after-jump, reload click rewinds, `back()`/`forward()` navigate the ring, no-op moveend dedup, and context-menu integration (menu Back/Forward/Reload items and the ReloadButton toggle in lockstep off `mapml:historychanged`). |
 | core/kbdAttribution.test.js | DEFER | pending | | Keyboard-shortcuts attribution dialog (a11y info modal). |
 | core/layerAttributes.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | 7 tests; checked/hidden/disabled/opacity covered for the parts our LayerControl supports; "Control panel hidden when all layers hidden" and "Setting disabled, attribute reset on update/move" not covered. |
-| core/layerContextMenu.test.js | DEFER | pending | | Context menu. |
-| core/layerContextMenuKeyboard.test.js | DEFER | pending | | as above. |
+| core/layerContextMenu.test.js | PORT | partially done | [tests/layer-context-menu.spec.ts](tests/layer-context-menu.spec.ts) | 9 upstream tests. Covered: right-click shows layer menu, right-click on extent shows extent menu (precedence over layer), Z shortcut zooms to layer/extent, L shortcut copies outerHTML to clipboard, Escape closes, mouse-click parity with keyboard, right-click outside is a no-op. Pending: `<map-layer src="…">` "copy relative-src layer" (blocked on parser); per-extent Zoom-To fidelity from `<map-input>` bounds (blocked on CRS axis tables) — today `MapExtent.zoomTo()` falls back to the owning `<map-layer>`'s `<map-meta name="extent">`. |
+| core/layerContextMenuKeyboard.test.js | DEFER | pending | | Blocked on layer-control keyboard-nav (Shift+F10 to open the layer menu without a mouse right-click). |
 | core/linkTypes.test.js | PORT | pending | | HTML `_self`/`_blank`/`_top`/`_parent` link target handling. Phase D / `<map-a>`. |
-| core/mapContextMenu.test.js | DEFER | pending | | 27 tests, big feature; deferred until context menu lands. |
-| core/mapContextMenuKeyboard.test.js | DEFER | pending | | as above. |
+| core/mapContextMenu.test.js | PORT | partially done | [tests/context-menu.spec.ts](tests/context-menu.spec.ts) | 21 upstream tests. Covered by our 14 map-menu tests: open/close, labels, disabled-state, Back/Forward/Reload items, Toggle Controls (all three variants covered in one spec), Shift+F10 / ContextMenu key toggle, fullscreen label flip + fullscreen target. Pending: Copy submenu (Map / Extent / Location), Paste (map-feature / map-layer / geojson) — both listed as gaps in TODO.md. |
+| core/mapContextMenuKeyboard.test.js | DEFER | pending | | Deep menu keyboard-nav (Tab across items, C to open Copy submenu, etc.); waits for the Copy submenu port. |
 | core/mapElement.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Default projection OSMTILE" + reload-to-initial + attribution role/aria-label covered. "Initial map extent" / "Panned and zoomed initial extent" still pending. |
 | core/mapFeature.test.js | DEFER | pending | | `<map-feature>` interactivity. Phase D. |
 | core/mapSpan.test.js | DEFER | pending | | `<map-span>` annotated text. Phase D. |
@@ -204,11 +204,11 @@ parity for the underlying behaviour.
 | mapml-viewer/locateButton.test.js | PORT | pending | | GeolocateControl behaviour. We install it; tests pin programmatic state transitions. Small. |
 | mapml-viewer/mapml-viewer.test.js | PORT | pending | | 21 tests: attribution role/aria-label, initial extent, panned/zoomed extent, zoomToExtent, controls/controlslist surface, paste handling, spacebar. Largest single test file; ports incrementally as features land. |
 | mapml-viewer/mapml-viewerCaption.test.js | PORT | pending | | `<map-caption>` → aria-label. We don't yet parse map-caption — listed in plan as DEFER but actually a tiny addition. |
-| mapml-viewer/mapml-viewerControls.test.js | DEFER | pending | | Context menu disabled when no controls. Behind context menu. |
+| mapml-viewer/mapml-viewerControls.test.js | PORT | pending | | "Context menu disabled when no controls" — we already tear down the ContextMenu / LayerContextMenu inside `#uninstallControls`, so this should be a quick asserting-observation test. |
 | mapml-viewer/mapml-viewerHeightAndWidthAttributes.test.js | PORT | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | `width`/`height` attributes set host inline style and resize the map; numeric getter/setter reflects to attribute. |
 | mapml-viewer/mapml-viewerScale.test.js | PORT | pending | | Scale control output at various zooms. We install ScaleControl; pin the numeric output ranges. |
 | mapml-viewer/staticAttribute.test.js | DEFER | pending | | `static` attribute (server-rendered MapML). Behind the parser hardening. |
-| mapml-viewer/viewerContextMenu.test.js | DEFER | pending | | Context menu. |
+| mapml-viewer/viewerContextMenu.test.js | PORT | partially done | [tests/context-menu.spec.ts](tests/context-menu.spec.ts) | Same upstream shape as `core/mapContextMenu.test.js` but scoped to `<mapml-viewer>`. Same coverage / same gaps (Copy submenu, Paste). |
 
 ---
 
@@ -232,9 +232,9 @@ All SKIP — we do not ship the `<web-map>` (`<map is="web-map">`) element.
 
 | Bucket | Files | % |
 |---|---:|---:|
-| DONE (covered by smoke) | 4 (full) + several partial | ~3% full, ~8% partial |
-| PORT (TDD targets) | 33 | ~25% |
-| DEFER (behind a deferred feature) | 64 | ~48% |
+| DONE (covered by smoke) | 5 (full) + several partial | ~4% full, ~11% partial |
+| PORT (TDD targets) | 37 | ~28% |
+| DEFER (behind a deferred feature) | 59 | ~44% |
 | SKIP (out of scope v1) | 33 | ~25% |
 | **Total** | **134** | |
 
@@ -245,7 +245,7 @@ intentionally out of scope (SKIP).
 ## Suggested next slices (smallest-effort, highest-value first)
 
 Recent slices that landed (with tests in `tests/`, currently
-44/44 Playwright green; Vitest 22/22):
+67/67 Playwright green; Vitest 22/22):
 
 - unknown-projection warning + WGS84/CBMTILE/APSTILE distinction
 - layerLabel default `'Layer'`
@@ -289,14 +289,40 @@ Recent slice that landed (raster pipeline hardening):
   installs no layer, unsupported axis/units (`gcrs` lon/lat) warns and
   installs no layer.
 
+Recent slice that landed (context menu, first pass):
+
+- **ContextMenu (map-level)** — [src/controls/ContextMenu.ts](src/controls/ContextMenu.ts)
+  + [tests/context-menu.spec.ts](tests/context-menu.spec.ts) (14 tests).
+  MVP shell with Back / Forward / Reload / Fullscreen / Toggle Controls;
+  MapML.js-exact keyboard shortcuts (Alt+Left/Right, Ctrl+R, F, T,
+  Shift+F10, ContextMenu key); fullscreen label flips via
+  `fullscreenchange` and the control + menu both fullscreen the viewer
+  host so the shadow-DOM menu remains rendered.
+- **LayerContextMenu (layer + extent)** — [src/controls/LayerContextMenu.ts](src/controls/LayerContextMenu.ts)
+  + [tests/layer-context-menu.spec.ts](tests/layer-context-menu.spec.ts) (9 tests).
+  Right-click on a `fieldset.mapml-layer-item` opens `.mapml-layer-menu`;
+  right-click on `fieldset.mapml-layer-extent` opens `.mapml-extent-menu`
+  (extent takes precedence when nested). Z / L shortcuts drive Zoom-To /
+  Copy actions; `MapLayer.zoomTo()` reads the layer's own
+  `<map-meta name="extent"|"zoom">` and calls `map.fitBounds` +
+  `map.setZoom`; `MapExtent.zoomTo()` falls back to the owning layer's
+  meta until per-extent inference lands. [demo/layer-context-menu.html](demo/layer-context-menu.html)
+  is the OSMTILE fixture with declared GCRS extents for two layers.
+
 Remaining low-hanging:
 
-1. **history.test.js** remaining — context-menu integration + Back/Forward
-   UI buttons (the methods themselves are now tested).
-2. **PCRS extent + `layer.extent` PCRS/TCRS object** — biggest remaining
+1. **PCRS extent + `layer.extent` PCRS/TCRS object** — biggest remaining
    blocker. Needs proj4 wiring + the CRS axis tables (`src/core/crs.ts`).
-   Unlocks the rest of mapElement/metaDefault/missingMetaParameters.
+   Unlocks the rest of mapElement/metaDefault/missingMetaParameters and
+   raises `MapExtent.zoomTo()` from "fallback to layer" to "derive from
+   `<map-input>` min/max".
+2. **mapml-viewerControls.test.js** — "context menu (and layer context
+   menu) disabled when `controls` attribute is absent". Our
+   `#uninstallControls` already tears both menus down; this is a small
+   assertion test.
 
 After those small wins, the next concentrated TDD push is either
-**`<map-link rel="image">`** (single-image overlay, opens Phase D path)
-or the **proj4 + CRS axis tables** lift (large, but unlocks ~8 PORT files).
+**Copy submenu + View Source + Paste** (map-level menu completion —
+covers most of `mapContextMenu.test.js` and `viewerContextMenu.test.js`)
+or the **proj4 + CRS axis tables** lift (large, but unlocks ~8 PORT files
+and raises the extent Zoom-To fidelity).

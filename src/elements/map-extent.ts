@@ -116,6 +116,23 @@ export class MapExtent extends HTMLElement {
     }
   }
 
+  /**
+   * Pan + zoom the viewer to this extent. Until per-extent bounds
+   * derivation (from `<map-input min|max>` + CRS axis tables) lands,
+   * falls back to the owning `<map-layer>`'s `<map-meta name="extent">`.
+   */
+  zoomTo(): void {
+    this.parentLayer?.zoomTo();
+  }
+
+  /**
+   * Outer HTML for this extent, used by the layer-context-menu's
+   * “Copy Sub-layer” action.
+   */
+  getOuterHTML(): string {
+    return this.outerHTML;
+  }
+
   connectedCallback(): void {
     this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
     this.#owningLayer = this.closest('map-layer') as MapLayer | null;

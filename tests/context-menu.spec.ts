@@ -9,7 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
  *   - Toggle Controls hides every MapLibre corner except attribution
  */
 
-const MENU = '.mapml-contextmenu';
+const MENU = '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu)';
 const ITEM = (id: string): string => `${MENU} button[data-id="${id}"]`;
 
 async function pushHistoryEntry(page: Page, lng: number, lat: number, zoom: number): Promise<void> {
@@ -89,7 +89,9 @@ test.describe('ContextMenu', () => {
         new Promise<void>((resolve) => {
           el.addEventListener('mapml:historychanged', () => resolve(), { once: true });
           const root = el.shadowRoot as ShadowRoot;
-          root.querySelector<HTMLButtonElement>('.mapml-contextmenu button[data-id="back"]')?.click();
+          root.querySelector<HTMLButtonElement>(
+            '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu) button[data-id="back"]'
+          )?.click();
         })
     );
 
@@ -365,7 +367,9 @@ test.describe('ContextMenu', () => {
     // menu — that's what guarantees the menu renders once the browser
     // enters fullscreen on that element.
     const menuInsideTarget = await viewer.evaluate((el) => {
-      const menu = (el.shadowRoot as ShadowRoot).querySelector('.mapml-contextmenu');
+      const menu = (el.shadowRoot as ShadowRoot).querySelector(
+        '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu)'
+      );
       if (!menu) return false;
       const root = menu.getRootNode() as ShadowRoot;
       return root instanceof ShadowRoot && root.host === el;
