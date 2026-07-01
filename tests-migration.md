@@ -245,7 +245,7 @@ intentionally out of scope (SKIP).
 ## Suggested next slices (smallest-effort, highest-value first)
 
 Recent slices that landed (with tests in `tests/`, currently
-81/81 Playwright green; Vitest 22/22):
+82/82 Playwright green; Vitest 22/22):
 
 - unknown-projection warning + WGS84/CBMTILE/APSTILE distinction
 - layerLabel default `'Layer'`
@@ -279,7 +279,7 @@ Recent slices that landed (with tests in `tests/`, currently
 Recent slice that landed (raster pipeline hardening):
 
 - **Raster tile pipeline** — [tests/raster-tiles.spec.ts](tests/raster-tiles.spec.ts) +
-  [demo/raster-tiles.html](demo/raster-tiles.html). Six tests via fake-host
+  [demo/raster-tiles.html](demo/raster-tiles.html). Seven tests via fake-host
   network interception (`page.route` + `page.on('request')`): author-named
   template variables produce correctly-rewritten URLs, `tms` attribute
   inverts the y row at the URL level (verified by tuple-set equality
@@ -287,7 +287,10 @@ Recent slice that landed (raster pipeline hardening):
   install two distinct raster sources/layers, unsupported `type`
   (`text/mapml`) warns and installs no layer, missing `tref` warns and
   installs no layer, unsupported axis/units (`gcrs` lon/lat) warns and
-  installs no layer.
+  installs no layer, and — matching MapML.js's `get type()` default —
+  a `<map-link rel="tile">` with **no** `type` attribute installs a
+  raster layer (the getter returns `image/*` when the attribute is
+  absent; the `type` regex accepts any `image/*` subtype).
 
 Recent slice that landed (context menu, first pass):
 

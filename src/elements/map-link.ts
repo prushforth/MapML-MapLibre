@@ -5,7 +5,12 @@ import type { MapmlViewer } from './mapml-viewer';
 
 let nextLinkId = 0;
 
-const RASTER_IMAGE_TYPES = /^image\/(png|jpeg|jpg|webp|gif|avif)$/i;
+// Any `image/*` subtype is acceptable — MapLibre downloads the tile via
+// the browser's image loader, so anything the browser can decode as an
+// image works. The default when no `type` attribute is present is
+// `image/*`, matching MapML.js's `get type()` in `src/map-link.js`
+// ("return this.getAttribute('type') || 'image/*'").
+const IMAGE_TYPE = /^image\//i;
 
 /**
  * `<map-link>` — minimal skeleton.
@@ -40,7 +45,10 @@ export class MapLink extends HTMLElement {
   }
 
   get type(): string {
-    return this.getAttribute('type') ?? '';
+    // Default to `image/*` when the attribute is absent, matching
+    // MapML.js. Non-image tile types (text/mapml, application/pmtiles)
+    // must be declared explicitly.
+    return this.getAttribute('type') || 'image/*';
   }
 
   get tms(): boolean {
@@ -94,10 +102,11 @@ export class MapLink extends HTMLElement {
       return;
     }
 
-    if (!RASTER_IMAGE_TYPES.test(this.type)) {
+    if (!IMAGE_TYPE.test(this.type)) {
       console.warn(
         `<map-link rel="tile">: unsupported type ${JSON.stringify(this.type)}; ` +
-          'only raster image types are implemented so far.'
+          'only image/* tile types are implemented so far. Omit the ' +
+          '`type` attribute to accept the image/* default.'
       );
       return;
     }

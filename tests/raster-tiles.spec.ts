@@ -279,4 +279,56 @@ test.describe('raster tile pipeline', () => {
     await page.waitForTimeout(50);
     expect(await rasterLayerCount(page)).toBe(before);
   });
+
+  test('omitting `type` defaults to image/* and installs a raster layer', async ({ page }) => {
+    // MapML.js's `get type()` returns `image/*` when the attribute is
+    // absent, so a plain `<map-link rel="tile">` with just a `tref`
+    // must Just Work — no warning, and a new renderer layer.
+    await stubFakeHosts(page);
+    await page.route('**/notype.example.test/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'image/png', body: ONE_PIXEL_PNG })
+    );
+
+    const warnings: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') warnings.push(msg.text());
+    });
+
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await page.waitForFunction(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer?: { map?: { getStyle(): { layers: Array<{ id: string }> } } };
+      };
+      return (v?.renderer?.map?.getStyle().layers ?? []).filter((l) => l.id.startsWith('map-link-')).length === 2;
+    });
+    const before = await rasterLayerCount(page);
+
+    await page.evaluate(() => {
+      const tpl = document.querySelector(
+        'template[data-testid="no-type"]'
+      ) as HTMLTemplateElement;
+      const viewer = document.querySelector('mapml-viewer') as HTMLElement;
+      viewer.appendChild(tpl.content.cloneNode(true));
+    });
+
+    // Wait for the new layer to install.
+    await expect
+      .poll(() => rasterLayerCount(page), { timeout: 5000 })
+      .toBe(before + 1);
+
+    // No "unsupported type" warning fired for the no-type link.
+    expect(
+      warnings.find((w) => /unsupported type/i.test(w) && /notype|"image\/\*"/i.test(w))
+    ).toBeUndefined();
+
+    // And the getter reports the image/* default programmatically.
+    const reflected = await page.evaluate(() => {
+      const link = document
+        .querySelector('map-layer[data-testid="lyr-notype"]')
+        ?.querySelector('map-link[rel="tile"]') as unknown as { type?: string } | null;
+      return link?.type ?? null;
+    });
+    expect(reflected).toBe('image/*');
+  });
 });
