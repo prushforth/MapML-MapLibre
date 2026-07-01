@@ -11,6 +11,20 @@ async function waitForViewer(page: Page): Promise<void> {
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 }
 
+async function openAttribution(page: Page): Promise<void> {
+  // Force the compact <details> open — clicking the container is unreliable
+  // because MapLibre's summary button intercepts clicks and toggles via its
+  // own class-based open state. Setting `open` directly is idempotent.
+  await page.evaluate(() => {
+    const v = document.querySelector('mapml-viewer');
+    const details = v?.shadowRoot?.querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
+    if (details) {
+      details.open = true;
+      details.classList.add('maplibregl-compact-show');
+    }
+  });
+}
+
 test.describe('sacred attribution', () => {
   test('installed when the viewer has NO `controls` attribute', async ({ page }) => {
     await page.goto('/demo/no-controls.html');
@@ -36,7 +50,7 @@ test.describe('sacred attribution', () => {
     const viewer = page.locator('mapml-viewer');
 
     // Open the compact popover so its child links become visible.
-    await viewer.locator('.maplibregl-ctrl-attrib').click();
+    await openAttribution(page);
 
     const link = viewer.locator(
       '.maplibregl-ctrl-attrib a[href="https://www.w3.org/community/maps4html/"]'
@@ -49,6 +63,55 @@ test.describe('sacred attribution', () => {
       '.maplibregl-ctrl-attrib img[alt="W3C Community and Business Groups logo"]'
     );
     await expect(img).toHaveCount(1);
+
+    // The image must have kept its `src` (MapLibre's DOM.sanitize would
+    // otherwise strip data: URLs and render a broken image).
+    const src = await img.getAttribute('src');
+    expect(src).toMatch(/^data:image\//);
+    // And it must actually decode: naturalWidth > 0 means the browser
+    // parsed the ICO bytes; broken images report 0.
+    const decoded = await img.evaluate(
+      (el: HTMLImageElement) => el.complete && el.naturalWidth > 0
+    );
+    expect(decoded).toBe(true);
+  });
+
+  test('Maps4HTML prefix is left-most in the popover', async ({ page }) => {
+    // no-controls.html declares a `<map-link rel="license">` on its OSM
+    // layer, so the popover has (a) our prefix and (b) an OSM license
+    // link. The prefix must come first.
+    await page.goto('/demo/no-controls.html');
+    await waitForViewer(page);
+    const viewer = page.locator('mapml-viewer');
+    await openAttribution(page);
+
+    const inner = viewer.locator('.maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-inner');
+    const html = await inner.innerHTML();
+
+    const iPrefix = html.indexOf('maps4html');
+    const iOsm = html.indexOf('openstreetmap.org/copyright');
+    expect(iPrefix).toBeGreaterThanOrEqual(0);
+    expect(iOsm).toBeGreaterThanOrEqual(0);
+    expect(iPrefix).toBeLessThan(iOsm);
+  });
+
+  test('layer attributions render in DOM order after the prefix', async ({ page }) => {
+    await page.goto('/demo/attribution-order.html');
+    await waitForViewer(page);
+    const viewer = page.locator('mapml-viewer');
+    await openAttribution(page);
+
+    const inner = viewer.locator('.maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-inner');
+    // Wait for both sources to have registered their attribution.
+    await expect(inner).toContainText('Layer One provider');
+    await expect(inner).toContainText('Layer Two provider');
+
+    const html = await inner.innerHTML();
+    const iPrefix = html.indexOf('maps4html');
+    const iOne = html.indexOf('layer-one-license');
+    const iTwo = html.indexOf('layer-two-license');
+    expect(iPrefix).toBeLessThan(iOne);
+    expect(iOne).toBeLessThan(iTwo);
   });
 
   test('survives removing the `controls` attribute at runtime', async ({ page }) => {

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>attribution-order fixture</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      mapml-viewer {
+        display: block;
+        height: 100vh;
+      }
+    </style>
+    <script type="module" src="../src/index.ts"></script>
+  </head>
+  <body>
+    <!--
+      Two <map-layer>s, each with a distinguishable <map-link rel="license">.
+      Used by tests/attribution.spec.ts to verify:
+        1. The Maps for HTML Community Group prefix is left-most.
+        2. Layer attributions follow in DOM (= layer add) order.
+    -->
+    <mapml-viewer projection="OSMTILE" lat="0" lon="0" zoom="0" controls>
+      <map-layer label="Layer One" checked>
+        <map-link
+          rel="license"
+          href="https://example.test/layer-one-license"
+          title="© Layer One provider"
+        ></map-link>
+        <map-extent units="OSMTILE" checked>
+          <map-input name="z" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            type="image/png"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+      <map-layer label="Layer Two" checked>
+        <map-link
+          rel="license"
+          href="https://example.test/layer-two-license"
+          title="© Layer Two provider"
+        ></map-link>
+        <map-extent units="OSMTILE" checked>
+          <map-input name="z" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            type="image/png"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+    </mapml-viewer>
+  </body>
+</html>

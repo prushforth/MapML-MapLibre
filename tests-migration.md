@@ -245,7 +245,7 @@ intentionally out of scope (SKIP).
 ## Suggested next slices (smallest-effort, highest-value first)
 
 Recent slices that landed (with tests in `tests/`, currently
-79/79 Playwright green; Vitest 22/22):
+81/81 Playwright green; Vitest 22/22):
 
 - unknown-projection warning + WGS84/CBMTILE/APSTILE distinction
 - layerLabel default `'Layer'`
@@ -332,14 +332,27 @@ Recent slice that landed (attribution is *sacred*):
   Removing `controls` at runtime leaves attribution in place. Injected
   content: the Maps4HTML W3C Community and Business Groups icon + link
   (`MAPS4HTML_W3CCG_ICON` + `MAPS4HTML_ATTRIBUTION_HTML` constants;
-  icon base64 mirrored from upstream `AttributionButton.js`). Fixture:
-  [demo/no-controls.html](demo/no-controls.html) (no `controls`
-  attribute; attribution still renders). Tests:
-  [tests/attribution.spec.ts](tests/attribution.spec.ts) (4 tests —
-  installed without `controls`, Maps4HTML prefix present, survives
-  runtime `removeAttribute('controls')`, unaffected by any
-  `controlslist` token). Flips more of `mapml-viewer.test.js` from
-  PORT-pending to PORT-partial (attribution role/aria-label + prefix
+  icon base64 mirrored from upstream `AttributionButton.js`). Ordering
+  and sanitize handled by
+  [src/controls/MapmlAttributionControl.ts](src/controls/MapmlAttributionControl.ts),
+  a subclass of `maplibregl.AttributionControl` that overrides
+  `_updateAttributions` to (a) force the Maps4HTML prefix left-most
+  (stock MapLibre length-sorts, pushing the long HTML right), (b)
+  preserve source insertion order for the rest (= `<map-layer>` DOM
+  order), and (c) bypass `DOM.sanitize` — which strips `src` attributes
+  containing `data:` URLs and would otherwise render the W3C-CG badge as
+  a broken image. Inputs are trusted (hardcoded prefix + HTML-escaped
+  license text). Fixtures:
+  [demo/no-controls.html](demo/no-controls.html) (no `controls` attr;
+  attribution still renders with an OSM license),
+  [demo/attribution-order.html](demo/attribution-order.html) (two
+  layers with distinguishable licenses). Tests:
+  [tests/attribution.spec.ts](tests/attribution.spec.ts) (6 tests —
+  sacred install, prefix icon `src` present + decodes, prefix left-most,
+  layer-order after prefix, survives runtime
+  `removeAttribute('controls')`, unaffected by any `controlslist`
+  token). Flips more of `mapml-viewer.test.js` from PORT-pending to
+  PORT-partial (attribution role/aria-label + Maps4HTML prefix + order
   now covered; keyboard-shortcuts dialog link remains — see TODO).
 
 Remaining low-hanging:

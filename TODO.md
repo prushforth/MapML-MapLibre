@@ -175,16 +175,31 @@ developer might forget to include `<map-link rel="license">`, but the
 attribution control still shows up to remind them.
 
 Injected content: the Maps4HTML W3C Community and Business Groups icon +
-link (via MapLibre's `customAttribution`). Author-declared license links
-(from any `<map-link rel="license">`) still concatenate onto the same
-line.
+link (via `customAttribution` on our {@link MapmlAttributionControl}
+subclass). The subclass forces the prefix left-most (MapLibre's stock
+control length-sorts, which would push our long HTML prefix to the
+right) and preserves source insertion order — i.e. `<map-layer>` DOM
+order — for the rest. It also bypasses MapLibre's `DOM.sanitize`, which
+strips `src` attributes containing `data:` URLs and would otherwise
+break the inlined W3C-CG badge (renders as a broken image). Inputs are
+trusted: the prefix is a hardcoded constant; `<map-link rel="license">`
+title/href values are HTML-escaped in `formatLicenseLink` in
+[src/elements/map-link.ts](src/elements/map-link.ts).
 
 Sources of truth:
 - `#installAttribution` + `MAPS4HTML_W3CCG_ICON` / `MAPS4HTML_ATTRIBUTION_HTML`
   in [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts).
-- Fixture: [demo/no-controls.html](demo/no-controls.html) (viewer with
-  no `controls` attribute; attribution still renders).
-- Tests: [tests/attribution.spec.ts](tests/attribution.spec.ts) (4 tests).
+- Subclass: [src/controls/MapmlAttributionControl.ts](src/controls/MapmlAttributionControl.ts)
+  (overrides `_updateAttributions` to force prefix-first, source-order,
+  no sanitize).
+- Fixtures: [demo/no-controls.html](demo/no-controls.html) (viewer with
+  no `controls` attribute; attribution still renders),
+  [demo/attribution-order.html](demo/attribution-order.html) (two
+  layers with distinguishable licenses; verifies layer-order).
+- Tests: [tests/attribution.spec.ts](tests/attribution.spec.ts) (6
+  tests: sacred install, prefix + icon `src` decodes, prefix left-most,
+  layer order, survives `removeAttribute('controls')`, unaffected by
+  `controlslist` tokens).
 - Reference: `../MapML.js/src/mapml/control/AttributionButton.js` and
   the `Map.mergeOptions({attributionControl: false, toggleableAttributionControl: true})`
   init hook.
@@ -200,11 +215,10 @@ Sources of truth:
   Ukraine flag and the Leaflet "made with" link. Intentionally omitted:
   MapLibre isn't Leaflet, and the flag is an author-level choice, not a
   library concern. Authors can add either via `<map-link rel="license">`.
-- **True prefix vs concatenated `customAttribution`** — MapLibre's
-  `AttributionControl` concatenates `customAttribution` onto the source
-  attribution list rather than prepending a distinct prefix span. Close
-  enough for v1; revisit if we ever need to guarantee Maps4HTML appears
-  first regardless of source-declared order.
+- **Sanitize bypass carries responsibility** — because we set
+  `innerHTML` directly, any future path that lets author-supplied HTML
+  reach `source.attribution` must escape at the source. Today the only
+  such path is `formatLicenseLink` in `map-link.ts`, and it escapes.
 
 
 ## `view` attribute — flat / globe / perspective  *(design; not started)*
