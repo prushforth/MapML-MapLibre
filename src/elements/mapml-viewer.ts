@@ -740,14 +740,18 @@ ${contextMenuCss}`;
     // #installAttribution / connectedCallback). Geolocate stacks above it
     // when opted in via `controlslist="geolocation"`.
     if (!this.#controls.geolocate && has('geolocation')) {
-      this.#controls.geolocate = new MapmlGeolocateControl(
+      // Use a local so subsequent reads narrow cleanly (property
+      // assignment on `#controls.geolocate` doesn't propagate the
+      // non-undefined refinement across the `addControl` call).
+      const geolocate = new MapmlGeolocateControl(
         {
           positionOptions: { enableHighAccuracy: false },
           trackUserLocation: true
         },
         this.locale
       );
-      this.#renderer.addControl(this.#controls.geolocate, 'bottom-right');
+      this.#controls.geolocate = geolocate;
+      this.#renderer.addControl(geolocate, 'bottom-right');
     }
     if (has('search') && !this.#searchWarned) {
       // SearchButton is not implemented yet (blocked on <map-link rel="search">).
@@ -885,7 +889,7 @@ interface ControlsBag {
   fullscreen?: maplibregl.FullscreenControl;
   layerControl?: LayerControl;
   scale?: MapmlScaleControl;
-  geolocate?: maplibregl.GeolocateControl;
+  geolocate?: MapmlGeolocateControl;
   layerContextMenu?: LayerContextMenu;
 }
 

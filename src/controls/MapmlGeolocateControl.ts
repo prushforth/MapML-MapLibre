@@ -78,13 +78,16 @@ export class MapmlGeolocateControl extends maplibregl.GeolocateControl {
     return container;
   }
 
-  override onRemove(map: maplibregl.Map): void {
+  override onRemove(): void {
     this.off('geolocate', this.#onGeolocate);
     this.off('trackuserlocationend', this.#onTrackEnd);
     this.#observer?.disconnect();
     this.#observer = undefined;
     this.#removePopup();
-    super.onRemove(map);
+    // MapLibre's current `IControl.onRemove` signature is `(): void`
+    // (the map ref is retrieved via `this._map` internally). Call
+    // super with no arg to stay compatible with the base contract.
+    super.onRemove();
     this.#map = undefined;
     this.#container = undefined;
     this.#lastFix = undefined;
