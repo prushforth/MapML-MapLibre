@@ -1,4 +1,13 @@
 import {
+  formatPcrsExtent,
+  gcrsCornersToPcrsBounds,
+  projectionMaxZoom,
+  projectionPcrsBounds,
+  unionPcrsBounds,
+  type MapmlExtent,
+  type PcrsBounds
+} from '../core/crs';
+import {
   parseExtentMeta,
   parseZoomMeta,
   type GcrsExtentMeta,
@@ -11,21 +20,13 @@ import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import type { Locale } from '../i18n/locale';
 
 /**
- * Simple-shape extent surface for `<map-layer>`. Both fields may be
- * `null` independently (e.g. the author may declare only a zoom range
- * without a bbox). When both would be `null`, {@link MapLayer.extent}
- * returns `null` rather than an empty object.
- *
- * The MapML.js rich shape with `{ topLeft: { pcrs, gcrs, tilematrix,
- * tcrs }, bottomRight: …, projection }` lands once `src/core/crs.ts`
- * is wired in.
+ * Extent surface for `<map-layer>` \u2014 the same multi-CRS envelope
+ * MapML.js exposes on `<map-layer>.extent`. See {@link MapmlExtent} in
+ * `src/core/crs.ts` for the field layout. Kept as a re-export under
+ * the historical `LayerExtent` name for backward compatibility with
+ * existing callers.
  */
-export interface LayerExtent {
-  /** GCRS bbox; `null` when no `<map-meta name="extent">` is present. */
-  bounds: { southWest: [number, number]; northEast: [number, number] } | null;
-  /** Zoom range; `null` when no `<map-meta name="zoom">` is present. */
-  zoom: { min: number; max: number } | null;
-}
+export type LayerExtent = MapmlExtent;
 
 /**
  * `<map-layer>` — author-visible toggleable layer in the map.
@@ -123,27 +124,63 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
-   * Combined view of `<map-meta name="extent">` and `<map-meta name="zoom">`
-   * for this layer. Returns the *simple-shape* extent — a GCRS bbox plus
-   * a zoom range. The full MapML.js `{ topLeft: { pcrs, gcrs, tilematrix,
-   * tcrs }, … }` object will land once `proj4` + the CRS axis tables are
-   * wired in (see TODO.md / tests-migration.md).
+   * The multi-CRS extent envelope for this layer (matches MapML.js's
+   * `<map-layer>.extent`).
    *
-   * Returns `null` only when both `<map-meta>` children are absent or
-   * malformed; otherwise returns a `LayerExtent` with the populated
-   * fields (the missing field will be `null`).
+   * Derivation:
+   *   - **bounds**: union of each child `<map-extent>`'s PCRS bounds.
+   *     When no extent contributes, this layer's own
+   *     `<map-meta name="extent">` (GCRS \u2192 PCRS) is the fallback.
+   *     Absent that too, the whole projection extent is used \u2014
+   *     matching MapML.js's `_calculateBounds`.
+   *   - **zoom**: union of each child `<map-extent>`'s zoom range. When
+   *     no extent contributes, own `<map-meta name="zoom">` is the
+   *     fallback. Absent that too, `{ minZoom: 0, maxZoom: 24 }` (the
+   *     projection's native range) is used, again matching MapML.js.
+   *
+   * Returns `null` only when the layer isn't yet attached to a viewer
+   * (mirrors MapML.js's `<map-layer>.extent` return of `null` when
+   * `this._layer` is unset).
    */
   get extent(): LayerExtent | null {
-    const extentMeta = this.extentMeta;
-    const zoom = this.zoomMeta;
-    if (extentMeta === null && zoom === null) return null;
-    return {
-      bounds:
-        extentMeta !== null
-          ? { southWest: extentMeta.southWest, northEast: extentMeta.northEast }
-          : null,
-      zoom
-    };
+    const projection = this.viewer?.projection;
+    if (projection === undefined) return null;
+
+    let pcrs: PcrsBounds | null = null;
+    let zoom: { minZoom: number; maxZoom: number } | null = null;
+    for (const ext of this.#extents()) {
+      const contribPcrs = (ext as MapExtent).pcrsBounds;
+      if (contribPcrs !== null) {
+        pcrs = pcrs === null ? contribPcrs : unionPcrsBounds(pcrs, contribPcrs);
+      }
+      const contribZoom = (ext as MapExtent).zoomRange;
+      if (contribZoom !== null) {
+        zoom =
+          zoom === null
+            ? { ...contribZoom }
+            : {
+                minZoom: Math.min(zoom.minZoom, contribZoom.minZoom),
+                maxZoom: Math.max(zoom.maxZoom, contribZoom.maxZoom)
+              };
+      }
+    }
+    if (pcrs === null) {
+      const em = this.extentMeta;
+      if (em !== null) {
+        pcrs = gcrsCornersToPcrsBounds(em.southWest, em.northEast);
+      } else {
+        pcrs = projectionPcrsBounds(projection);
+      }
+    }
+    if (zoom === null) {
+      const zm = this.zoomMeta;
+      if (zm !== null) {
+        zoom = { minZoom: zm.min, maxZoom: zm.max };
+      } else {
+        zoom = { minZoom: 0, maxZoom: projectionMaxZoom(projection) };
+      }
+    }
+    return formatPcrsExtent(pcrs, projection, zoom);
   }
 
   get opacity(): number {
@@ -211,33 +248,35 @@ export class MapLayer extends HTMLElement {
   /**
    * Pan + zoom the viewer to this layer's extent.
    *
-   * Sources the bounds and zoom range from this layer's direct-child
-   * `<map-meta name="extent">` / `<map-meta name="zoom">` (i.e. the
-   * GCRS simple-shape extent exposed by {@link MapLayer.extent}). When
-   * those metas are absent the call is a no-op with a console warning —
-   * full extent inference from `<map-input>` + CRS axis tables lands
-   * alongside `src/core/crs.ts`.
+   * Reads the layer's own {@link MapLayer.extent} envelope, calls
+   * MapLibre's `fitBounds` on the `topLeft.gcrs` / `bottomRight.gcrs`
+   * corners with `maxZoom = ext.zoom.maxZoom`, and bumps up to
+   * `minZoom` if `fitBounds` naturally lands below it. Matches
+   * MapML.js's `<map-layer>.zoomTo` \u2192 `Util.getMaxZoom(bounds, map,
+   * minZoom, maxZoom)` behaviour.
    */
   zoomTo(): void {
     const map = this.viewer?.renderer.map;
     if (!map) return;
     const ext = this.extent;
-    if (ext === null || (ext.bounds === null && ext.zoom === null)) {
-      console.warn(
-        '<map-layer>.zoomTo(): no <map-meta name="extent"|"zoom"> on this layer; ' +
-          'cannot derive a target extent. Add a GCRS <map-meta name="extent"> or ' +
-          'wait for the full extent-inference work to land.'
-      );
-      return;
-    }
-    if (ext.bounds !== null) {
-      map.fitBounds([ext.bounds.southWest, ext.bounds.northEast], {
+    if (ext === null) return;
+    const west = ext.topLeft.gcrs.horizontal;
+    const north = ext.topLeft.gcrs.vertical;
+    const east = ext.bottomRight.gcrs.horizontal;
+    const south = ext.bottomRight.gcrs.vertical;
+    map.fitBounds(
+      [
+        [west, south],
+        [east, north]
+      ],
+      {
         animate: false,
-        padding: 0
-      });
-    }
-    if (ext.zoom !== null) {
-      map.setZoom(ext.zoom.min);
+        padding: 0,
+        maxZoom: ext.zoom.maxZoom
+      }
+    );
+    if (map.getZoom() < ext.zoom.minZoom) {
+      map.setZoom(ext.zoom.minZoom);
     }
   }
 
@@ -512,5 +551,3 @@ interface MapExtentWithCount {
   refreshVisibility(): void;
   readonly childLayerCount: number;
 }
-
-

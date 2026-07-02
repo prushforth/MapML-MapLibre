@@ -1,4 +1,13 @@
-import { evaluateTileTemplate } from '../core/template';
+import {
+  formatPcrsExtent,
+  gcrsCornersToPcrsBounds,
+  pcrsBoundsOverlap,
+  projectionMaxZoom,
+  projectionPcrsBounds,
+  type MapmlExtent
+} from '../core/crs';
+import { inputsToPcrsBounds, inputsToZoomRange } from '../core/inputBounds';
+import { evaluateTileTemplate, trefTokens } from '../core/template';
 import type { MapExtent } from './map-extent';
 import type { MapLayer } from './map-layer';
 import type { MapmlViewer } from './mapml-viewer';
@@ -69,6 +78,161 @@ export class MapLink extends HTMLElement {
 
   get parentLayer(): MapLayer | null {
     return this.closest('map-layer') as MapLayer | null;
+  }
+
+  /**
+   * The multi-CRS extent envelope for this link's `tref` (matches the
+   * shape of `<map-extent>.extent` / `<map-layer>.extent`). Returns
+   * `null` for links that don't carry a URL template (`rel="license"`,
+   * `rel="self"`, `rel="style"`, `rel="stylesheet"`, `rel="alternate"`
+   * without a tref, \u2026) and for links that aren't inside a
+   * `<map-extent>` (\u2014 there's no CRS context in which to compute
+   * the envelope).
+   *
+   * Derivation mirrors MapML.js's `<map-link>.getBounds()` +
+   * `_getZoomBounds`:
+   *
+   *   - Only the `<map-input>` elements *referenced by this tref*
+   *     contribute to the link's bounds and zoom range \u2014 so a link
+   *     can be more specific than its enclosing extent (e.g. a WMS
+   *     `rel="image"` link whose tref binds four location inputs to
+   *     `bbox={w},{s},{e},{n}` inherits their min/max even when the
+   *     extent's other inputs have none).
+   *   - **bounds** fallback: referenced `<map-input type="location">`
+   *     pair \u2192 parent `<map-extent>`'s `<map-meta name="extent">`
+   *     \u2192 parent `<map-layer>`'s `<map-meta name="extent">` \u2192
+   *     projection whole extent.
+   *   - **zoom** fallback: parent extent's `<map-meta name="zoom">`
+   *     \u2192 parent layer's `<map-meta name="zoom">` \u2192 referenced
+   *     `<map-input type="zoom">` min/max \u2192 projection native
+   *     range (0..24 for OSMTILE).
+   */
+  get extent(): MapmlExtent | null {
+    if (!this.hasAttribute('tref')) return null;
+    const extent = this.parentExtent;
+    if (extent === null) return null;
+    const projection = extent.units;
+    const layer = this.parentLayer;
+
+    const allInputs = extent.getInputs();
+    const tokens = trefTokens(this.tref);
+    const referenced =
+      tokens.length === 0 ? allInputs : allInputs.filter((i) => tokens.includes(i.name));
+
+    let pcrs = inputsToPcrsBounds(referenced, projection);
+    if (pcrs === null) {
+      const em = extent.extentMeta;
+      if (em !== null) {
+        pcrs = gcrsCornersToPcrsBounds(em.southWest, em.northEast);
+      } else {
+        const lm = layer?.extentMeta ?? null;
+        if (lm !== null) {
+          pcrs = gcrsCornersToPcrsBounds(lm.southWest, lm.northEast);
+        } else {
+          pcrs = projectionPcrsBounds(projection);
+        }
+      }
+    }
+
+    const extentZm = extent.zoomMeta;
+    const layerZm = layer?.zoomMeta ?? null;
+    const inputZ = inputsToZoomRange(referenced);
+    const zoom =
+      extentZm !== null
+        ? { minZoom: extentZm.min, maxZoom: extentZm.max }
+        : layerZm !== null
+          ? { minZoom: layerZm.min, maxZoom: layerZm.max }
+          : inputZ !== null
+            ? inputZ
+            : { minZoom: 0, maxZoom: projectionMaxZoom(projection) };
+
+    return formatPcrsExtent(pcrs, projection, zoom);
+  }
+
+  /**
+   * True when this link would render at the map's current view: it
+   * has a `tref`, isn't `disabled`, its `.extent.zoom` covers the
+   * current zoom, and its `.extent` PCRS bounds overlap the viewer's
+   * PCRS bounds. Returns `false` for tref-less links (they render
+   * nothing to check).
+   *
+   * Ports MapML.js's `<map-link>.isVisible()` +
+   * `TemplatedTileLayer.isVisible()`. Consumed by
+   * {@link MapExtent#validateDisabled} to decide whether an extent
+   * has anything to draw at the current view \u2014 an extent with no
+   * visible template becomes `disabled` even when its projection
+   * matches the viewer's.
+   */
+  isVisible(): boolean {
+    if (this.disabled) return false;
+    if (!this.hasAttribute('tref')) return false;
+    const linkExt = this.extent;
+    if (linkExt === null) return false;
+    const viewer = this.viewer;
+    const viewerExt = viewer?.extent;
+    if (viewerExt === null || viewerExt === undefined) return false;
+    const map = viewer!.renderer.map;
+    if (!map) return false;
+    const z = map.getZoom();
+    if (z < linkExt.zoom.minZoom || z > linkExt.zoom.maxZoom) return false;
+    const linkPcrs = {
+      min: [
+        linkExt.topLeft.pcrs.horizontal,
+        linkExt.bottomRight.pcrs.vertical
+      ] as [number, number],
+      max: [
+        linkExt.bottomRight.pcrs.horizontal,
+        linkExt.topLeft.pcrs.vertical
+      ] as [number, number]
+    };
+    const viewPcrs = {
+      min: [
+        viewerExt.topLeft.pcrs.horizontal,
+        viewerExt.bottomRight.pcrs.vertical
+      ] as [number, number],
+      max: [
+        viewerExt.bottomRight.pcrs.horizontal,
+        viewerExt.topLeft.pcrs.vertical
+      ] as [number, number]
+    };
+    return pcrsBoundsOverlap(linkPcrs, viewPcrs);
+  }
+
+  /**
+   * Pan + zoom the viewer to this link's bounds. No-op when the link
+   * has no `tref` (there's no CRS context in which to compute the
+   * envelope) or isn't inside a `<map-extent>`.
+   *
+   * Uses the same `fitBounds` + zoom-range clamp pattern as
+   * {@link MapExtent.zoomTo} / {@link MapLayer.zoomTo}: MapLibre picks
+   * the natural zoom that fits the bbox, capped at
+   * `.extent.zoom.maxZoom`, then bumped up to `.zoom.minZoom` if it
+   * lands below. Mirrors MapML.js's `<map-link>.zoomTo()` via
+   * `Util.getMaxZoom(bounds, map, minZoom, maxZoom)`.
+   */
+  zoomTo(): void {
+    const map = this.viewer?.renderer.map;
+    if (!map) return;
+    const ext = this.extent;
+    if (ext === null) return;
+    const west = ext.topLeft.gcrs.horizontal;
+    const north = ext.topLeft.gcrs.vertical;
+    const east = ext.bottomRight.gcrs.horizontal;
+    const south = ext.bottomRight.gcrs.vertical;
+    map.fitBounds(
+      [
+        [west, south],
+        [east, north]
+      ],
+      {
+        animate: false,
+        padding: 0,
+        maxZoom: ext.zoom.maxZoom
+      }
+    );
+    if (map.getZoom() < ext.zoom.minZoom) {
+      map.setZoom(ext.zoom.minZoom);
+    }
   }
 
   connectedCallback(): void {

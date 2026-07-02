@@ -1,6 +1,12 @@
 import maplibregl from 'maplibre-gl';
 import maplibreCss from 'maplibre-gl/dist/maplibre-gl.css?inline';
 
+import {
+  formatPcrsExtent,
+  gcrsCornersToPcrsBounds,
+  projectionMaxZoom,
+  type MapmlExtent
+} from '../core/crs';
 import { parseExtentMeta, parseZoomMeta, type GcrsExtentMeta, type ZoomMeta } from '../core/mapMeta';
 import { isMapmlProjection, isUnsupportedMapmlProjection, type MapmlProjection } from '../core/projection';
 import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
@@ -445,6 +451,80 @@ ${contextMenuCss}`;
     return this.#layers;
   }
 
+  /**
+   * The multi-CRS extent envelope for the *currently visible* map
+   * view, in the shape MapML.js exposes on `<mapml-viewer>.extent`.
+   * See {@link MapmlExtent} in `src/core/crs.ts` for the field layout.
+   *
+   *   - `topLeft` / `bottomRight` are derived from MapLibre's
+   *     `map.getBounds()` (GCRS lon/lat corners), projected to PCRS,
+   *     then handed to {@link formatPcrsExtent} to fill in the
+   *     per-zoom `tcrs` / `tilematrix` arrays.
+   *   - `zoom.minZoom` / `zoom.maxZoom` prefer the map's declared
+   *     range (from viewer-level `<map-meta name="zoom">` or the map
+   *     option) when it isn't at the projection default; otherwise
+   *     they aggregate across every registered `<map-layer>.extent.zoom`
+   *     \u2014 same fallback MapML.js uses when `map.getMaxZoom()` is
+   *     unset.
+   *
+   * Returns `null` until the underlying MapLibre map is instantiated.
+   */
+  get extent(): MapmlExtent | null {
+    const map = this.#renderer.map;
+    if (!map) return null;
+    const projection = this.projection;
+
+    // MapLibre's `map.getBounds()` can wrap horizontally when zoomed
+    // out (returning e.g. west < -180\u00b0 or east > 180\u00b0 to describe
+    // multiple visible world copies). MapML.js's Leaflet map never
+    // wraps, so its `viewer.extent` bbox always sits within the
+    // primary world. Clamp to [-180, 180] for portability so
+    // `topLeft.pcrs`/`.gcrs` stay inside the projection's valid range
+    // and cross-implementation code reads the same values.
+    const b = map.getBounds();
+    const west = Math.max(-180, Math.min(180, b.getWest()));
+    const east = Math.max(-180, Math.min(180, b.getEast()));
+    const south = Math.max(-90, Math.min(90, b.getSouth()));
+    const north = Math.max(-90, Math.min(90, b.getNorth()));
+    const pcrs = gcrsCornersToPcrsBounds([west, south], [east, north]);
+
+    // MapML.js prefers `map.getMinZoom()` / `getMaxZoom()` when the
+    // author set them (via `<map-meta name="zoom">` \u2014 which we
+    // forward into RendererInitOptions at init time); it falls back to
+    // aggregating layer zoom ranges only when the map itself hasn't
+    // been pinned. We approximate that by checking whether the viewer
+    // has a `<map-meta name="zoom">` of its own; if so, the renderer's
+    // min/max is authoritative. If not, we aggregate.
+    let minZoom: number;
+    let maxZoom: number;
+    if (this.#findViewerZoomMeta() !== null) {
+      minZoom = map.getMinZoom();
+      maxZoom = map.getMaxZoom();
+    } else {
+      let acc: { minZoom: number; maxZoom: number } | null = null;
+      for (const layer of this.#layers) {
+        const z = layer.extent?.zoom;
+        if (z === undefined || z === null) continue;
+        acc =
+          acc === null
+            ? { minZoom: z.minZoom, maxZoom: z.maxZoom }
+            : {
+                minZoom: Math.min(acc.minZoom, z.minZoom),
+                maxZoom: Math.max(acc.maxZoom, z.maxZoom)
+              };
+      }
+      if (acc !== null) {
+        minZoom = acc.minZoom;
+        maxZoom = acc.maxZoom;
+      } else {
+        minZoom = 0;
+        maxZoom = projectionMaxZoom(projection);
+      }
+    }
+
+    return formatPcrsExtent(pcrs, projection, { minZoom, maxZoom });
+  }
+
   registerLayer(layer: MapLayer): void {
     if (this.#layers.includes(layer)) return;
     this.#layers.push(layer);
@@ -562,6 +642,15 @@ ${contextMenuCss}`;
     this.#history = [this.#captureCurrentView()];
     this.#historyIndex = 0;
     map.on('moveend', this.#onMoveEnd);
+    // Re-tally per-view disabled state whenever the map view changes.
+    // Extents flip disabled/enabled as their bounds move in/out of the
+    // viewport (and as the current zoom leaves each link's zoom
+    // range). Matches MapML.js's `_validateDisabled` firing on
+    // `moveend` inside `TemplatedTileLayer._handleMoveEnd`.
+    map.on('moveend', this.#revalidateDisabled);
+    // Run once now so the initial view already reflects any
+    // out-of-view layers as disabled.
+    this.#revalidateDisabled();
     this.#dispatchHistoryChanged();
   }
 
@@ -626,6 +715,32 @@ ${contextMenuCss}`;
       this.#historyIndex -= overflow;
     }
     this.#dispatchHistoryChanged();
+  };
+
+  /**
+   * Re-run every `<map-extent>`'s disabled check, then let each
+   * `<map-layer>` re-tally. Fired on `moveend` (bounds may now
+   * overlap / not overlap each extent's declared bounds; current zoom
+   * may have entered / left a link's zoom range). Also called once
+   * from {@link connectedCallback}'s post-load hook so the initial
+   * view already flags any out-of-view extents.
+   *
+   * The extent's own `<map-input>` and `<map-meta>` don't change per
+   * moveend, so `<map-extent>.extent` is stable across this call \u2014
+   * only the *intersection* with `<mapml-viewer>.extent` changes. The
+   * layer's tally is a pure function of its extents' disabled state,
+   * so the layer control only rebuilds if at least one extent flipped
+   * (via `notifyLayersChanged`'s coalescer).
+   */
+  #revalidateDisabled = (): void => {
+    for (const layer of this.#layers) {
+      for (const child of layer.children) {
+        if (child.tagName.toLowerCase() !== 'map-extent') continue;
+        const ext = child as HTMLElement & { validateDisabled?: () => boolean };
+        ext.validateDisabled?.();
+      }
+      layer.validateDisabled();
+    }
   };
 
   #dispatchHistoryChanged(): void {

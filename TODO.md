@@ -129,10 +129,14 @@ Sources of truth:
 - **Debug Toggle** — shipped as a disabled `toggle-debug` menu item with
   its localized label + `D` shortcut. Enable it when the debug overlay
   itself lands (Phase D).
-- **Per-extent Zoom-To fidelity** — `MapExtent.zoomTo()` currently falls
-  back to the parent layer's `<map-meta name="extent">`. Once
-  `<map-input>` + CRS axis tables land, each extent should derive its own
-  bounds from the min/max of its `type="location"` inputs.
+- **Per-extent Zoom-To fidelity** — *done*. `MapExtent.zoomTo()` now
+  derives its own `{ bounds, zoom }` via
+  [src/core/crs.ts](src/core/crs.ts) +
+  [src/core/inputBounds.ts](src/core/inputBounds.ts) (OSMTILE closed
+  form; GCRS + PCRS + TILEMATRIX `<map-input>` axes supported).
+  Fallback chain: extent's own inputs / meta → parent layer's meta →
+  parent layer's `zoomTo()` if nothing derivable.
+  See [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts).
 - **Layer / Extent Remove item** — MapML.js's per-layer menu also has a
   "Remove Layer" / "Remove Sub-layer" item (in addition to the ✕ button in
   the LayerControl fieldset). Trivial to add if desired.

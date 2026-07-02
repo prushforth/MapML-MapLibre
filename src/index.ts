@@ -8,6 +8,13 @@ import { MapCaption } from './elements/map-caption';
 
 export { MapmlViewer, MapLayer, MapExtent, MapInput, MapLink, MapMeta, MapCaption };
 export type { LayerExtent } from './elements/map-layer';
+export type {
+  MapmlCoord,
+  EnvelopeCorner,
+  MapmlExtent,
+  PcrsBounds,
+  MapmlCS
+} from './core/crs';
 export type { MapmlProjection, UnsupportedMapmlProjection } from './core/projection';
 export {
   MAPML_PROJECTIONS,

@@ -24,6 +24,28 @@ export type TemplateEvaluationResult =
 const TOKEN_RE = /\{([A-Za-z_][\w-]*)\}/g;
 
 /**
+ * Return the ordered, unique set of `{name}` tokens referenced by a
+ * URL template. Empty when the template has no tokens.
+ *
+ * Used by `<map-link>.extent` to filter the enclosing `<map-extent>`'s
+ * `<map-input>` list down to just the ones this link's `tref` uses \u2014
+ * so a link's bounds/zoom can be more specific than the enclosing
+ * extent's, mirroring MapML.js's `<map-link>._templateVars.values`.
+ */
+export function trefTokens(tref: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of tref.matchAll(TOKEN_RE)) {
+    const name = m[1]!;
+    if (!seen.has(name)) {
+      seen.add(name);
+      out.push(name);
+    }
+  }
+  return out;
+}
+
+/**
  * Evaluate a `<map-link rel="tile">` tref against the `<map-input>` declarations
  * in its owning `<map-extent>`, producing a URL template that MapLibre can
  * interpolate natively (i.e. containing `{x}`, `{y}`, `{z}` after rewriting

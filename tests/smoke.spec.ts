@@ -839,7 +839,7 @@ test.describe('<map-meta>', () => {
 });
 
 test.describe('layer-level <map-meta>', () => {
-  test('layer.extent reports GCRS bbox + zoom range parsed from <map-meta>', async ({ page }) => {
+  test('layer.extent reports envelope shape from <map-meta> (MapML.js parity)', async ({ page }) => {
     await page.goto('/demo/');
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
@@ -867,17 +867,47 @@ test.describe('layer-level <map-meta>', () => {
 
     const withMeta = await page
       .locator('map-layer[label="Has meta"]')
-      .evaluate((el) => (el as unknown as { extent: unknown }).extent);
-    expect(withMeta).toEqual({
-      bounds: { southWest: [-100, 20], northEast: [-50, 50] },
-      zoom: { min: 3, max: 6 }
-    });
+      .evaluate(
+        (el) =>
+          (el as unknown as {
+            extent: {
+              projection: string;
+              zoom: { minZoom: number; maxZoom: number };
+              topLeft: {
+                gcrs: { horizontal: number; vertical: number };
+                tcrs: unknown[];
+                tilematrix: unknown[];
+              };
+              bottomRight: { gcrs: { horizontal: number; vertical: number } };
+            };
+          }).extent
+      );
+    expect(withMeta.projection).toBe('OSMTILE');
+    expect(withMeta.zoom).toEqual({ minZoom: 3, maxZoom: 6 });
+    expect(withMeta.topLeft.gcrs.horizontal).toBeCloseTo(-100, 6);
+    expect(withMeta.topLeft.gcrs.vertical).toBeCloseTo(50, 6);
+    expect(withMeta.bottomRight.gcrs.horizontal).toBeCloseTo(-50, 6);
+    expect(withMeta.bottomRight.gcrs.vertical).toBeCloseTo(20, 6);
+    // Envelope always carries 25 zoom-level entries for OSMTILE.
+    expect(withMeta.topLeft.tcrs).toHaveLength(25);
+    expect(withMeta.topLeft.tilematrix).toHaveLength(25);
 
-    // A layer with no <map-meta> reports `.extent === null`.
+    // A layer with no <map-meta> still reports an envelope, using the
+    // projection's whole extent + native zoom range (matches MapML.js's
+    // never-null <map-layer>.extent contract for a connected layer).
     const withoutMeta = await page
       .locator('map-layer[label="No meta"]')
-      .evaluate((el) => (el as unknown as { extent: unknown }).extent);
-    expect(withoutMeta).toBeNull();
+      .evaluate(
+        (el) =>
+          (el as unknown as {
+            extent: {
+              zoom: { minZoom: number; maxZoom: number };
+              topLeft: { gcrs: { horizontal: number; vertical: number } };
+            };
+          }).extent
+      );
+    expect(withoutMeta.zoom).toEqual({ minZoom: 0, maxZoom: 24 });
+    expect(withoutMeta.topLeft.gcrs.horizontal).toBeCloseTo(-180, 6);
   });
 
   test('layer-level <map-meta name="zoom"> forwards minzoom/maxzoom to the raster tile source', async ({ page }) => {

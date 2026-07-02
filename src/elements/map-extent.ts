@@ -1,7 +1,22 @@
 import type { MapInputDef } from '../core/template';
+import {
+  formatPcrsExtent,
+  gcrsCornersToPcrsBounds,
+  projectionMaxZoom,
+  projectionPcrsBounds,
+  type PcrsBounds
+} from '../core/crs';
+import { inputsToPcrsBounds, inputsToZoomRange } from '../core/inputBounds';
+import {
+  parseExtentMeta,
+  parseZoomMeta,
+  type GcrsExtentMeta,
+  type ZoomMeta
+} from '../core/mapMeta';
 import { isMapmlProjection, type MapmlProjection } from '../core/projection';
 import type { MapInput } from './map-input';
-import type { MapLayer } from './map-layer';
+import type { LayerExtent, MapLayer } from './map-layer';
+import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import type { Locale } from '../i18n/locale';
@@ -74,9 +89,16 @@ export class MapExtent extends HTMLElement {
    * code has no persistent effect — the next validation pass will
    * overwrite it. Matches MapML.js's `map-extent.disabled` semantics.
    *
-   * An extent is disabled when its `units` don't match the viewer's
-   * `projection` (planned: also when its bounds fall outside the map's
-   * view or zoom range, once bounds derivation lands).
+   * An extent is disabled when:
+   *   1. Its `units` don't match the viewer's `projection`, or
+   *   2. None of its tref-bearing `<map-link>` children is currently
+   *      visible (bounds don't overlap the map view, current zoom is
+   *      outside every link's zoom range, or the extent has no
+   *      tref-bearing links at all).
+   *
+   * Rule 2 tracks the current view: the viewer's `moveend` handler
+   * re-runs `validateDisabled` on every extent so panning off a
+   * layer's bounds flips its author-visible state to disabled.
    */
   get disabled(): boolean {
     return this.hasAttribute('disabled');
@@ -137,6 +159,111 @@ export class MapExtent extends HTMLElement {
     return inputs;
   }
 
+  /**
+   * Parsed direct-child `<map-meta name="extent">` as a GCRS bbox, or
+   * `null` when absent / PCRS-flavoured (see `parseExtentMeta`).
+   * Only *direct* children are inspected, so a meta nested deeper (e.g.
+   * inside a `<map-link>` sub-tree) does not leak up.
+   */
+  get extentMeta(): GcrsExtentMeta | null {
+    const m = this.querySelector(
+      ':scope > map-meta[name="extent"]'
+    ) as MapMeta | null;
+    if (m === null) return null;
+    return parseExtentMeta(m.content);
+  }
+
+  /**
+   * Parsed direct-child `<map-meta name="zoom">` as `{ min, max }`, or
+   * `null` when absent / malformed.
+   */
+  get zoomMeta(): ZoomMeta | null {
+    const m = this.querySelector(
+      ':scope > map-meta[name="zoom"]'
+    ) as MapMeta | null;
+    if (m === null) return null;
+    return parseZoomMeta(m.content);
+  }
+
+  /**
+   * Bounds contributed by this extent to its parent layer's union, in
+   * PCRS meters. Sourced from:
+   *
+   *   1. `<map-input type="location">` axis pair, via
+   *      {@link inputsToPcrsBounds}.
+   *   2. Direct-child `<map-meta name="extent">` (GCRS \u2192 PCRS).
+   *   3. `null` when neither is present.
+   *
+   * The parent `<map-layer>` walks its extents' `pcrsBounds` and unions
+   * them; when nothing contributes, the layer falls back to its own
+   * meta / projection default. Splitting the intermediate value out
+   * keeps the derivation composable across the layer / extent pair
+   * and mirrors MapML.js's `_extentLayer.bounds` field.
+   */
+  get pcrsBounds(): PcrsBounds | null {
+    const inputs = this.getInputs();
+    const inputPcrs = inputsToPcrsBounds(inputs, this.units);
+    if (inputPcrs !== null) return inputPcrs;
+    const em = this.extentMeta;
+    if (em !== null) return gcrsCornersToPcrsBounds(em.southWest, em.northEast);
+    return null;
+  }
+
+  /**
+   * Zoom range contributed by this extent to its parent layer's union.
+   * Uses MapML.js's fallback priority (own `<map-meta name="zoom">` \u2192
+   * parent `<map-layer>`'s `<map-meta name="zoom">` \u2192
+   * `<map-input type="zoom">` min/max), matching `_getZoomBounds` in
+   * `map-link.js`. Returns `null` when nothing declares a range.
+   */
+  get zoomRange(): { minZoom: number; maxZoom: number } | null {
+    const zm = this.zoomMeta;
+    if (zm !== null) return { minZoom: zm.min, maxZoom: zm.max };
+    const parentZm = this.parentLayer?.zoomMeta ?? null;
+    if (parentZm !== null) return { minZoom: parentZm.min, maxZoom: parentZm.max };
+    const inputs = this.getInputs();
+    const iz = inputsToZoomRange(inputs);
+    return iz;
+  }
+
+  /**
+   * The multi-CRS extent envelope for this element (matches MapML.js's
+   * `<map-extent>.extent`). See {@link MapmlExtent} in `src/core/crs.ts`
+   * for the field layout.
+   *
+   * Bounds fallback chain (first hit wins):
+   *   1. {@link MapExtent.pcrsBounds} \u2014 own `<map-input>` pair or
+   *      own `<map-meta name="extent">`.
+   *   2. Parent `<map-layer>`'s `<map-meta name="extent">`.
+   *   3. Projection's whole extent.
+   *
+   * Zoom fallback: {@link MapExtent.zoomRange} (which already cascades
+   * through extent-meta \u2192 parent-layer-meta \u2192 input min/max)
+   * \u2192 projection's native zoom range.
+   *
+   * The middle step (parent-layer meta) matches MapML.js's
+   * `<map-link>.getFallbackBounds` walk-up via `getMeta('extent')`, so
+   * a bare `<map-extent>` still inherits a useful bbox when the layer
+   * declares one.
+   *
+   * Returns `null` only when the extent isn't yet attached to a viewer.
+   */
+  get extent(): LayerExtent | null {
+    const projection = this.viewer?.projection ?? this.units;
+    let pcrs = this.pcrsBounds;
+    if (pcrs === null) {
+      const lm = this.parentLayer?.extentMeta ?? null;
+      if (lm !== null) {
+        pcrs = gcrsCornersToPcrsBounds(lm.southWest, lm.northEast);
+      } else {
+        pcrs = projectionPcrsBounds(projection);
+      }
+    }
+    const zoom =
+      this.zoomRange ?? { minZoom: 0, maxZoom: projectionMaxZoom(projection) };
+    return formatPcrsExtent(pcrs, projection, zoom);
+  }
+
   registerChildLayer(id: string): void {
     this.#childLayerIds.add(id);
     // Apply current opacity to the newly-registered renderer layer.
@@ -167,12 +294,40 @@ export class MapExtent extends HTMLElement {
   }
 
   /**
-   * Pan + zoom the viewer to this extent. Until per-extent bounds
-   * derivation (from `<map-input min|max>` + CRS axis tables) lands,
-   * falls back to the owning `<map-layer>`'s `<map-meta name="extent">`.
+   * Pan + zoom the viewer to this extent. Reads
+   * {@link MapExtent.extent} and drives MapLibre's `fitBounds`
+   * using the envelope's `topLeft.gcrs` / `bottomRight.gcrs` corners,
+   * clamped to the declared `zoom.minZoom` / `zoom.maxZoom` range.
+   *
+   * MapML.js's `zoomTo` calls `map.setView(center, Util.getMaxZoom(...))`
+   * which picks the tightest zoom that keeps the bbox visible in the
+   * viewport, then clamps to `[minZoom, maxZoom]`. Our MapLibre
+   * equivalent lets `fitBounds` pick the natural zoom (via
+   * `maxZoom`), then bumps up if it lands below `minZoom`.
    */
   zoomTo(): void {
-    this.parentLayer?.zoomTo();
+    const map = this.viewer?.renderer.map;
+    if (!map) return;
+    const ext = this.extent;
+    if (ext === null) return;
+    const west = ext.topLeft.gcrs.horizontal;
+    const north = ext.topLeft.gcrs.vertical;
+    const east = ext.bottomRight.gcrs.horizontal;
+    const south = ext.bottomRight.gcrs.vertical;
+    map.fitBounds(
+      [
+        [west, south],
+        [east, north]
+      ],
+      {
+        animate: false,
+        padding: 0,
+        maxZoom: ext.zoom.maxZoom
+      }
+    );
+    if (map.getZoom() < ext.zoom.minZoom) {
+      map.setZoom(ext.zoom.minZoom);
+    }
   }
 
   /**
@@ -281,16 +436,21 @@ export class MapExtent extends HTMLElement {
 
   /**
    * Recompute the `disabled` state and reflect it to the attribute.
-   * Currently the only trigger is a projection mismatch between this
-   * extent's `units` and the viewer's `projection`; once per-extent
-   * bounds derivation lands, out-of-view / out-of-zoom-range extents
-   * will also flip disabled here.
+   * MapML.js's `_validateDisabled` rule: an extent is disabled when
+   * the projection doesn't match **or** none of its tref-bearing
+   * `<map-link>` children is currently visible (bounds don't overlap
+   * the map view, or current zoom is outside every link's zoom range).
+   *
+   * The current-view check is what makes layers/sub-layers flip to
+   * disabled as the user pans off their bounds. The viewer schedules
+   * a global re-tally on every `moveend`.
    *
    * Returns the boolean `disabled` state so `<map-layer>` can tally
    * without re-reading the attribute.
    */
   #validateDisabled(): boolean {
-    const shouldBeDisabled = !this.#projectionMatch();
+    const shouldBeDisabled =
+      !this.#projectionMatch() || !this.#anyTemplateVisible();
     const isDisabled = this.hasAttribute('disabled');
     if (shouldBeDisabled === isDisabled) return shouldBeDisabled;
     // Guard the observer so `attributeChangedCallback('disabled')`
@@ -307,6 +467,31 @@ export class MapExtent extends HTMLElement {
     this.refreshVisibility();
     this.viewer?.notifyLayersChanged();
     return shouldBeDisabled;
+  }
+
+  /**
+   * True when at least one tref-bearing `<map-link>` descendant of
+   * this extent is visible at the current map view. An extent with
+   * *no* tref-bearing links has nothing to draw and counts as
+   * "not visible" \u2014 matching MapML.js's `_validateDisabled`, where
+   * `disabledTemplateCount === totalTemplateCount` is true (both zero)
+   * for an empty extent.
+   */
+  #anyTemplateVisible(): boolean {
+    const links = this.querySelectorAll(
+      ':scope > map-link[rel="tile"], :scope > map-link[rel="image"], :scope > map-link[rel="features"], :scope > map-link[rel="query"]'
+    );
+    if (links.length === 0) return false;
+    for (const link of links) {
+      // Guard against un-upgraded children (rare, but possible during
+      // HTML-parser insertion): only real `MapLink` instances have
+      // `isVisible`.
+      const maybe = link as HTMLElement & { isVisible?: () => boolean };
+      if (typeof maybe.isVisible === 'function' && maybe.isVisible()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

@@ -20,21 +20,29 @@
   <body>
     <!--
       Two layers with declared GCRS extents so the layer/extent context
-      menu's "Zoom To" item is verifiable end-to-end with current
-      coverage (no proj4 / CRS axis tables wired yet).
+      menu's "Zoom To" item is verifiable end-to-end.
+
+      The viewer starts centred on the equator at lon 60 zoom 2 so that
+      *both* layers' bounding boxes are within the current view *and*
+      within the layers' declared zoom ranges — otherwise MapML.js's
+      `_validateDisabled` rule (see `<map-extent>` in this repo) flips
+      the layers to disabled and the layer control's checkboxes go
+      inert, blocking right-clicks in the tests. Zoom-to still lands
+      at the natural fitBounds zoom (~3 for Australia at typical
+      viewport sizes), which is what the tests assert.
     -->
-    <mapml-viewer projection="OSMTILE" lat="0" lon="0" zoom="0" controls>
+    <mapml-viewer projection="OSMTILE" lat="0" lon="60" zoom="2" controls>
       <map-layer data-testid="lyr-uk" label="UK">
         <!--
           Roughly the British Isles. top-left (lon, lat) = (-11, 61);
-          bottom-right = (3, 49). Zoom 4 is a reasonable fit at typical
-          viewport sizes.
+          bottom-right = (3, 49). Zoom range 2..6 so it's in-range at
+          the initial viewer zoom of 2 (not disabled).
         -->
         <map-meta
           name="extent"
           content="top-left-longitude=-11, top-left-latitude=61, bottom-right-longitude=3, bottom-right-latitude=49"
         ></map-meta>
-        <map-meta name="zoom" content="min=4,max=4"></map-meta>
+        <map-meta name="zoom" content="min=2,max=6"></map-meta>
         <map-link
           rel="license"
           href="https://www.openstreetmap.org/copyright"
@@ -54,13 +62,14 @@
       <map-layer data-testid="lyr-au" label="Australia" checked>
         <!--
           Roughly Australia. top-left = (112, -10); bottom-right = (155, -44).
-          Zoom 3 fits the continent at typical viewport sizes.
+          Zoom range 2..6 as above. Zoom-to lands at the natural
+          fitBounds zoom for the Australia bbox (~3 at typical viewports).
         -->
         <map-meta
           name="extent"
           content="top-left-longitude=112, top-left-latitude=-10, bottom-right-longitude=155, bottom-right-latitude=-44"
         ></map-meta>
-        <map-meta name="zoom" content="min=3,max=3"></map-meta>
+        <map-meta name="zoom" content="min=2,max=6"></map-meta>
         <map-link
           rel="license"
           href="https://www.openstreetmap.org/copyright"

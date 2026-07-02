@@ -66,9 +66,11 @@ test.describe('layer context menu', () => {
     await gotoFixture(page);
     const viewer = page.locator('mapml-viewer');
 
-    // Viewer starts at attribute zoom=0 (which MapLibre clamps upward to
-    // fit the viewport); the assertion below fires against the *post*-Z
-    // state where the layer's <map-meta name="zoom" min=3> pins zoom.
+    // Viewer starts at zoom=2 centred at lon 60 (so both layers are
+    // in-view and in-zoom-range \u2014 out-of-view layers get flagged
+    // `disabled` and their layer-control checkboxes go inert, blocking
+    // right-clicks). After Z the map should fit Australia's bbox,
+    // clamped to the layer's declared zoom range (min=2, max=6).
 
     await viewer.locator('.mapml-layer-item-name', { hasText: 'Australia' }).click({ button: 'right' });
     await expect(viewer.locator(LAYER_MENU)).toBeVisible();
@@ -78,13 +80,17 @@ test.describe('layer context menu', () => {
     // Menu closes after action.
     await expect(viewer.locator(LAYER_MENU)).toBeHidden();
 
-    // <map-meta name="zoom" content="min=3,max=3"> pins the zoom level
-    // after fitBounds runs.
+    // MapLibre's fitBounds picks the natural zoom to fit the bbox,
+    // clamped by the extent's `zoom.maxZoom`. The exact value depends
+    // on the viewport size, so we assert a viewport-independent range:
+    // it must be within the declared range and clearly zoomed in from
+    // the initial zoom of 2.
     const after = await viewer.evaluate((el) => {
       const map = (el as unknown as { renderer: { map: { getZoom(): number; getCenter(): { lng: number; lat: number } } } }).renderer.map;
       return { zoom: map.getZoom(), center: map.getCenter() };
     });
-    expect(after.zoom).toBeCloseTo(3, 5);
+    expect(after.zoom).toBeGreaterThan(2);
+    expect(after.zoom).toBeLessThanOrEqual(6);
     // Australia's bbox center is around lng \u2248 133.5, lat \u2248 -27.
     expect(after.center.lng).toBeGreaterThan(120);
     expect(after.center.lng).toBeLessThan(150);
@@ -146,7 +152,8 @@ test.describe('layer context menu', () => {
     const zoom = await viewer.evaluate(
       (el) => (el as unknown as { renderer: { map: { getZoom(): number } } }).renderer.map.getZoom()
     );
-    expect(zoom).toBeCloseTo(3, 5);
+    expect(zoom).toBeGreaterThan(2);
+    expect(zoom).toBeLessThanOrEqual(6);
   });
 
   test('extent menu L copies the extent\u2019s outerHTML to the clipboard', async ({ page }) => {
@@ -184,7 +191,8 @@ test.describe('layer context menu', () => {
     const zoom = await viewer.evaluate(
       (el) => (el as unknown as { renderer: { map: { getZoom(): number } } }).renderer.map.getZoom()
     );
-    expect(zoom).toBeCloseTo(3, 5);
+    expect(zoom).toBeGreaterThan(2);
+    expect(zoom).toBeLessThanOrEqual(6);
   });
 
   test('right-click outside any fieldset does not open the layer/extent menu', async ({ page }) => {

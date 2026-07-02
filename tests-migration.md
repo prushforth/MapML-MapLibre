@@ -65,7 +65,7 @@ parity for the underlying behaviour.
 |---|---|---|---|---|
 | core/ArrowKeyNavContextMenu.test.js | DEFER | pending | | Arrow-key navigation across the copy submenu; deferred until the Copy submenu itself lands. Simple in-menu ArrowUp/Down is already covered by our own context-menu specs. |
 | core/announceMovement.test.js | DEFER | pending | | aria-live announcements; a11y pass. |
-| core/axisInferring.test.js | PORT | pending | | TCRS/PCRS/GCRS axis inference from `<map-input>`. Will need re-derivation when those axis types land. OSMTILE-only for now → only the TileMatrix inference is currently relevant. |
+| core/axisInferring.test.js | PORT | partially done | [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts) | TCRS/PCRS/GCRS axis inference from `<map-input>` covered at OSMTILE via [src/core/crs.ts](src/core/crs.ts) + [src/core/inputBounds.ts](src/core/inputBounds.ts). Envelope shape (`topLeft.pcrs.horizontal`, `topLeft.gcrs.vertical`, `topLeft.tilematrix[z]`, `topLeft.tcrs[z]`) matches MapML.js field-for-field. Non-OSMTILE axis inputs + `<map-feature>` bbox contributions still deferred (blocked on proj4 + Phase D). |
 | core/debugMode.test.js | DEFER | pending | | Debug overlay feature. |
 | core/drag.test.js | DEFER | pending | | Drag-to-reorder layers in LayerControl. Listed in TODO.md as a known gap. |
 | core/dragDrop.test.js | DEFER | pending | | Drag-drop MapML/geojson docs onto map. |
@@ -84,10 +84,10 @@ parity for the underlying behaviour.
 | core/linkTypes.test.js | PORT | pending | | HTML `_self`/`_blank`/`_top`/`_parent` link target handling. Phase D / `<map-a>`. |
 | core/mapContextMenu.test.js | PORT | partially done | [tests/context-menu.spec.ts](tests/context-menu.spec.ts) | 21 upstream tests. Covered by our 14 map-menu tests: open/close, labels, disabled-state, Back/Forward/Reload items, Toggle Controls (all three variants covered in one spec), Shift+F10 / ContextMenu key toggle, fullscreen label flip + fullscreen target. Pending: Copy submenu (Map / Extent / Location), Paste (map-feature / map-layer / geojson) — both listed as gaps in TODO.md. |
 | core/mapContextMenuKeyboard.test.js | DEFER | pending | | Deep menu keyboard-nav (Tab across items, C to open Copy submenu, etc.); waits for the Copy submenu port. |
-| core/mapElement.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Default projection OSMTILE" + reload-to-initial + attribution role/aria-label covered. "Initial map extent" / "Panned and zoomed initial extent" still pending. |
+| core/mapElement.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts), [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts) | "Default projection OSMTILE" + reload-to-initial + attribution role/aria-label covered. `<mapml-viewer>.extent` exposes the multi-CRS envelope (`topLeft`/`bottomRight` × `pcrs`/`gcrs`/`tcrs[]`/`tilematrix[]`, `zoom.minZoom`/`maxZoom`, `projection`) matching MapML.js. "Panned and zoomed initial extent" pending only because it uses CBMTILE (out of v1 scope). |
 | core/mapFeature.test.js | DEFER | pending | | `<map-feature>` interactivity. Phase D. |
 | core/mapSpan.test.js | DEFER | pending | | `<map-span>` annotated text. Phase D. |
-| core/metaDefault.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts), [src/core/mapMeta.test.ts](src/core/mapMeta.test.ts) | `<map-meta>` element + GCRS-extent + zoom parsers landed; viewer applies viewer-level `<map-meta name="extent">` as initial view via `fitBounds`, viewer-level `<map-meta name="zoom">` sets renderer min/max zoom, and `<map-layer>.extent`/`.zoomMeta` are author-readable (with layer-level zoom forwarded to the raster source). PCRS variant pending CRS axis tables + proj4. |
+| core/metaDefault.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts), [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts), [src/core/mapMeta.test.ts](src/core/mapMeta.test.ts) | `<map-meta>` element + GCRS-extent + zoom parsers landed; viewer applies viewer-level `<map-meta name="extent">` as initial view via `fitBounds`, viewer-level `<map-meta name="zoom">` sets renderer min/max zoom, and `<map-layer>.extent`/`.zoomMeta` are author-readable (with layer-level zoom forwarded to the raster source). `<map-extent>.extent` / `<map-layer>.extent` / `<mapml-viewer>.extent` now derive simple-shape `{ bounds, zoom }` from `<map-input>` min/max (GCRS + PCRS + TILEMATRIX at OSMTILE) with the MapML.js fallback chain (extent meta → layer meta → input for zoom). PCRS `<map-meta name="extent">` still pending. |
 | core/mismatchedLayerWithMap.test.js | SKIP | n/a | | Both cases involve CBMTILE; non-OSMTILE out of scope. We do warn on mismatch via template engine. |
 | core/missingMetaParameters.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Explicit lat/lon/zoom wins over `<map-meta>`" + "PCRS-flavoured meta ignored with warning" covered. Layer-level fallback (min/maxNativeZoom inference) deferred. |
 | core/popupTabNavigation.test.js | DEFER | pending | | Popup/feature focus order. Phase D. |
@@ -123,10 +123,10 @@ parity for the underlying behaviour.
 | elements/map-feature/map-feature-extent.test.js | DEFER | pending | | `<map-feature>` extent calc. Phase D. |
 | elements/map-feature/map-feature-rendering.test.js | DEFER | pending | | as above; uses image snapshots. |
 | elements/map-input/map-input-in-shadow-root.test.js | SKIP | n/a | | host-in-shadow-root. |
-| elements/map-layer/layer-extent.test.js | PORT | pending | | `<map-layer>.extent` derivation (min/maxZoom, bounds from inputs and meta). Same dependency as metaDefault. |
+| elements/map-layer/layer-extent.test.js | PORT | partially done | [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts), [tests/smoke.spec.ts](tests/smoke.spec.ts) | `<map-layer>.extent` derivation covered via child `<map-extent>` PCRS unioning + own-meta fallback + whole-projection default. Envelope shape matches MapML.js. |
 | elements/map-layer/layer-src.test.js | DEFER | pending | | `src` attribute (remote MapML doc). Phase D / parser. |
 | elements/map-layer/map-layer-media.test.js | SKIP | n/a | | matchMedia integration deferred. |
-| elements/map-link/map-link-api.test.js | PORT | pending | | `map-link.zoomTo()` + extent. Programmatic surface; small. |
+| elements/map-link/map-link-api.test.js | PORT | partially done | [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts) | `<map-link>.extent` covered via 6 tests: null for tref-less / orphaned links, referenced-input subsetting, bounds cascade (extent-meta \u2192 layer-meta \u2192 whole projection), zoom cascade (extent-meta \u2192 layer-meta \u2192 referenced input min/max), full envelope shape. `<map-link>.zoomTo()` covered via 2 tests: fits the link\u2019s bbox within its declared zoom range, is a no-op for tref-less links. |
 | elements/map-link/map-link-disabled.test.js | PORT | pending | | `disabled` attribute across rel types. We have `hidden` on extents but not disabled; needs a tiny addition. |
 | elements/map-link/map-link-in-shadow-root.test.js | SKIP | n/a | | host-in-shadow-root. |
 | elements/map-link/map-link-media.test.js | SKIP | n/a | | matchMedia. |
@@ -380,14 +380,66 @@ Recent slice that landed (`<map-caption>` → `aria-label`):
 
 Remaining low-hanging:
 
-1. **PCRS extent + `layer.extent` PCRS/TCRS object** — biggest remaining
-   blocker. Needs proj4 wiring + the CRS axis tables (`src/core/crs.ts`).
-   Unlocks the rest of mapElement/metaDefault/missingMetaParameters and
-   raises `MapExtent.zoomTo()` from "fallback to layer" to "derive from
-   `<map-input>` min/max".
+1. **PCRS `<map-meta name="extent">`** — currently warned + ignored;
+   trivial to add for OSMTILE now that
+   [src/core/crs.ts](src/core/crs.ts) has `osmtilePcrsToGcrs`. Extend
+   `parseExtentMeta` in [src/core/mapMeta.ts](src/core/mapMeta.ts) to
+   recognise the PCRS-flavoured keys and feed them through
+   `gcrsCornersToPcrsBounds` — or fold PCRS directly into
+   `GcrsExtentMeta` since the downstream `PcrsBounds` is what actually
+   flows into the envelope.
 
-After those small wins, the next concentrated TDD push is either
-**Copy submenu + View Source + Paste** (map-level menu completion —
+Recent slice that landed (`<map-link>.extent`):
+
+- **`.extent` on `<map-link>`** \u2014 returns the same
+  {@link MapmlExtent} envelope shape as the other elements when the
+  link carries a `tref`, else `null`. Derivation only considers the
+  `<map-input>` elements whose *names appear in the tref* (via
+  {@link trefTokens} in `src/core/template.ts`), so a link can be
+  more specific than its enclosing `<map-extent>`. Bounds fallback:
+  referenced `<map-input type="location">` pair \u2192 parent extent's
+  `<map-meta name="extent">` \u2192 parent layer's
+  `<map-meta name="extent">` \u2192 whole projection extent. Zoom
+  fallback: extent's `<map-meta name="zoom">` \u2192 layer's
+  `<map-meta name="zoom">` \u2192 referenced
+  `<map-input type="zoom">` min/max \u2192 projection native range.
+  Mirrors MapML.js's `<map-link>.getBounds()` + `_getZoomBounds`.
+  6 new Playwright tests in
+  [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts):
+  null for tref-less / orphaned, referenced-input subsetting, two
+  cascade paths, full envelope shape.
+
+Recent slice that landed (extent derivation, MapML.js-parity envelope shape):
+
+- **`.extent` on `<map-extent>` / `<map-layer>` / `<mapml-viewer>`** —
+  [src/core/crs.ts](src/core/crs.ts) (closed-form OSMTILE Web Mercator
+  math, `OSMTILE_RESOLUTIONS`, `formatPcrsExtent` matching MapML.js's
+  `_convertAndFormatPCRS` field-for-field, `axisToCS` / `csToAxes` /
+  `axisToXY` helpers, `projectionPcrsBounds` / `projectionMaxZoom` /
+  `gcrsCornersToPcrsBounds` / `unionPcrsBounds`; 24 vitest tests) +
+  [src/core/inputBounds.ts](src/core/inputBounds.ts)
+  (`inputsToPcrsBounds` + `inputsToZoomRange`, 12 vitest tests). All
+  three getters emit the multi-CRS envelope
+  `{ topLeft: { pcrs, gcrs, tcrs[], tilematrix[] }, bottomRight: {…},
+  zoom: { minZoom, maxZoom }, projection }`. `<map-extent>.pcrsBounds`
+  and `<map-extent>.zoomRange` are exposed as intermediate values so
+  `<map-layer>.extent` can union them without re-formatting. Bounds
+  fallback chain: `<map-input type="location">` pair \u2192
+  `<map-meta name="extent">` \u2192 projection whole extent. Zoom
+  fallback: `<map-meta name="zoom">` (extent, then parent layer) \u2192
+  `<map-input type="zoom">` min/max \u2192 projection native range
+  (0..24 for OSMTILE). `<map-extent>.extent` is never null once
+  connected; `<map-layer>.extent` is null only before connect;
+  `<mapml-viewer>.extent` is null only before map init \u2014 all
+  matching MapML.js semantics. `MapExtent.zoomTo()` reads its own
+  envelope's `topLeft.gcrs` / `bottomRight.gcrs` (fidelity gap from
+  TODO.md closed). 10 new Playwright tests in
+  [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts);
+  smoke's `layer.extent` test updated to the envelope shape.
+
+After that small win, the next concentrated TDD push is either
+**Copy submenu + View Source + Paste** (map-level menu completion \u2014
 covers most of `mapContextMenu.test.js` and `viewerContextMenu.test.js`)
-or the **proj4 + CRS axis tables** lift (large, but unlocks ~8 PORT files
-and raises the extent Zoom-To fidelity).
+or **proj4 + non-OSMTILE CRS tables** to unblock CBMTILE / APSTILE /
+WGS84 renderers. Most of what we need for OSMTILE already lives in
+[src/core/crs.ts](src/core/crs.ts).
