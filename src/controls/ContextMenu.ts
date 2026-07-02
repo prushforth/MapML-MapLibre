@@ -1,27 +1,30 @@
 import type { MapmlViewer } from '../elements/mapml-viewer';
-import type { Locale } from '../i18n/locale';
+import { M, type Locale } from '../i18n/locale';
+import {
+  type CopyLocationPoint,
+  copyExtentMeta,
+  copyLocationFeature,
+  copyMapMLDocument,
+  pasteToViewer,
+  writeToClipboard
+} from './contextMenuCopyPaste';
 
 /**
  * Right-click / keyboard-activated context menu for `<mapml-viewer>`.
  *
  * Item ordering matches MapML.js's `src/mapml/handlers/ContextMenu.js`
  * verbatim (Back / Forward / Reload / Fullscreen / — / Copy / Paste /
- * — / Toggle Controls / Toggle Debug Mode). Items whose backing
- * feature isn't ported yet ship *disabled* (aria-disabled=true) so:
+ * — / Toggle Controls / Toggle Debug Mode). Copy opens a submenu popup
+ * (Map / Extent / Location) mounted as a sibling of the main menu in
+ * the viewer's shadow root; Paste consumes the clipboard and delegates
+ * to {@link pasteToViewer}. Toggle Debug Mode ships *disabled* until
+ * the debug overlay lands.
  *
- *   1. Authors can see, in every shipped language, which UI is
- *      coming — the localized labels reserve their slots.
- *   2. Focus order and keyboard navigation match MapML.js today, so
- *      when the underlying features land the enabled state is the only
- *      thing that flips.
- *   3. The View Map Source item at MapML.js index 10 is intentionally
- *      omitted for now; add it back alongside the actual serializer.
- *
- * Currently active items: Back / Forward / Reload / Fullscreen /
- * Toggle Controls.  Deferred (disabled) items: Copy (Map / Extent /
- * Location submenu — parent shown as a single disabled entry with a
- * `\u25B8` submenu indicator; the submenu itself is not built yet),
- * Paste, Toggle Debug Mode.
+ * Currently active items: Back / Forward / Reload / Fullscreen / Copy
+ * (with Map / Extent / Location submenu) / Paste / Toggle Controls.
+ * Deferred (disabled) item: Toggle Debug Mode. The View Map Source
+ * item at MapML.js index 10 is intentionally omitted for now; add it
+ * back alongside the actual serializer.
  *
  * The menu is rendered into the viewer's shadow root (not into a
  * MapLibre control well) so its positioning is unconstrained.
@@ -38,9 +41,18 @@ import type { Locale } from '../i18n/locale';
  *   Menu-open (focus inside the menu):
  *     - `F`   toggle fullscreen
  *     - `T`   toggle controls
+ *     - `C`   open Copy submenu (focus lands on first submenu item)
+ *     - `P`   paste from clipboard
  *     - `Enter` / `Space`   activate focused item
  *     - `Escape`   close
  *     - `ArrowUp` / `ArrowDown` / `Home` / `End`   navigation
+ *     - `ArrowRight` on the Copy item opens the submenu
+ *
+ *   Copy submenu open:
+ *     - `ArrowUp` / `ArrowDown` / `Home` / `End`  navigate submenu
+ *     - `ArrowLeft`  close submenu, refocus Copy
+ *     - `Enter` / `Space`  activate focused item
+ *     - `Escape`  close everything
  *
  * Labels are pulled from {@link Locale} so the menu shows the same
  * strings as MapML.js and the Firefox MapML extension in every
@@ -59,14 +71,26 @@ export class ContextMenu {
   readonly #viewer: MapmlViewer;
   readonly #locale: Locale;
   readonly #menu: HTMLDivElement;
+  readonly #copySubmenu: HTMLDivElement;
   #items: ContextMenuItem[] = [];
+  #copyItems: CopySubmenuItem[] = [];
+  #copyItemIndex = 0;
+  /** True while the copy submenu is showing next to the main menu. */
+  #copyOpen = false;
+  /** Right-click point (canvas pixels + geographic) captured for Copy Location. */
+  #lastClick: CopyLocationPoint | undefined;
   #activeIndex = 0;
   #wasOpenedByKeyboard = false;
   #onHistoryChanged: () => void;
   #onDocumentMouseDown: (e: MouseEvent) => void;
   #onDocumentKeyDown: (e: KeyboardEvent) => void;
   #onFullscreenChange: () => void;
-  #mapContextHandler: ((e: { point: { x: number; y: number } }) => void) | undefined;
+  #mapContextHandler:
+    | ((e: {
+        point: { x: number; y: number };
+        lngLat: { lng: number; lat: number };
+      }) => void)
+    | undefined;
 
   constructor(viewer: MapmlViewer, mountInto: ShadowRoot, locale: Locale) {
     this.#viewer = viewer;
@@ -79,19 +103,33 @@ export class ContextMenu {
     this.#menu.hidden = true;
     mountInto.appendChild(this.#menu);
 
+    // Sibling submenu popup for the Copy > Map / Extent / Location
+    // items. Class `.mapml-submenu` matches MapML.js so shared CSS
+    // rules keep working; positioning is relative to the viewer host
+    // just like the parent menu.
+    this.#copySubmenu = document.createElement('div');
+    this.#copySubmenu.className = 'mapml-contextmenu mapml-submenu';
+    this.#copySubmenu.setAttribute('role', 'menu');
+    this.#copySubmenu.setAttribute('tabindex', '-1');
+    this.#copySubmenu.hidden = true;
+    mountInto.appendChild(this.#copySubmenu);
+
     this.#buildItems();
+    this.#buildCopySubmenu();
 
     this.#onHistoryChanged = (): void => this.#updateEnabledState();
     this.#onDocumentMouseDown = (e: MouseEvent): void => {
-      if (!this.#menu.hidden && !e.composedPath().includes(this.#menu)) {
-        this.close();
-      }
+      if (this.#menu.hidden) return;
+      const path = e.composedPath();
+      if (path.includes(this.#menu) || path.includes(this.#copySubmenu)) return;
+      this.close();
     };
     this.#onDocumentKeyDown = (e: KeyboardEvent): void => this.#handleDocumentKeyDown(e);
     this.#onFullscreenChange = (): void => this.#syncFullscreenLabel();
 
     this.#viewer.addEventListener('mapml:historychanged', this.#onHistoryChanged);
     this.#menu.addEventListener('keydown', this.#onMenuKeyDown);
+    this.#copySubmenu.addEventListener('keydown', this.#onCopySubmenuKeyDown);
     document.addEventListener('mousedown', this.#onDocumentMouseDown, true);
     document.addEventListener('keydown', this.#onDocumentKeyDown);
     document.addEventListener('fullscreenchange', this.#onFullscreenChange);
@@ -103,6 +141,7 @@ export class ContextMenu {
   destroy(): void {
     this.#viewer.removeEventListener('mapml:historychanged', this.#onHistoryChanged);
     this.#menu.removeEventListener('keydown', this.#onMenuKeyDown);
+    this.#copySubmenu.removeEventListener('keydown', this.#onCopySubmenuKeyDown);
     document.removeEventListener('mousedown', this.#onDocumentMouseDown, true);
     document.removeEventListener('keydown', this.#onDocumentKeyDown);
     document.removeEventListener('fullscreenchange', this.#onFullscreenChange);
@@ -113,6 +152,7 @@ export class ContextMenu {
     }
 
     this.#menu.remove();
+    this.#copySubmenu.remove();
   }
 
   async #bindToCanvas(): Promise<void> {
@@ -120,6 +160,11 @@ export class ContextMenu {
     const map = this.#viewer.renderer.map;
     if (!map) return;
     this.#mapContextHandler = (e): void => {
+      this.#lastClick = {
+        lng: e.lngLat.lng,
+        lat: e.lngLat.lat,
+        containerPoint: { x: e.point.x, y: e.point.y }
+      };
       this.#openAtPoint(e.point.x, e.point.y, false);
     };
     map.on('contextmenu', this.#mapContextHandler);
@@ -148,23 +193,42 @@ export class ContextMenu {
         ? '<span class="mapml-contextmenu-submenu-indicator" aria-hidden="true">\u25B8</span>'
         : '';
       btn.innerHTML = `<span>${def.label}</span>${indicator}${def.kbd ? `<kbd>${def.kbd}</kbd>` : ''}`;
+      if (def.submenuIndicator) {
+        btn.setAttribute('aria-haspopup', 'true');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.setAttribute('aria-controls', 'mapml-copy-submenu');
+      }
       btn.addEventListener('click', () => {
         if (btn.disabled) return;
+        if (def.openSubmenu) {
+          this.#openCopySubmenu(true);
+          return;
+        }
         def.run();
         this.close();
+      });
+      // Mouseover on a main-menu item auto-opens or closes the Copy
+      // submenu depending on which item is under the cursor, matching
+      // MapML.js's `_onItemMouseOver` / `_onItemMouseOut` pair.
+      btn.addEventListener('mouseenter', () => {
+        if (btn.disabled) return;
+        if (def.openSubmenu) {
+          this.#openCopySubmenu(false);
+        } else if (this.#copyOpen) {
+          this.#hideCopySubmenu();
+        }
       });
       this.#menu.appendChild(btn);
       return {
         kind: 'item',
         el: btn,
         id: def.id,
-        isEnabled: def.isEnabled ?? ((): boolean => true)
+        isEnabled: def.isEnabled ?? ((): boolean => true),
+        openSubmenu: def.openSubmenu === true
       };
     };
 
     // Order and shortcut-hint text taken from MapML.js ContextMenu.js.
-    // Items whose backing feature isn't ported yet are added disabled so
-    // the localized label reserves its slot and focus order stays stable.
     // MapML.js index → our index (mapping shown for clarity):
     //   0 Back, 1 Forward, 2 Reload, 3 Fullscreen, 4 sep,
     //   5 Copy (submenu), 6 Paste, 7 sep, 8 Toggle Controls, 9 Debug,
@@ -175,17 +239,182 @@ export class ContextMenu {
       make({ kind: 'item', id: 'reload', label: L.cmReload, kbd: 'Ctrl+R', run: () => this.#viewer.reload(), isEnabled: () => this.#viewer.historyIndex > 0 }),
       make({ kind: 'item', id: 'fullscreen', label: L.btnFullScreen, kbd: 'F', run: () => this.#toggleFullscreen() }),
       make({ kind: 'separator' }),
-      // Copy has a Map / Extent / Location submenu in MapML.js. The
-      // parent entry is disabled today; the submenu popup is not built
-      // yet (deferred with the copy feature). The trailing `\u25B8`
-      // marks it visually as a "will open a submenu" item so we don't
-      // silently change the DOM shape when the submenu ships.
-      make({ kind: 'item', id: 'copy', label: L.cmCopyCoords, kbd: 'C', submenuIndicator: true, run: () => {}, isEnabled: () => false }),
-      make({ kind: 'item', id: 'paste', label: L.cmPasteLayer, kbd: 'P', run: () => {}, isEnabled: () => false }),
+      // Copy opens the Map / Extent / Location submenu (built below).
+      // `openSubmenu: true` makes click / mouseenter open it instead
+      // of closing the menu. The `\u25B8` marker mirrors MapML.js.
+      make({
+        kind: 'item',
+        id: 'copy',
+        label: L.cmCopyCoords,
+        kbd: 'C',
+        submenuIndicator: true,
+        openSubmenu: true,
+        run: () => {}
+      }),
+      make({
+        kind: 'item',
+        id: 'paste',
+        label: L.cmPasteLayer,
+        kbd: 'P',
+        run: () => this.#runPaste()
+      }),
       make({ kind: 'separator' }),
       make({ kind: 'item', id: 'toggle-controls', label: L.cmToggleControls, kbd: 'T', run: () => this.#toggleControls() }),
       make({ kind: 'item', id: 'toggle-debug', label: L.cmToggleDebug, kbd: 'D', run: () => {}, isEnabled: () => false })
     ];
+  }
+
+  /**
+   * Build the three-item Copy submenu popup. Item IDs `copy-map`,
+   * `copy-extent`, `copy-location` mirror MapML.js's `CPYMENUMAP` /
+   * `CPYMENUEXTENT` / `CPYMENULOC` slots (in the same order). Each
+   * item reads the active CS from {@link M.options} at click time so
+   * pages that mutate `M.options.defaultExtCoor` / `defaultLocCoor`
+   * see the effect immediately.
+   */
+  #buildCopySubmenu(): void {
+    const L = this.#locale;
+    this.#copySubmenu.id = 'mapml-copy-submenu';
+    const defs: readonly {
+      id: string;
+      label: string;
+      run: () => void;
+    }[] = [
+      {
+        id: 'copy-map',
+        label: L.cmCopyMapML,
+        run: () => void writeToClipboard(copyMapMLDocument(this.#viewer))
+      },
+      {
+        id: 'copy-extent',
+        label: L.cmCopyExtent,
+        run: () =>
+          void writeToClipboard(
+            copyExtentMeta(this.#viewer, M.options.defaultExtCoor)
+          )
+      },
+      {
+        id: 'copy-location',
+        label: L.cmCopyLocation,
+        run: () => {
+          const pt = this.#lastClick ?? this.#defaultCenterClick();
+          if (!pt) return;
+          void writeToClipboard(
+            copyLocationFeature(this.#viewer, pt, M.options.defaultLocCoor)
+          );
+        }
+      }
+    ];
+    this.#copyItems = defs.map((def, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mapml-contextmenu-item';
+      btn.setAttribute('role', 'menuitem');
+      btn.dataset.id = def.id;
+      btn.tabIndex = -1;
+      btn.innerHTML = `<span>${def.label}</span>`;
+      btn.addEventListener('click', () => {
+        def.run();
+        this.close();
+      });
+      btn.addEventListener('mouseenter', () => this.#focusCopyItem(i));
+      this.#copySubmenu.appendChild(btn);
+      return { el: btn, id: def.id, run: def.run };
+    });
+  }
+
+  /**
+   * Build a synthetic {@link CopyLocationPoint} for the current map
+   * center + canvas midpoint. Used when Copy \u2192 Location is
+   * activated without a preceding right-click (keyboard open flow),
+   * matching MapML.js's fallback to `map.getCenter()` in the same
+   * scenario.
+   */
+  #defaultCenterClick(): CopyLocationPoint | undefined {
+    const map = this.#viewer.renderer.map;
+    if (!map) return undefined;
+    const c = map.getCenter();
+    const canvas = map.getCanvas();
+    return {
+      lng: c.lng,
+      lat: c.lat,
+      containerPoint: { x: canvas.width / 2, y: canvas.height / 2 }
+    };
+  }
+
+  #openCopySubmenu(focusFirst: boolean): void {
+    if (this.#copyOpen) {
+      if (focusFirst) this.#focusCopyItem(0);
+      return;
+    }
+    this.#copyOpen = true;
+    this.#copySubmenu.hidden = false;
+    const copyItem = this.#items.find(
+      (it): it is Extract<ContextMenuItem, { kind: 'item' }> =>
+        it.kind === 'item' && it.id === 'copy'
+    );
+    copyItem?.el.setAttribute('aria-expanded', 'true');
+
+    // Position: to the right of the parent menu when there's room;
+    // otherwise flush to the left of the parent menu. Vertical
+    // alignment tracks the Copy button's top so the pointer lands on
+    // the first submenu item.
+    const host = this.#viewer.getBoundingClientRect();
+    const parentLeft = this.#menu.offsetLeft;
+    const parentWidth = this.#menu.offsetWidth;
+    const submenuWidth = this.#copySubmenu.offsetWidth;
+    let left: number;
+    if (parentLeft + parentWidth + submenuWidth <= host.width) {
+      left = parentLeft + parentWidth;
+    } else {
+      left = Math.max(0, parentLeft - submenuWidth);
+    }
+    const copyTop = copyItem ? copyItem.el.offsetTop : 0;
+    this.#copySubmenu.style.left = `${left}px`;
+    this.#copySubmenu.style.top = `${this.#menu.offsetTop + copyTop}px`;
+
+    this.#copyItemIndex = 0;
+    if (focusFirst) this.#focusCopyItem(0);
+  }
+
+  #hideCopySubmenu(): void {
+    if (!this.#copyOpen) return;
+    this.#copyOpen = false;
+    this.#copySubmenu.hidden = true;
+    const copyItem = this.#items.find(
+      (it): it is Extract<ContextMenuItem, { kind: 'item' }> =>
+        it.kind === 'item' && it.id === 'copy'
+    );
+    copyItem?.el.setAttribute('aria-expanded', 'false');
+  }
+
+  #focusCopyItem(i: number): void {
+    if (i < 0 || i >= this.#copyItems.length) return;
+    for (let j = 0; j < this.#copyItems.length; j++) {
+      this.#copyItems[j]!.el.tabIndex = j === i ? 0 : -1;
+    }
+    this.#copyItemIndex = i;
+    this.#copyItems[i]!.el.focus();
+  }
+
+  /**
+   * Read the clipboard and hand its text to
+   * {@link pasteToViewer} for shape-based dispatch. Runs when the
+   * user activates the Paste menu item (click / Enter / P shortcut).
+   * The menu closes first so any paste side-effects (e.g. a new
+   * layer registering + firing `mapml:layerschanged`) don't race with
+   * a still-open menu.
+   */
+  async #runPaste(): Promise<void> {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      console.warn('MapML: clipboard read failed; paste is a no-op.');
+      return;
+    }
+    if (!text) return;
+    await pasteToViewer(this.#viewer, text, this.#locale);
   }
 
   #updateEnabledState(): void {
@@ -231,6 +460,8 @@ export class ContextMenu {
     this.#updateEnabledState();
     this.#wasOpenedByKeyboard = byKeyboard;
     this.#menu.hidden = false;
+    // Any prior submenu state is stale when the main menu reopens.
+    this.#hideCopySubmenu();
 
     const host = this.#viewer.getBoundingClientRect();
     const menuW = this.#menu.offsetWidth;
@@ -248,6 +479,10 @@ export class ContextMenu {
   }
 
   close(): void {
+    // Always tear the submenu down first — it lives in the shadow root
+    // as a sibling of the main menu, so an orphaned open submenu would
+    // otherwise stay visible after the parent hides.
+    this.#hideCopySubmenu();
     if (this.#menu.hidden) return;
     this.#menu.hidden = true;
     if (this.#wasOpenedByKeyboard) {
@@ -283,8 +518,72 @@ export class ContextMenu {
       return;
     }
 
+    // Menu-open single-letter shortcuts. MapML.js gates these on
+    // `_mapMenuVisible` (not on focus), so a right-click that opens
+    // the menu without moving focus still lets the user press P /
+    // C / F / T / L / Z to activate items. If focus is already inside
+    // the menu, `#onMenuKeyDown` will have preventDefault'd first;
+    // this branch is a fallback for the focus-elsewhere case.
+    if (!this.#menu.hidden && !e.defaultPrevented) {
+      if (this.#handleMenuLetterShortcut(e)) return;
+    }
+
     if (this.#menu.hidden) {
       this.#handleMapWideShortcut(e);
+    }
+  }
+
+  /**
+   * Menu-open single-letter shortcuts, callable from either the menu's
+   * own keydown listener or the document-level fallback. Returns
+   * `true` when the event was consumed. Mirrors the `KeyC` / `KeyP` /
+   * `KeyF` / `KeyT` cases in MapML.js's `_onKeyDown`.
+   */
+  #handleMenuLetterShortcut(e: KeyboardEvent): boolean {
+    if (this.#menu.hidden) return false;
+    // Ignore when a modifier is held (Ctrl+P / Cmd+P etc. belong to
+    // the browser, not to us).
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    switch (e.code) {
+      case 'KeyT': {
+        e.preventDefault();
+        this.#toggleControls();
+        this.close();
+        return true;
+      }
+      case 'KeyF': {
+        e.preventDefault();
+        this.#toggleFullscreen();
+        this.close();
+        return true;
+      }
+      case 'KeyC': {
+        const copy = this.#items.find(
+          (it): it is Extract<ContextMenuItem, { kind: 'item' }> =>
+            it.kind === 'item' && it.id === 'copy'
+        );
+        if (copy && !copy.el.disabled) {
+          e.preventDefault();
+          this.#focusItem(this.#items.indexOf(copy));
+          this.#openCopySubmenu(true);
+          return true;
+        }
+        return false;
+      }
+      case 'KeyP': {
+        const paste = this.#items.find(
+          (it): it is Extract<ContextMenuItem, { kind: 'item' }> =>
+            it.kind === 'item' && it.id === 'paste'
+        );
+        if (paste && !paste.el.disabled) {
+          e.preventDefault();
+          paste.el.click();
+          return true;
+        }
+        return false;
+      }
+      default:
+        return false;
     }
   }
 
@@ -387,6 +686,16 @@ export class ContextMenu {
         e.preventDefault();
         this.#moveFocus(-1);
         return;
+      case 'ArrowRight': {
+        // On the Copy item, ArrowRight enters the submenu (matches
+        // WAI-ARIA menubar semantics + MapML.js).
+        const active = this.#items[this.#activeIndex];
+        if (active && active.kind === 'item' && active.id === 'copy' && !active.el.disabled) {
+          e.preventDefault();
+          this.#openCopySubmenu(true);
+        }
+        return;
+      }
       case 'Tab':
         // Trap Tab / Shift+Tab inside the menu and cycle like the arrow
         // keys. Matches MapML.js's ContextMenu, which treats Tab as
@@ -412,14 +721,64 @@ export class ContextMenu {
         return;
       }
       case 'KeyT':
+      case 'KeyF':
+      case 'KeyC':
+      case 'KeyP':
+        // Delegate to the shared letter-shortcut handler so keyboard
+        // (menu-focused) and mouse-opened (focus-elsewhere) flows go
+        // through the same branch.
+        this.#handleMenuLetterShortcut(e);
+        return;
+    }
+  };
+
+  /**
+   * Copy-submenu keyboard handler. Mirrors the parent menu's shape
+   * (ArrowUp / Down / Home / End / Enter / Escape) plus ArrowLeft
+   * to close the submenu and return focus to the Copy item.
+   */
+  #onCopySubmenuKeyDown = (e: KeyboardEvent): void => {
+    const n = this.#copyItems.length;
+    if (n === 0) return;
+    switch (e.code) {
+      case 'Escape':
         e.preventDefault();
-        this.#toggleControls();
         this.close();
         return;
-      case 'KeyF':
+      case 'ArrowDown':
+      case 'Tab': {
         e.preventDefault();
-        this.#toggleFullscreen();
-        this.close();
+        const delta = e.code === 'Tab' && e.shiftKey ? -1 : 1;
+        this.#focusCopyItem((this.#copyItemIndex + delta + n) % n);
+        return;
+      }
+      case 'ArrowUp':
+        e.preventDefault();
+        this.#focusCopyItem((this.#copyItemIndex - 1 + n) % n);
+        return;
+      case 'ArrowLeft':
+        e.preventDefault();
+        this.#hideCopySubmenu();
+        // Restore focus to the Copy parent item.
+        {
+          const idx = this.#items.findIndex(
+            (it) => it.kind === 'item' && it.id === 'copy'
+          );
+          if (idx >= 0) this.#focusItem(idx);
+        }
+        return;
+      case 'Home':
+        e.preventDefault();
+        this.#focusCopyItem(0);
+        return;
+      case 'End':
+        e.preventDefault();
+        this.#focusCopyItem(n - 1);
+        return;
+      case 'Enter':
+      case 'Space':
+        e.preventDefault();
+        this.#copyItems[this.#copyItemIndex]?.el.click();
         return;
     }
   };
@@ -503,16 +862,33 @@ type ItemDef =
       kbd?: string;
       /**
        * If true, the item renders a trailing `\u25B8` glyph indicating
-       * that activating it will open a submenu. Used today only by the
-       * disabled Copy item (submenu popup is deferred); when the actual
-       * submenu ships, this flag stays true and the click handler is
-       * what changes.
+       * that activating it will open a submenu (`aria-haspopup="true"`
+       * is also set for AT compatibility). Used by the `copy` item.
        */
       submenuIndicator?: boolean;
+      /**
+       * If true, clicking / mouseenter opens the Copy submenu instead
+       * of running `run()` + closing. `run` is still called by the
+       * fallback (keyboard Enter on an unfocused item, defensive).
+       */
+      openSubmenu?: boolean;
       run: () => void;
       isEnabled?: () => boolean;
     };
 
 type ContextMenuItem =
   | { kind: 'separator'; el: HTMLDivElement }
-  | { kind: 'item'; el: HTMLButtonElement; id: string; isEnabled: () => boolean };
+  | {
+      kind: 'item';
+      el: HTMLButtonElement;
+      id: string;
+      isEnabled: () => boolean;
+      /** True when this item opens the Copy submenu. */
+      openSubmenu: boolean;
+    };
+
+interface CopySubmenuItem {
+  el: HTMLButtonElement;
+  id: string;
+  run: () => void;
+}

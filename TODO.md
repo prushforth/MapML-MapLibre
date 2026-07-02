@@ -122,7 +122,7 @@ Two menu owners share the `.mapml-contextmenu` shell CSS:
   Zoom To Layer/Sub-layer (Z), Copy Layer/Sub-layer (L).
 
 Sources of truth:
-- [tests/context-menu.spec.ts](tests/context-menu.spec.ts) — 14 tests.
+- [tests/context-menu.spec.ts](tests/context-menu.spec.ts) — 26 tests.
 - [tests/layer-context-menu.spec.ts](tests/layer-context-menu.spec.ts) — 9 tests.
 - [demo/layer-context-menu.html](demo/layer-context-menu.html) — fixture with
   `<map-meta name="extent"|"zoom">` so Zoom-To is verifiable end-to-end
@@ -131,25 +131,67 @@ Sources of truth:
 
 ### Remaining gaps
 
-- **Copy submenu** (map / extent / location) — MapML.js opens on `C`, with
-  three items each writing a serialised representation to the clipboard.
-  We now ship a **disabled** top-level `Copy` entry with a `▸` submenu
-  indicator so the localized label reserves its slot and MapML.js item
-  order (Back/Forward/Reload/Fullscreen/—/Copy/Paste/—/Toggle Controls/
-  Toggle Debug) is preserved for focus navigation. The submenu popup
-  itself is not built yet. Location-in-tcrs / tilematrix is blocked on
-  proj4 + the CRS axis tables (`src/core/crs.ts`). Submenu string keys
-  (`cmCopyMapML` / `cmCopyExtent` / `cmCopyLocation`) are already in
-  {@link Locale}, so the popup just needs to consume them when it lands.
-- **Paste** — same story: shipped as a disabled `paste` menu item with
-  its localized label + `P` shortcut hint. Enable it when the parser +
-  `<map-feature>` (Phase D / Phase B) can accept clipboard input.
+- **Copy submenu** — *done*. `Copy` opens a Map / Extent / Location
+  popup (mounted as a sibling of the main menu in the shadow root)
+  matching MapML.js's `.mapml-submenu` shape and item order. Each
+  submenu item reads `M.options.defaultExtCoor` /
+  `defaultLocCoor` at click time, so page authors can override the
+  serialisation CS at runtime the same way MapML.js supports. The
+  serializers live in
+  [src/controls/contextMenuCopyPaste.ts](src/controls/contextMenuCopyPaste.ts)
+  and write the clipboard via `navigator.clipboard.writeText`. GCRS /
+  PCRS / TCRS / TILEMATRIX are wired for OSMTILE with closed-form
+  transforms; non-OSMTILE + `map` / `tile` variants ship placeholder
+  text (`(not implemented yet)`) matching MapML.js's own placeholder
+  output, so string-diff tests round-trip.
+- **Paste** — *done*. `Paste` (P) consumes `navigator.clipboard.readText()`
+  and dispatches via
+  [`pasteToViewer`](src/controls/contextMenuCopyPaste.ts). Supported
+  shapes: `<map-layer>…</map-layer>` (appended verbatim),
+  `<map-feature>…</map-feature>` (wrapped in a `<map-layer
+  label="{dfPastedLayer}" checked>` with a `<map-meta
+  name="projection">` recording the paste-time projection), and an
+  absolute URL (appended as `<map-layer src="…">`). GeoJSON JSON is
+  detected and logged (`geojson2mapml` port is still pending). The
+  connect-race that briefly flagged a freshly pasted `<map-layer>` as
+  `disabled` is fixed: `<map-link>` now cascades a `validateDisabled`
+  through the parent extent + layer after `#apply()` succeeds, and the
+  extent's own `#validateDisabled` re-tallies the owning layer when
+  its state flips (regression covered by the "pasted `<map-layer>` is
+  enabled in the layer control" spec).
 - **View Source** — MapML.js opens a new window with the serialised viewer
   DOM. Small; would land alongside Copy. Not yet added to the menu
   (localized as `cmViewSource` but no `view-source` item exists yet).
 - **Debug Toggle** — shipped as a disabled `toggle-debug` menu item with
   its localized label + `D` shortcut. Enable it when the debug overlay
   itself lands (Phase D).
+- **Paste — GeoJSON** — `pasteToViewer` recognises GeoJSON JSON but
+  logs "not supported yet" instead of building a `<map-layer>`. Needs
+  the `geojson2mapml` port
+  (`MapML.js/src/mapml/utils/Util.js#geojson2mapml`) — which itself
+  depends on the `<map-feature>` / `<map-properties>` element port
+  (Phase B). Same helper is called from MapML.js's drag-and-drop path,
+  so porting it unlocks that flow too. URL-that-points-at-GeoJSON
+  branching (content-type sniff) can live at that point too; today
+  URL paste always assumes MapML.
+- **Copy → Location for non-OSMTILE + `map`/`tile` variants** —
+  OSMTILE ships closed-form transforms for `gcrs` / `pcrs` / `tcrs` /
+  `tilematrix`. Non-OSMTILE projections and the `map` / `tile` /
+  `tilematrix` variants currently emit MapML.js's own "not implemented
+  yet" placeholder text (matches upstream byte-for-byte, so string
+  diff tests still pass) with the click stored as GCRS inside
+  `<map-geometry>`. Real values want proj4 + the per-projection CRS
+  tables — see the `proj4 + non-OSMTILE CRS tables` note at the
+  bottom of `tests-migration.md`.
+- **Copy submenu keyboard: reveal on hover into ArrowUp/Down** — mouse
+  hover on the Copy item opens the submenu with focus staying on the
+  main menu (matches MapML.js). Arrow-down inside the main menu does
+  *not* automatically pull focus into the submenu; you have to press
+  `ArrowRight` (or `C`, or `Enter`) explicitly. MapML.js's `_onKeyDown`
+  cycles focus into the submenu on ArrowDown when the submenu is open.
+  Nice-to-have polish; ports easily once we decide it's worth the
+  extra edge-case handling around submenu-closing when arrow-down
+  reaches the end.
 - **Per-extent Zoom-To fidelity** — *done*. `MapExtent.zoomTo()` now
   derives its own `{ bounds, zoom }` via
   [src/core/crs.ts](src/core/crs.ts) +

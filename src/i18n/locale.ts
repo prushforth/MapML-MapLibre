@@ -87,6 +87,12 @@ export interface Locale {
   // Default display labels
   dfLayer: string;
   dfExtent: string;
+  /**
+   * Label applied to the `<map-layer>` wrapper that the paste action
+   * generates when the clipboard contains a `<map-feature>` snippet.
+   * Mirrors MapML.js's `locale.dfPastedLayer`.
+   */
+  dfPastedLayer: string;
 }
 
 /**
@@ -129,7 +135,8 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'lmRemoveExtent',
   'lcOpacity',
   'dfLayer',
-  'dfExtent'
+  'dfExtent',
+  'dfPastedLayer'
 ];
 
 /**
@@ -210,6 +217,21 @@ export interface MOptions {
   localeJa: Locale;
   localeSv: Locale;
   localeUk: Locale;
+  /**
+   * Default coordinate system used by the context menu's “Copy →
+   * Extent” item. Mirrors MapML.js's `M.options.defaultExtCoor`
+   * (`src/mapml/DefaultMapOptions.js`) — authors can mutate this at
+   * runtime to change the shape of the copied `<map-meta name="extent">`.
+   * Accepted values: `'pcrs'`, `'gcrs'`, `'tcrs'`, `'tilematrix'`.
+   */
+  defaultExtCoor: string;
+  /**
+   * Default coordinate system used by the context menu's “Copy →
+   * Location” item. Mirrors MapML.js's `M.options.defaultLocCoor`.
+   * Accepted values: `'gcrs'`, `'pcrs'`, `'tcrs'`, `'tilematrix'`,
+   * `'tile'`, `'map'`.
+   */
+  defaultLocCoor: string;
 }
 
 /** Deep-copy so `M.options.locale` is mutable independent of the frozen bundles. */
@@ -234,7 +256,13 @@ export const M: { options: MOptions } = {
     localeFr,
     localeJa,
     localeSv,
-    localeUk
+    localeUk,
+    // MapML.js parity: `src/mapml/DefaultMapOptions.js` sets these to
+    // `'pcrs'` and `'gcrs'` respectively. The context-menu Copy items
+    // read the live value from `M.options` at click time so pages that
+    // mutate these before opening the menu see the effect immediately.
+    defaultExtCoor: 'pcrs',
+    defaultLocCoor: 'gcrs'
   }
 };
 

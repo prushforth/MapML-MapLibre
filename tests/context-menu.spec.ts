@@ -9,7 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
  *   - Toggle Controls hides every MapLibre corner except attribution
  */
 
-const MENU = '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu)';
+const MENU = '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu):not(.mapml-submenu)';
 const ITEM = (id: string): string => `${MENU} button[data-id="${id}"]`;
 
 async function pushHistoryEntry(page: Page, lng: number, lat: number, zoom: number): Promise<void> {
@@ -366,7 +366,7 @@ test.describe('ContextMenu', () => {
     // enters fullscreen on that element.
     const menuInsideTarget = await viewer.evaluate((el) => {
       const menu = (el.shadowRoot as ShadowRoot).querySelector(
-        '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu)'
+        '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu):not(.mapml-submenu)'
       );
       if (!menu) return false;
       const root = menu.getRootNode() as ShadowRoot;
@@ -388,11 +388,11 @@ test.describe('ContextMenu', () => {
     await expect(viewer.locator(MENU)).toBeHidden();
   });
 
-  test('deferred items (Copy / Paste / Toggle Debug) are present, disabled, and use localized labels', async ({ page }) => {
-    // These items ship disabled today so the localized label reserves
-    // its slot and item order matches MapML.js. When the backing feature
-    // lands (copy, paste, debug overlay) the enabled state flips —
-    // labels and shortcuts should stay unchanged.
+  test('Copy / Paste are enabled with localized labels; only Toggle Debug remains disabled', async ({ page }) => {
+    // Copy has a submenu popup (Map / Extent / Location) built as a
+    // sibling of the main menu; Paste consumes the clipboard. Toggle
+    // Debug Mode still ships disabled until the debug overlay lands
+    // \u2014 its localized label just reserves the slot.
     await page.goto('/demo/');
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
@@ -402,25 +402,27 @@ test.describe('ContextMenu', () => {
     const paste = viewer.locator(ITEM('paste'));
     const debug = viewer.locator(ITEM('toggle-debug'));
 
-    for (const item of [copy, paste, debug]) {
+    for (const item of [copy, paste]) {
       await expect(item).toBeVisible();
-      await expect(item).toBeDisabled();
-      await expect(item).toHaveAttribute('aria-disabled', 'true');
+      await expect(item).toBeEnabled();
+      await expect(item).toHaveAttribute('aria-disabled', 'false');
     }
+    await expect(debug).toBeDisabled();
+    await expect(debug).toHaveAttribute('aria-disabled', 'true');
 
     // English labels from the vendored mapml-extension bundle.
     await expect(copy.locator('> span').first()).toHaveText('Copy');
     await expect(paste.locator('> span').first()).toHaveText('Paste');
     await expect(debug.locator('> span').first()).toHaveText('Toggle Debug Mode');
 
-    // Shortcut hints (kept English by policy — they mirror physical keys).
+    // Shortcut hints (kept English by policy \u2014 they mirror physical keys).
     await expect(copy.locator('kbd')).toHaveText('C');
     await expect(paste.locator('kbd')).toHaveText('P');
     await expect(debug.locator('kbd')).toHaveText('D');
 
-    // Copy carries the submenu indicator (▸) — parent for a future
-    // Map / Extent / Location popup submenu.
+    // Copy carries the submenu indicator (\u25B8) + `aria-haspopup="true"`.
     await expect(copy.locator('.mapml-contextmenu-submenu-indicator')).toHaveText('\u25B8');
+    await expect(copy).toHaveAttribute('aria-haspopup', 'true');
     await expect(paste.locator('.mapml-contextmenu-submenu-indicator')).toHaveCount(0);
     await expect(debug.locator('.mapml-contextmenu-submenu-indicator')).toHaveCount(0);
   });
@@ -433,7 +435,7 @@ test.describe('ContextMenu', () => {
 
     const ids = await viewer.evaluate((el) => {
       const menu = (el.shadowRoot as ShadowRoot).querySelector(
-        '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu)'
+        '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu):not(.mapml-submenu)'
       ) as HTMLElement;
       return Array.from(menu.children).map((c) => {
         if (c.getAttribute('role') === 'separator') return '---';
@@ -453,5 +455,256 @@ test.describe('ContextMenu', () => {
       'toggle-controls',
       'toggle-debug'
     ]);
+  });
+});
+
+// -----------------------------------------------------------------------
+// Copy / Paste submenu \u2014 map-level "Copy" opens a Map / Extent /
+// Location popup; "Paste" writes the clipboard into the viewer.
+// -----------------------------------------------------------------------
+
+const SUBMENU = '.mapml-contextmenu.mapml-submenu';
+const SUB_ITEM = (id: string): string => `${SUBMENU} button[data-id="${id}"]`;
+
+test.describe('ContextMenu \u2014 Copy submenu', () => {
+  test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+  async function readClipboard(page: Page): Promise<string> {
+    return page.evaluate(() => navigator.clipboard.readText());
+  }
+
+  test('Copy submenu contains Map / Extent / Location with localized labels', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    await rightClickCanvas(page);
+
+    // Hover the Copy item to open its submenu (matches MapML.js).
+    await viewer.locator(ITEM('copy')).hover();
+    await expect(viewer.locator(SUBMENU)).toBeVisible();
+    await expect(viewer.locator(ITEM('copy'))).toHaveAttribute('aria-expanded', 'true');
+
+    await expect(viewer.locator(SUB_ITEM('copy-map'))).toContainText('Map');
+    await expect(viewer.locator(SUB_ITEM('copy-extent'))).toContainText('Extent');
+    await expect(viewer.locator(SUB_ITEM('copy-location'))).toContainText('Location');
+  });
+
+  test('Copy \u2192 Map writes the viewer\u2019s outerHTML to the clipboard', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    await rightClickCanvas(page);
+
+    await viewer.locator(ITEM('copy')).hover();
+    await viewer.locator(SUB_ITEM('copy-map')).click();
+    await expect(viewer.locator(MENU)).toBeHidden();
+
+    const clip = await readClipboard(page);
+    expect(clip.startsWith('<mapml-viewer')).toBe(true);
+    expect(clip).toContain('projection="OSMTILE"');
+    expect(clip).toContain('<map-layer');
+    expect(clip.trimEnd().endsWith('</mapml-viewer>')).toBe(true);
+  });
+
+  test('Copy \u2192 Extent writes a <map-meta name="extent"> in PCRS (default)', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    await rightClickCanvas(page);
+
+    await viewer.locator(ITEM('copy')).hover();
+    await viewer.locator(SUB_ITEM('copy-extent')).click();
+    await expect(viewer.locator(MENU)).toBeHidden();
+
+    const clip = await readClipboard(page);
+    expect(clip).toMatch(
+      /^<map-meta name="extent" content="top-left-easting=-?\d+, top-left-northing=-?\d+, bottom-right-easting=-?\d+, bottom-right-northing=-?\d+"><\/map-meta>$/
+    );
+  });
+
+  test('Copy \u2192 Extent honors runtime override of M.options.defaultExtCoor (gcrs)', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+
+    await page.evaluate(() => {
+      (window as unknown as { M: { options: { defaultExtCoor: string } } }).M.options.defaultExtCoor = 'gcrs';
+    });
+
+    await rightClickCanvas(page);
+    await viewer.locator(ITEM('copy')).hover();
+    await viewer.locator(SUB_ITEM('copy-extent')).click();
+
+    const clip = await readClipboard(page);
+    expect(clip).toMatch(
+      /^<map-meta name="extent" content="top-left-longitude=-?[\d.]+, top-left-latitude=-?[\d.]+, bottom-right-longitude=-?[\d.]+, bottom-right-latitude=-?[\d.]+"><\/map-meta>$/
+    );
+  });
+
+  test('Copy \u2192 Location writes a <map-feature> in GCRS by default', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    await rightClickCanvas(page);
+
+    await viewer.locator(ITEM('copy')).hover();
+    await viewer.locator(SUB_ITEM('copy-location')).click();
+    await expect(viewer.locator(MENU)).toBeHidden();
+
+    const clip = await readClipboard(page);
+    expect(clip.startsWith('<map-feature')).toBe(true);
+    expect(clip).toContain('<map-featurecaption>Copied OSMTILE gcrs location</map-featurecaption>');
+    expect(clip).toContain('<map-geometry cs="gcrs">');
+    expect(clip).toContain('<map-coordinates>');
+    expect(clip.trimEnd().endsWith('</map-feature>')).toBe(true);
+  });
+
+  test('C key opens the Copy submenu with focus on the first submenu item', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    await rightClickCanvas(page);
+
+    await page.keyboard.press('c');
+    await expect(viewer.locator(SUBMENU)).toBeVisible();
+
+    const focusedId = await viewer.evaluate((el) => {
+      const shadow = el.shadowRoot as ShadowRoot;
+      return shadow.activeElement?.getAttribute('data-id') ?? null;
+    });
+    expect(focusedId).toBe('copy-map');
+  });
+
+  test('ArrowLeft closes the submenu and returns focus to the Copy item', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    await rightClickCanvas(page);
+
+    await page.keyboard.press('c');
+    await expect(viewer.locator(SUBMENU)).toBeVisible();
+    await page.keyboard.press('ArrowLeft');
+    await expect(viewer.locator(SUBMENU)).toBeHidden();
+
+    const focusedId = await viewer.evaluate((el) => {
+      const shadow = el.shadowRoot as ShadowRoot;
+      return shadow.activeElement?.getAttribute('data-id') ?? null;
+    });
+    expect(focusedId).toBe('copy');
+  });
+});
+
+// -----------------------------------------------------------------------
+// Paste
+// -----------------------------------------------------------------------
+
+test.describe('ContextMenu \u2014 Paste', () => {
+  test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+  test('P key pastes a <map-layer> snippet as a new layer', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+
+    const snippet =
+      '<map-layer label="Pasted OSM" checked>' +
+      '<map-extent units="OSMTILE" checked>' +
+      '<map-input name="z" type="zoom" min="0" max="19"></map-input>' +
+      '<map-input name="x" type="location" axis="column" units="tilematrix"></map-input>' +
+      '<map-input name="y" type="location" axis="row" units="tilematrix"></map-input>' +
+      '<map-link rel="tile" tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png" type="image/png"></map-link>' +
+      '</map-extent></map-layer>';
+    await page.evaluate((s) => navigator.clipboard.writeText(s), snippet);
+
+    const before = await viewer.evaluate(
+      (el) => (el as unknown as { layers: readonly unknown[] }).layers.length
+    );
+
+    await rightClickCanvas(page);
+    await page.keyboard.press('p');
+
+    // Wait for the pasted layer to register with the viewer. Uses a
+    // polling waitForFunction so we don't race the fire-and-forget
+    // event dispatch from the clipboard read.
+    await page.waitForFunction(
+      (count) =>
+        (document.querySelector('mapml-viewer') as unknown as {
+          layers: readonly unknown[];
+        }).layers.length > count,
+      before
+    );
+
+    const labels = await viewer.evaluate((el) =>
+      (el as unknown as { layers: readonly { label: string }[] }).layers.map(
+        (l) => l.label
+      )
+    );
+    expect(labels).toContain('Pasted OSM');
+  });
+
+  test('P key wraps a <map-feature> snippet in a Pasted Layer map-layer', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+
+    const featureSnippet =
+      '<map-feature zoom="2">' +
+      '<map-featurecaption>Copied gcrs location</map-featurecaption>' +
+      '<map-properties><h2>Loc</h2><div>-91 47</div></map-properties>' +
+      '<map-geometry cs="gcrs"><map-point><map-coordinates>-91 47</map-coordinates></map-point></map-geometry>' +
+      '</map-feature>';
+    await page.evaluate((s) => navigator.clipboard.writeText(s), featureSnippet);
+
+    await rightClickCanvas(page);
+    await page.keyboard.press('p');
+
+    await page.waitForFunction(() =>
+      (document.querySelector('mapml-viewer') as unknown as {
+        layers: readonly { label: string }[];
+      }).layers.some((l) => l.label === 'Pasted Layer')
+    );
+  });
+
+  test('a pasted <map-layer> is enabled in the layer control (not stuck disabled after connect race)', async ({ page }) => {
+    // Regression: <map-extent>.connectedCallback used to run before
+    // its <map-link> children upgraded, so #anyTemplateVisible()
+    // returned false, the extent was flagged disabled, and the
+    // owning layer inherited that state. The layer control then
+    // rendered the checkbox greyed out until the next `moveend`
+    // re-tallied things. Fix: map-link#apply() and map-extent
+    // #validateDisabled() now cascade up through the owning layer
+    // so state settles inside the same connect microtask.
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+
+    const snippet =
+      '<map-layer label="Pasted OSM" checked>' +
+      '<map-extent units="OSMTILE" checked>' +
+      '<map-input name="z" type="zoom" min="0" max="19"></map-input>' +
+      '<map-input name="x" type="location" axis="column" units="tilematrix"></map-input>' +
+      '<map-input name="y" type="location" axis="row" units="tilematrix"></map-input>' +
+      '<map-link rel="tile" tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png" type="image/png"></map-link>' +
+      '</map-extent></map-layer>';
+    await page.evaluate((s) => navigator.clipboard.writeText(s), snippet);
+    await rightClickCanvas(page);
+    await page.keyboard.press('p');
+
+    await page.waitForFunction(() =>
+      (document.querySelector('mapml-viewer') as unknown as {
+        layers: readonly { label: string }[];
+      }).layers.some((l) => l.label === 'Pasted OSM')
+    );
+
+    // Give the async map-link#apply() a beat to finish its own
+    // validateDisabled cascade before we assert. Uses waitForFunction
+    // so we don't rely on a fixed timeout.
+    await page.waitForFunction(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        layers: readonly { label: string; hasAttribute(a: string): boolean }[];
+      };
+      const pasted = v.layers.find((l) => l.label === 'Pasted OSM');
+      return pasted !== undefined && !pasted.hasAttribute('disabled');
+    });
   });
 });

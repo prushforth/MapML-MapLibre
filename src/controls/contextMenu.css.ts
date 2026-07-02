@@ -73,4 +73,12 @@ export const contextMenuCss = /* css */ `
   margin: 4px 0;
   background: #ddd;
 }
+.mapml-contextmenu-submenu-indicator {
+  margin-left: 12px;
+  color: #666;
+}
+.mapml-contextmenu-item:hover:not(:disabled) .mapml-contextmenu-submenu-indicator,
+.mapml-contextmenu-item:focus:not(:disabled) .mapml-contextmenu-submenu-indicator {
+  color: inherit;
+}
 `;

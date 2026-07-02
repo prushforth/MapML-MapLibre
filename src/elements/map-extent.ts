@@ -489,8 +489,16 @@ export class MapExtent extends HTMLElement {
       this.#writingDisabled = false;
     }
     // Author-visible state changed → renderer visibility and layer
-    // control both need a refresh.
+    // control both need a refresh. Also nudge the owning layer to
+    // re-tally: an extent whose disabled state flipped may take its
+    // parent layer with it (e.g. the last disabled extent on a layer
+    // becoming enabled must clear the layer's `disabled` too). The
+    // parent's tally is a pure function of its extents, so re-running
+    // it here can only ever flip once. Matches MapML.js, whose
+    // `map-extent._validateDisabled` calls `_handleChange` which in
+    // turn re-evaluates the parent map-layer.
     this.refreshVisibility();
+    this.#owningLayer?.validateDisabled();
     this.viewer?.notifyLayersChanged();
     return shouldBeDisabled;
   }

@@ -63,7 +63,7 @@ parity for the underlying behaviour.
 
 | Source | Bucket | Status | Target | Notes |
 |---|---|---|---|---|
-| core/ArrowKeyNavContextMenu.test.js | DEFER | pending | | Arrow-key navigation across the copy submenu; deferred until the Copy submenu itself lands. Simple in-menu ArrowUp/Down is already covered by our own context-menu specs. |
+| core/ArrowKeyNavContextMenu.test.js | PORT | partially done | [tests/context-menu.spec.ts](tests/context-menu.spec.ts) | Arrow-key navigation across the copy submenu. Basic coverage (ArrowLeft closes submenu, `C` focuses first submenu item) landed with the Copy submenu port; full Tab-across-items keyboard cycling still pending. |
 | core/announceMovement.test.js | DEFER | pending | | aria-live announcements; a11y pass. |
 | core/axisInferring.test.js | PORT | partially done | [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts) | TCRS/PCRS/GCRS axis inference from `<map-input>` covered at OSMTILE via [src/core/crs.ts](src/core/crs.ts) + [src/core/inputBounds.ts](src/core/inputBounds.ts). Envelope shape (`topLeft.pcrs.horizontal`, `topLeft.gcrs.vertical`, `topLeft.tilematrix[z]`, `topLeft.tcrs[z]`) matches MapML.js field-for-field. Non-OSMTILE axis inputs + `<map-feature>` bbox contributions still deferred (blocked on proj4 + Phase D). |
 | core/debugMode.test.js | DEFER | pending | | Debug overlay feature. |
@@ -82,8 +82,8 @@ parity for the underlying behaviour.
 | core/layerContextMenu.test.js | PORT | partially done | [tests/layer-context-menu.spec.ts](tests/layer-context-menu.spec.ts) | 9 upstream tests. Covered: right-click shows layer menu, right-click on extent shows extent menu (precedence over layer), Z shortcut zooms to layer/extent, L shortcut copies outerHTML to clipboard, Escape closes, mouse-click parity with keyboard, right-click outside is a no-op. Pending: `<map-layer src="…">` "copy relative-src layer" (blocked on parser); per-extent Zoom-To fidelity from `<map-input>` bounds (blocked on CRS axis tables) — today `MapExtent.zoomTo()` falls back to the owning `<map-layer>`'s `<map-meta name="extent">`. |
 | core/layerContextMenuKeyboard.test.js | DEFER | pending | | Blocked on layer-control keyboard-nav (Shift+F10 to open the layer menu without a mouse right-click). |
 | core/linkTypes.test.js | PORT | pending | | HTML `_self`/`_blank`/`_top`/`_parent` link target handling. Phase D / `<map-a>`. |
-| core/mapContextMenu.test.js | PORT | partially done | [tests/context-menu.spec.ts](tests/context-menu.spec.ts) | 21 upstream tests. Covered by our 14 map-menu tests: open/close, labels, disabled-state, Back/Forward/Reload items, Toggle Controls (all three variants covered in one spec), Shift+F10 / ContextMenu key toggle, fullscreen label flip + fullscreen target. Pending: Copy submenu (Map / Extent / Location), Paste (map-feature / map-layer / geojson) — both listed as gaps in TODO.md. |
-| core/mapContextMenuKeyboard.test.js | DEFER | pending | | Deep menu keyboard-nav (Tab across items, C to open Copy submenu, etc.); waits for the Copy submenu port. |
+| core/mapContextMenu.test.js | PORT | partially done | [tests/context-menu.spec.ts](tests/context-menu.spec.ts) | 21 upstream tests. Covered by our 26 map-menu tests: open/close, labels, disabled-state, Back/Forward/Reload items, Toggle Controls, Shift+F10 / ContextMenu key toggle, fullscreen label flip + fullscreen target, Copy submenu (Map / Extent / Location + PCRS/GCRS CS switch), Paste of `<map-layer>` and `<map-feature>` snippets, plus the paste-then-not-disabled regression. Pending: GeoJSON paste (waits on `geojson2mapml` port), View Source. |
+| core/mapContextMenuKeyboard.test.js | PORT | partially done | [tests/context-menu.spec.ts](tests/context-menu.spec.ts) | Menu keyboard-nav: `C` opens Copy submenu with focus on first item, `ArrowLeft` returns to Copy parent, single-letter shortcuts (P / F / T / C) work whenever the menu is visible (matches MapML.js's `_mapMenuVisible` gate). Pending: Tab-across-items cycling that MapML.js implements. |
 | core/mapElement.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts), [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts) | "Default projection OSMTILE" + reload-to-initial + attribution role/aria-label covered. `<mapml-viewer>.extent` exposes the multi-CRS envelope (`topLeft`/`bottomRight` × `pcrs`/`gcrs`/`tcrs[]`/`tilematrix[]`, `zoom.minZoom`/`maxZoom`, `projection`) matching MapML.js. "Panned and zoomed initial extent" pending only because it uses CBMTILE (out of v1 scope). |
 | core/mapFeature.test.js | DEFER | pending | | `<map-feature>` interactivity. Phase D. |
 | core/mapSpan.test.js | DEFER | pending | | `<map-span>` annotated text. Phase D. |
@@ -208,7 +208,7 @@ parity for the underlying behaviour.
 | mapml-viewer/mapml-viewerHeightAndWidthAttributes.test.js | PORT | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | `width`/`height` attributes set host inline style and resize the map; numeric getter/setter reflects to attribute. |
 | mapml-viewer/mapml-viewerScale.test.js | PORT | pending | | Scale control output at various zooms. We install ScaleControl; pin the numeric output ranges. |
 | mapml-viewer/staticAttribute.test.js | DEFER | pending | | `static` attribute (server-rendered MapML). Behind the parser hardening. |
-| mapml-viewer/viewerContextMenu.test.js | PORT | partially done | [tests/context-menu.spec.ts](tests/context-menu.spec.ts) | Same upstream shape as `core/mapContextMenu.test.js` but scoped to `<mapml-viewer>`. Same coverage / same gaps (Copy submenu, Paste). |
+| mapml-viewer/viewerContextMenu.test.js | PORT | partially done | [tests/context-menu.spec.ts](tests/context-menu.spec.ts) | Same upstream shape as `core/mapContextMenu.test.js` but scoped to `<mapml-viewer>`. Same coverage / same gaps (GeoJSON paste, View Source). |
 
 ---
 
@@ -438,8 +438,11 @@ Recent slice that landed (extent derivation, MapML.js-parity envelope shape):
   smoke's `layer.extent` test updated to the envelope shape.
 
 After that small win, the next concentrated TDD push is either
-**Copy submenu + View Source + Paste** (map-level menu completion \u2014
-covers most of `mapContextMenu.test.js` and `viewerContextMenu.test.js`)
-or **proj4 + non-OSMTILE CRS tables** to unblock CBMTILE / APSTILE /
+**View Source + `<map-feature>` element port** (finishes the map-level
+menu: `cmViewSource` and closes the loop on GeoJSON paste via
+`geojson2mapml`, currently the only paste shape we log-and-ignore) or
+**proj4 + non-OSMTILE CRS tables** to unblock CBMTILE / APSTILE /
 WGS84 renderers. Most of what we need for OSMTILE already lives in
-[src/core/crs.ts](src/core/crs.ts).
+[src/core/crs.ts](src/core/crs.ts); the Copy submenu already routes
+its non-OSMTILE cases through MapML.js's own `(not implemented yet)`
+placeholder so string-diff tests stay green through the transition.

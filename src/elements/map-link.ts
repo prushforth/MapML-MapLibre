@@ -324,6 +324,15 @@ export class MapLink extends HTMLElement {
 
     this.#registeredId = id;
     extent.registerChildLayer(id);
+
+    // Now that this template is registered and would answer
+    // `isVisible()` truthfully, re-run the parent extent's disabled
+    // check. Matches MapML.js's `_enableLink()`, which finishes with
+    // `this.getLayerEl()._validateDisabled()` so the extent (and its
+    // owning layer) leave the transient `disabled` state they may
+    // have been placed in when the extent connected before its links
+    // had upgraded (a race common on paste / dynamic insertion).
+    extent.validateDisabled();
   }
 
   #teardown(): void {
@@ -331,7 +340,12 @@ export class MapLink extends HTMLElement {
     const id = this.#registeredId;
     this.#registeredId = undefined;
     this.viewer?.renderer.removeLayer(id);
-    this.parentExtent?.unregisterChildLayer(id);
+    const extent = this.parentExtent;
+    extent?.unregisterChildLayer(id);
+    // Mirror of the `#apply()` revalidation \u2014 removing the last
+    // visible template on an extent should flip it (and its owning
+    // layer) back to disabled without waiting for the next `moveend`.
+    extent?.validateDisabled();
   }
 
   /**

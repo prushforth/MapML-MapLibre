@@ -110,7 +110,7 @@ const EXPECTED = {
 
 const LANGUAGES = ['english', 'french', 'ukrainian'] as const;
 
-const MENU = '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu)';
+const MENU = '.mapml-contextmenu:not(.mapml-layer-menu):not(.mapml-extent-menu):not(.mapml-submenu)';
 
 async function rightClick(viewer: Locator): Promise<void> {
   await viewer.locator('canvas.maplibregl-canvas').click({ button: 'right' });
@@ -167,7 +167,16 @@ test.describe('locale — invariants and M globals', () => {
     });
 
     expect(shape.keys).toEqual(
-      ['locale', 'localeEn', 'localeFr', 'localeJa', 'localeSv', 'localeUk'].sort()
+      [
+        'defaultExtCoor',
+        'defaultLocCoor',
+        'locale',
+        'localeEn',
+        'localeFr',
+        'localeJa',
+        'localeSv',
+        'localeUk'
+      ].sort()
     );
     expect(shape.localeIsPlainObject).toBe(true);
     expect(shape.localeEnFrozen).toBe(true);
