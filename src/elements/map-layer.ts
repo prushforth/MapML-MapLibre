@@ -1,6 +1,5 @@
 import {
   formatPcrsExtent,
-  gcrsCornersToPcrsBounds,
   projectionMaxZoom,
   projectionPcrsBounds,
   unionPcrsBounds,
@@ -10,7 +9,7 @@ import {
 import {
   parseExtentMeta,
   parseZoomMeta,
-  type GcrsExtentMeta,
+  type ExtentMeta,
   type ZoomMeta
 } from '../core/mapMeta';
 import { MapExtent } from './map-extent';
@@ -96,19 +95,22 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
-   * Parsed `<map-meta name="extent">` content as a GCRS bbox + optional
+   * Parsed `<map-meta name="extent">` content as PCRS bounds (already
+   * reprojected from whichever CS the author used) plus an optional
    * pinned zoom, or `null` when no such direct-child meta exists.
    *
    * Looks only at *direct-child* `<map-meta>` of this layer, never the
-   * viewer's nor a `<map-extent>`'s. PCRS-flavoured content is reported
-   * as a warning and ignored — see `parseExtentMeta`.
+   * viewer's nor a `<map-extent>`'s. Reprojection uses the viewer's
+   * projection when the layer is attached; before connect (or when a
+   * projection isn't yet resolvable) the parser is called with a
+   * safe `OSMTILE` default.
    */
-  get extentMeta(): GcrsExtentMeta | null {
+  get extentMeta(): ExtentMeta | null {
     const m = this.querySelector(
       ':scope > map-meta[name="extent"]'
     ) as MapMeta | null;
     if (m === null) return null;
-    return parseExtentMeta(m.content);
+    return parseExtentMeta(m.content, this.viewer?.projection ?? 'OSMTILE');
   }
 
   /**
@@ -168,7 +170,7 @@ export class MapLayer extends HTMLElement {
     if (pcrs === null) {
       const em = this.extentMeta;
       if (em !== null) {
-        pcrs = gcrsCornersToPcrsBounds(em.southWest, em.northEast);
+        pcrs = em.bounds;
       } else {
         pcrs = projectionPcrsBounds(projection);
       }

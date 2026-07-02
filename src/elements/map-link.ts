@@ -1,6 +1,5 @@
 import {
   formatPcrsExtent,
-  gcrsCornersToPcrsBounds,
   pcrsBoundsOverlap,
   projectionMaxZoom,
   projectionPcrsBounds,
@@ -123,11 +122,11 @@ export class MapLink extends HTMLElement {
     if (pcrs === null) {
       const em = extent.extentMeta;
       if (em !== null) {
-        pcrs = gcrsCornersToPcrsBounds(em.southWest, em.northEast);
+        pcrs = em.bounds;
       } else {
         const lm = layer?.extentMeta ?? null;
         if (lm !== null) {
-          pcrs = gcrsCornersToPcrsBounds(lm.southWest, lm.northEast);
+          pcrs = lm.bounds;
         } else {
           pcrs = projectionPcrsBounds(projection);
         }

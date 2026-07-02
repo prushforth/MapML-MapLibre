@@ -380,14 +380,29 @@ Recent slice that landed (`<map-caption>` → `aria-label`):
 
 Remaining low-hanging:
 
-1. **PCRS `<map-meta name="extent">`** — currently warned + ignored;
-   trivial to add for OSMTILE now that
-   [src/core/crs.ts](src/core/crs.ts) has `osmtilePcrsToGcrs`. Extend
-   `parseExtentMeta` in [src/core/mapMeta.ts](src/core/mapMeta.ts) to
-   recognise the PCRS-flavoured keys and feed them through
-   `gcrsCornersToPcrsBounds` — or fold PCRS directly into
-   `GcrsExtentMeta` since the downstream `PcrsBounds` is what actually
-   flows into the envelope.
+*(none right now — the previous "PCRS `<map-meta name="extent">`" item
+was rolled into the unified CS-dispatch slice below.)*
+
+Recent slice that landed (`<map-meta name="extent">` CS-neutral parse):
+
+- **Unified `parseExtentMeta`** — [src/core/mapMeta.ts](src/core/mapMeta.ts)
+  now matches MapML.js's `Util.getBoundsFromMeta` field-for-field:
+  dispatches on the axis in the first `top-left-<axis>` /
+  `bottom-right-<axis>` key via {@link axisToCS} and returns PCRS
+  bounds regardless of whether the author wrote GCRS
+  (`longitude`/`latitude`), PCRS (`easting`/`northing`), TCRS (`x`/`y`),
+  or TILEMATRIX (`column`/`row`). `zoom=N` is required for
+  TCRS/TILEMATRIX (matches upstream's "zoom required for tile-level
+  CSes" invariant). Return type is now the CS-neutral
+  `{ bounds: PcrsBounds; zoom?: number }` \u2014 the previously public
+  `GcrsExtentMeta` (with `southWest`/`northEast`) is gone; consumers
+  (`<map-extent>` / `<map-layer>` / `<map-link>` / `<mapml-viewer>`)
+  now read `em.bounds` directly instead of routing through
+  `gcrsCornersToPcrsBounds`. 21 vitest tests in
+  [src/core/mapMeta.test.ts](src/core/mapMeta.test.ts) cover all four
+  CSes plus the "TCRS/TILEMATRIX without zoom returns null" invariant.
+  Smoke's "PCRS-flavoured meta is ignored" test flips to "PCRS is
+  honoured (upstream-parity CS dispatch)".
 
 Recent slice that landed (`<map-link>.extent`):
 

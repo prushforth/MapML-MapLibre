@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   isMapMetaName,
   parseExtentMeta,
   parseMetaContent,
   parseZoomMeta
 } from './mapMeta';
+import { osmtileGcrsToPcrs, osmtileTilematrixToPcrs, osmtileTcrsToPcrs } from './crs';
 
 describe('isMapMetaName', () => {
   it('accepts the four MapML-defined names', () => {
@@ -46,57 +47,120 @@ describe('parseMetaContent', () => {
 });
 
 describe('parseExtentMeta', () => {
-  it('parses a full GCRS extent into SW/NE corners', () => {
-    expect(
-      parseExtentMeta(
-        'top-left-longitude=-100,top-left-latitude=50,' +
-          'bottom-right-longitude=-50,bottom-right-latitude=20'
-      )
-    ).toEqual({
-      southWest: [-100, 20],
-      northEast: [-50, 50]
-    });
+  it('parses a GCRS extent into PCRS bounds', () => {
+    const out = parseExtentMeta(
+      'top-left-longitude=-100,top-left-latitude=50,' +
+        'bottom-right-longitude=-50,bottom-right-latitude=20',
+      'OSMTILE'
+    );
+    // Expected bounds derived through the same closed-form transform.
+    const [xTl, yTl] = osmtileGcrsToPcrs(-100, 50);
+    const [xBr, yBr] = osmtileGcrsToPcrs(-50, 20);
+    expect(out).not.toBeNull();
+    expect(out!.bounds.min[0]).toBeCloseTo(Math.min(xTl, xBr), 6);
+    expect(out!.bounds.min[1]).toBeCloseTo(Math.min(yTl, yBr), 6);
+    expect(out!.bounds.max[0]).toBeCloseTo(Math.max(xTl, xBr), 6);
+    expect(out!.bounds.max[1]).toBeCloseTo(Math.max(yTl, yBr), 6);
+    expect(out!.zoom).toBeUndefined();
   });
 
   it('captures an optional zoom', () => {
     const out = parseExtentMeta(
       'top-left-longitude=-100,top-left-latitude=50,' +
-        'bottom-right-longitude=-50,bottom-right-latitude=20,zoom=4'
+        'bottom-right-longitude=-50,bottom-right-latitude=20,zoom=4',
+      'OSMTILE'
     );
-    expect(out).toEqual({
-      southWest: [-100, 20],
-      northEast: [-50, 50],
-      zoom: 4
-    });
+    expect(out).not.toBeNull();
+    expect(out!.zoom).toBe(4);
   });
 
-  it('returns null when any required GCRS key is missing', () => {
+  it('parses a PCRS extent directly (no reprojection)', () => {
+    const out = parseExtentMeta(
+      'top-left-easting=-7786477,top-left-northing=7928344,' +
+        'bottom-right-easting=7148753,bottom-right-northing=-927808',
+      'OSMTILE'
+    );
+    expect(out).not.toBeNull();
+    // Author supplied top-left = north-west (min-x, max-y),
+    // bottom-right = south-east (max-x, min-y). The parser normalises.
+    expect(out!.bounds.min).toEqual([-7786477, -927808]);
+    expect(out!.bounds.max).toEqual([7148753, 7928344]);
+  });
+
+  it('parses a TILEMATRIX extent with a required zoom', () => {
+    const out = parseExtentMeta(
+      'top-left-column=1,top-left-row=1,' +
+        'bottom-right-column=3,bottom-right-row=3,zoom=2',
+      'OSMTILE'
+    );
+    expect(out).not.toBeNull();
+    // TILEMATRIX rows grow southward: top-left row 1 -> max y (PCRS),
+    // bottom-right row 3 -> min y.
+    const [xTl, yTop] = osmtileTilematrixToPcrs(1, 1, 2);
+    const [xBr, yBot] = osmtileTilematrixToPcrs(3, 3, 2);
+    expect(out!.bounds.min[0]).toBeCloseTo(Math.min(xTl, xBr), 6);
+    expect(out!.bounds.max[0]).toBeCloseTo(Math.max(xTl, xBr), 6);
+    expect(out!.bounds.min[1]).toBeCloseTo(Math.min(yTop, yBot), 6);
+    expect(out!.bounds.max[1]).toBeCloseTo(Math.max(yTop, yBot), 6);
+    expect(out!.zoom).toBe(2);
+  });
+
+  it('parses a TCRS extent with a required zoom', () => {
+    const out = parseExtentMeta(
+      'top-left-x=256,top-left-y=256,' +
+        'bottom-right-x=768,bottom-right-y=768,zoom=2',
+      'OSMTILE'
+    );
+    expect(out).not.toBeNull();
+    const [xTl, yTop] = osmtileTcrsToPcrs(256, 256, 2);
+    const [xBr, yBot] = osmtileTcrsToPcrs(768, 768, 2);
+    expect(out!.bounds.min[0]).toBeCloseTo(Math.min(xTl, xBr), 6);
+    expect(out!.bounds.max[0]).toBeCloseTo(Math.max(xTl, xBr), 6);
+    expect(out!.bounds.min[1]).toBeCloseTo(Math.min(yTop, yBot), 6);
+    expect(out!.bounds.max[1]).toBeCloseTo(Math.max(yTop, yBot), 6);
+  });
+
+  it('returns null when TCRS is supplied without a zoom', () => {
     expect(
-      parseExtentMeta('top-left-longitude=-100,top-left-latitude=50')
+      parseExtentMeta(
+        'top-left-x=256,top-left-y=256,' +
+          'bottom-right-x=768,bottom-right-y=768',
+        'OSMTILE'
+      )
     ).toBeNull();
   });
 
-  it('returns null and warns when only PCRS keys are supplied', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      expect(
-        parseExtentMeta(
-          'top-left-easting=-7786477,top-left-northing=-927808,' +
-            'bottom-right-easting=7148753,bottom-right-northing=7928344'
-        )
-      ).toBeNull();
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0]![0]).toMatch(/PCRS-flavoured/);
-    } finally {
-      warn.mockRestore();
-    }
+  it('returns null when TILEMATRIX is supplied without a zoom', () => {
+    expect(
+      parseExtentMeta(
+        'top-left-column=1,top-left-row=1,' +
+          'bottom-right-column=3,bottom-right-row=3',
+        'OSMTILE'
+      )
+    ).toBeNull();
+  });
+
+  it('returns null when a required corner key is missing', () => {
+    expect(
+      parseExtentMeta('top-left-longitude=-100,top-left-latitude=50', 'OSMTILE')
+    ).toBeNull();
   });
 
   it('returns null when any coordinate fails to parse as a number', () => {
     expect(
       parseExtentMeta(
         'top-left-longitude=-100,top-left-latitude=fifty,' +
-          'bottom-right-longitude=-50,bottom-right-latitude=20'
+          'bottom-right-longitude=-50,bottom-right-latitude=20',
+        'OSMTILE'
+      )
+    ).toBeNull();
+  });
+
+  it('returns null on unknown axis names', () => {
+    expect(
+      parseExtentMeta(
+        'top-left-frobnitz=1,bottom-right-frobnitz=2',
+        'OSMTILE'
       )
     ).toBeNull();
   });

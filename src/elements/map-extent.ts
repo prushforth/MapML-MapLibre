@@ -1,7 +1,6 @@
 import type { MapInputDef } from '../core/template';
 import {
   formatPcrsExtent,
-  gcrsCornersToPcrsBounds,
   projectionMaxZoom,
   projectionPcrsBounds,
   type PcrsBounds
@@ -10,7 +9,7 @@ import { inputsToPcrsBounds, inputsToZoomRange } from '../core/inputBounds';
 import {
   parseExtentMeta,
   parseZoomMeta,
-  type GcrsExtentMeta,
+  type ExtentMeta,
   type ZoomMeta
 } from '../core/mapMeta';
 import { isMapmlProjection, type MapmlProjection } from '../core/projection';
@@ -161,17 +160,18 @@ export class MapExtent extends HTMLElement {
   }
 
   /**
-   * Parsed direct-child `<map-meta name="extent">` as a GCRS bbox, or
-   * `null` when absent / PCRS-flavoured (see `parseExtentMeta`).
-   * Only *direct* children are inspected, so a meta nested deeper (e.g.
-   * inside a `<map-link>` sub-tree) does not leak up.
+   * Parsed direct-child `<map-meta name="extent">` as PCRS bounds
+   * (already reprojected from whichever CS the author wrote), or
+   * `null` when absent / malformed. Only *direct* children are
+   * inspected, so a meta nested deeper (e.g. inside a `<map-link>`
+   * sub-tree) does not leak up.
    */
-  get extentMeta(): GcrsExtentMeta | null {
+  get extentMeta(): ExtentMeta | null {
     const m = this.querySelector(
       ':scope > map-meta[name="extent"]'
     ) as MapMeta | null;
     if (m === null) return null;
-    return parseExtentMeta(m.content);
+    return parseExtentMeta(m.content, this.units);
   }
 
   /**
@@ -206,7 +206,7 @@ export class MapExtent extends HTMLElement {
     const inputPcrs = inputsToPcrsBounds(inputs, this.units);
     if (inputPcrs !== null) return inputPcrs;
     const em = this.extentMeta;
-    if (em !== null) return gcrsCornersToPcrsBounds(em.southWest, em.northEast);
+    if (em !== null) return em.bounds;
     return null;
   }
 
@@ -255,7 +255,7 @@ export class MapExtent extends HTMLElement {
     if (pcrs === null) {
       const lm = this.parentLayer?.extentMeta ?? null;
       if (lm !== null) {
-        pcrs = gcrsCornersToPcrsBounds(lm.southWest, lm.northEast);
+        pcrs = lm.bounds;
       } else {
         pcrs = projectionPcrsBounds(projection);
       }

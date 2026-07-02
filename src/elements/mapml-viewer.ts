@@ -4,10 +4,11 @@ import maplibreCss from 'maplibre-gl/dist/maplibre-gl.css?inline';
 import {
   formatPcrsExtent,
   gcrsCornersToPcrsBounds,
+  osmtilePcrsToGcrs,
   projectionMaxZoom,
   type MapmlExtent
 } from '../core/crs';
-import { parseExtentMeta, parseZoomMeta, type GcrsExtentMeta, type ZoomMeta } from '../core/mapMeta';
+import { parseExtentMeta, parseZoomMeta, type ExtentMeta, type ZoomMeta } from '../core/mapMeta';
 import { isMapmlProjection, isUnsupportedMapmlProjection, type MapmlProjection } from '../core/projection';
 import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
 import type { RendererInitOptions } from '../renderer/MapRenderer';
@@ -709,7 +710,15 @@ ${contextMenuCss}`;
     if (!hasExplicitView) {
       const extentMeta = this.#findViewerExtentMeta();
       if (extentMeta !== null) {
-        map.fitBounds([extentMeta.southWest, extentMeta.northEast], {
+        const [minLon, minLat] = osmtilePcrsToGcrs(
+          extentMeta.bounds.min[0],
+          extentMeta.bounds.min[1]
+        );
+        const [maxLon, maxLat] = osmtilePcrsToGcrs(
+          extentMeta.bounds.max[0],
+          extentMeta.bounds.max[1]
+        );
+        map.fitBounds([[minLon, minLat], [maxLon, maxLat]], {
           animate: false,
           padding: 0
         });
@@ -735,14 +744,16 @@ ${contextMenuCss}`;
   /**
    * Look up a direct-child `<map-meta name="extent">` of this viewer
    * (ignoring nested `<map-meta>` inside `<map-layer>`) and parse its
-   * content. Returns `null` when absent or not a GCRS-flavoured extent.
+   * content. Returns `null` when absent or malformed. Reprojection
+   * uses the viewer's own `projection`, so PCRS / TCRS / TILEMATRIX
+   * / GCRS extents are all accepted uniformly.
    */
-  #findViewerExtentMeta(): GcrsExtentMeta | null {
+  #findViewerExtentMeta(): ExtentMeta | null {
     const direct = this.querySelector(
       ':scope > map-meta[name="extent"]'
     ) as MapMeta | null;
     if (direct === null) return null;
-    return parseExtentMeta(direct.content);
+    return parseExtentMeta(direct.content, this.projection);
   }
 
   /**

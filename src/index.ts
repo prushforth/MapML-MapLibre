@@ -30,7 +30,7 @@ export type {
 export { MapLibreRenderer } from './renderer/MapLibreRenderer';
 export type { MapInputDef, TemplateEvaluationResult } from './core/template';
 export { evaluateTileTemplate } from './core/template';
-export type { GcrsExtentMeta, MapMetaName, ZoomMeta } from './core/mapMeta';
+export type { ExtentMeta, MapMetaName, ZoomMeta } from './core/mapMeta';
 export {
   MAP_META_NAMES,
   isMapMetaName,

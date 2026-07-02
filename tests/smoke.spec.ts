@@ -751,12 +751,11 @@ test.describe('<map-meta>', () => {
     expect(view.zoom).toBeLessThan(1);
   });
 
-  test('a PCRS-flavoured <map-meta name="extent"> is ignored with a console warning', async ({ page }) => {
-    const warnings: string[] = [];
-    page.on('console', (msg) => {
-      if (msg.type() === 'warning') warnings.push(msg.text());
-    });
-
+  test('a PCRS-flavoured <map-meta name="extent"> is honoured (upstream-parity CS dispatch)', async ({ page }) => {
+    // MapML.js's `Util.getBoundsFromMeta` dispatches on the axis in the
+    // first `top-left-<axis>` key and accepts GCRS / PCRS / TCRS /
+    // TILEMATRIX uniformly. This test asserts that PCRS-flavoured
+    // content is fit-to-bounds rather than warned-and-ignored.
     await page.goto('/demo/');
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
@@ -766,19 +765,46 @@ test.describe('<map-meta>', () => {
       v.setAttribute('controls', '');
       v.style.width = '500px';
       v.style.height = '400px';
+      // Roughly the OSMTILE projection extent in PCRS meters (±HALF_C).
+      // Author supplies top-left = NW (min-x, max-y) and
+      // bottom-right = SE (max-x, min-y); the parser normalises.
       v.innerHTML =
         '<map-meta name="extent" content="' +
-        'top-left-easting=-7786477,top-left-northing=-927808,' +
-        'bottom-right-easting=7148753,bottom-right-northing=7928344"></map-meta>';
+        'top-left-easting=-7786477,top-left-northing=7928344,' +
+        'bottom-right-easting=7148753,bottom-right-northing=-927808"></map-meta>';
       document.body.appendChild(v);
     });
 
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
-    await expect
-      .poll(() => warnings.find((w) => /PCRS-flavoured/.test(w)))
-      .toBeDefined();
+    // The viewer should have moved off the world-centred default view
+    // to fit the declared PCRS extent (roughly North-America-wide).
+    const view = await viewer.evaluate(
+      (el) =>
+        new Promise<{ lng: number; lat: number; zoom: number }>((resolve) => {
+          const v = el as unknown as {
+            whenReady(): Promise<void>;
+            renderer: {
+              map: {
+                getCenter(): { lng: number; lat: number };
+                getZoom(): number;
+              };
+            };
+          };
+          void v.whenReady().then(() => {
+            requestAnimationFrame(() => {
+              const c = v.renderer.map.getCenter();
+              resolve({ lng: c.lng, lat: c.lat, zoom: v.renderer.map.getZoom() });
+            });
+          });
+        })
+    );
+    // Fit-bounds of a wide PCRS extent at 500×400 px should still land
+    // at some positive zoom and non-zero centre. If the PCRS branch
+    // were still ignored, the viewer would sit at the [0,0,0] default.
+    expect(view.zoom).toBeGreaterThan(0);
+    expect(Math.abs(view.lat) + Math.abs(view.lng)).toBeGreaterThan(0);
   });
 
   test('viewer-level <map-meta name="zoom"> sets the renderer\'s min/max zoom bounds', async ({ page }) => {
