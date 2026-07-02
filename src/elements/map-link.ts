@@ -236,6 +236,13 @@ export class MapLink extends HTMLElement {
   }
 
   connectedCallback(): void {
+    // `data-moving` on an ancestor `<map-layer>` / `<map-extent>`
+    // signals that the parent is being re-parented as part of the
+    // layer-control drag-to-reorder shuffle. Skip apply so the
+    // renderer layer we already registered stays attached across the
+    // DOM move — matches MapML.js's `data-moving` contract in
+    // `src/map-link.js`.
+    if (this.closest('[data-moving]')) return;
     this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
     this.#owningExtent = this.closest('map-extent') as MapExtent | null;
     this.#connected = true;
@@ -243,6 +250,9 @@ export class MapLink extends HTMLElement {
   }
 
   disconnectedCallback(): void {
+    // See connectedCallback: skip teardown when this link is only
+    // being re-parented as part of a drag-to-reorder DOM shuffle.
+    if (this.closest('[data-moving]')) return;
     this.#connected = false;
     this.#teardown();
     this.#owningViewer = null;

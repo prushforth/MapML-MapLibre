@@ -25,10 +25,19 @@ Sources of truth:
 
 ### Remaining gaps (track here, no separate items)
 
-- **Drag-to-reorder** of fieldsets — the bulk of the original
-  `createLayerControl*` JS handles touch/mouse drag, swap, and z-index
-  shuffling of `<map-layer>` / `<map-extent>` elements. Not ported.
-  Smoke test asserts presence of the fieldsets but not reorder behaviour.
+- **Drag-to-reorder** — *done*. Both layers and sub-layers are draggable
+  from the toggle-label surface of their fieldset. The drop handler
+  rewrites `<map-layer>` / `<map-extent>` DOM order in the viewer's
+  light DOM (guarded by a `data-moving` attribute so connect/disconnect
+  callbacks no-op and renderer state survives the move) and re-stacks
+  the MapLibre layers via `renderer.moveLayer` so DOM order = z-order.
+  Shared helper: [src/controls/layerControlDrag.ts](src/controls/layerControlDrag.ts).
+  Viewer entry points: `MapmlViewer.applyLayerReorder(newOrder)` and
+  `MapmlViewer.applyExtentReorder(owningLayer, newOrder)`. Tests:
+  [tests/layer-reorder.spec.ts](tests/layer-reorder.spec.ts) (3 tests
+  covering both scopes plus a mouse-driven drag over the shadow DOM).
+  Reference: `../MapML.js/src/mapml/elementSupport/layers/createLayerControlForLayer.js`
+  and `../MapML.js/src/mapml/elementSupport/extents/createLayerControlForExtent.js`.
 - **`<map-link rel="style"|"self style">`** — `getAlternateStyles()` builds
   a radio-button group inside the settings panel. No `<map-style>` /
   alternate-style support yet.
@@ -76,9 +85,21 @@ Sources of truth:
 - **Context-menu integration** — shipped. The menu's Back / Forward /
   Reload items toggle in lockstep with the ReloadButton off
   `mapml:historychanged`.
-- **Projection changes** are stored in the entry but not yet acted on by
-  `reload()` (it only applies center + zoom). When projection-switch
-  support lands, `reload()` should also restore the projection.
+- **Projection changes are captured but not restored on reload** —
+  N/A while MapML-MapLibre only ships OSMTILE. The history entry
+  carries a `projection` field but there's nothing meaningful to
+  restore across a single-projection viewer. Revisit alongside
+  `rel="alternate"` projection negotiation (see the out-of-scope
+  section) — at that point `reload()` should restore projection along
+  with centre / zoom.
+- **`lat` / `lon` / `zoom` attributes don't reflect on `moveend`** —
+  MapML.js writes the current centre + zoom back to the viewer's
+  attributes after every `moveend` so the DOM is a live snapshot of
+  the map's state (useful for view-source, screenshots, and page
+  reloads). MapML-MapLibre reads the attributes at connect time but
+  never writes them. Add a `moveend` reflector on `<mapml-viewer>`;
+  guard against feedback loops via a `#writingViewAttrs` flag so
+  the attribute observer doesn't re-drive `jumpTo` on our own writes.
 - **Initial-view drift** — the captured initial entry is whatever the
   map's center/zoom is at the `load` event. If the page sets `lat`/`lon`/
   `zoom` *after* connect, the "initial" entry will be from before that
@@ -144,8 +165,8 @@ Sources of truth:
   entry point today; MapML.js also opens the layer menu via Shift+F10 on
   the layer fieldset. Small addition; wait for the layer-control
   keyboard-nav work.
-- **Reload restores projection** — same gap already listed under
-  ReloadButton; the menu's Reload item inherits it.
+- **Reload restores projection** — same "N/A while single-projection"
+  as under ReloadButton; the menu's Reload item inherits it.
 
 
 ## `controlslist` / `controlsList`  *(done; gaps below)*

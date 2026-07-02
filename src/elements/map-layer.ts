@@ -17,6 +17,7 @@ import { MapExtent } from './map-extent';
 import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
+import { installDragToReorder } from '../controls/layerControlDrag';
 import type { Locale } from '../i18n/locale';
 
 /**
@@ -246,6 +247,25 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
+   * Iterate every renderer layer id owned by this `<map-layer>`, in
+   * DOM order: extents first (each contributing its
+   * {@link MapExtent.childLayerIds}), then any direct-child ids. Used
+   * by {@link MapmlViewer.applyLayerReorder} to re-stack MapLibre
+   * layers after a drag-to-reorder.
+   */
+  *renderedLayerIds(): IterableIterator<string> {
+    for (const ext of this.#extents()) {
+      // The MapExtent typed-index cast below matches how #extents()
+      // yields upstream — `childLayerIds` is defined on the same
+      // element even though it's not on the structural interface.
+      const ids = (ext as unknown as { childLayerIds(): Iterable<string> })
+        .childLayerIds();
+      for (const id of ids) yield id;
+    }
+    for (const id of this.#directChildIds) yield id;
+  }
+
+  /**
    * Pan + zoom the viewer to this layer's extent.
    *
    * Reads the layer's own {@link MapLayer.extent} envelope, calls
@@ -291,6 +311,13 @@ export class MapLayer extends HTMLElement {
   }
 
   connectedCallback(): void {
+    // `data-moving` on this element (or any ancestor, though for
+    // <map-layer> only self ever carries it) signals that the parent
+    // is being re-parented by the layer-control drag-to-reorder
+    // machinery. Skip register/validate churn so the underlying
+    // renderer layers stay attached across the DOM move — matches the
+    // MapML.js `data-moving` contract in `src/layer.js`.
+    if (this.hasAttribute('data-moving')) return;
     this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
     this.#owningViewer?.registerLayer(this);
     // Extents that upgraded before this layer already called
@@ -301,6 +328,9 @@ export class MapLayer extends HTMLElement {
   }
 
   disconnectedCallback(): void {
+    // See connectedCallback: skip unregister when the layer is only
+    // being re-parented as part of a drag-to-reorder DOM shuffle.
+    if (this.hasAttribute('data-moving')) return;
     this.#owningViewer?.unregisterLayer(this);
     this.#owningViewer = null;
   }
@@ -540,6 +570,31 @@ export class MapLayer extends HTMLElement {
       opacitySlider.setAttribute('aria-disabled', 'true');
       toggleLabel.style.fontStyle = 'italic';
       opacitySummary.style.fontStyle = 'italic';
+    }
+
+    // Wire drag-to-reorder. The fieldset carries a back-reference to
+    // its `<map-layer>` so the drop callback can translate the new
+    // fieldset order into the corresponding `<map-layer>` DOM order.
+    // Ports the pointer/touch handler from MapML.js's
+    // `createLayerControlForLayer.js`.
+    (fieldset as HTMLFieldSetElement & { _mapLayer?: MapLayer })._mapLayer = this;
+    const viewer = this.viewer;
+    const hitTestRoot = viewer?.shadowRoot as ShadowRoot | null;
+    if (viewer && hitTestRoot) {
+      installDragToReorder({
+        fieldset,
+        hitTestRoot,
+        siblingSelector: 'fieldset.mapml-layer-item',
+        onDrop: (newOrder) => {
+          const orderedLayers: MapLayer[] = [];
+          for (const fs of newOrder) {
+            const l = (fs as HTMLFieldSetElement & { _mapLayer?: MapLayer })
+              ._mapLayer;
+            if (l) orderedLayers.push(l);
+          }
+          viewer.applyLayerReorder(orderedLayers);
+        }
+      });
     }
 
     return fieldset;

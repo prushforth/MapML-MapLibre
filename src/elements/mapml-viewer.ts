@@ -24,6 +24,7 @@ import { MapmlGeolocateControl } from '../controls/MapmlGeolocateControl';
 import { MapmlScaleControl } from '../controls/MapmlScaleControl';
 import { type Locale, getViewerLocale } from '../i18n/locale';
 import type { MapLayer } from './map-layer';
+import type { MapExtent } from './map-extent';
 import type { MapMeta } from './map-meta';
 import type { MapCaption } from './map-caption';
 
@@ -559,6 +560,83 @@ ${contextMenuCss}`;
     queueMicrotask(() => {
       this.#layersChangedScheduled = false;
       this.dispatchEvent(new CustomEvent('mapml:layerschanged'));
+    });
+  }
+
+  /**
+   * Commit a `<map-layer>` reorder produced by drag-to-reorder in the
+   * layer control. `newOrder` is the intended final DOM order (top of
+   * the visible stack last, matching MapML.js's z-index convention).
+   *
+   * Behaviour, ported from MapML.js's mouse/touch drop handler in
+   * `createLayerControlForLayer.js`:
+   *   1. Each `<map-layer>` in the new order is re-appended to the
+   *      viewer, tagged with `data-moving` first so its connect/
+   *      disconnect callbacks (and its extents' and links') no-op —
+   *      the renderer layers survive the DOM move intact.
+   *   2. The viewer's cached `#layers` array is resorted by document
+   *      position.
+   *   3. Renderer layers owned by each `<map-layer>` are moved to the
+   *      top of the MapLibre stack in the new DOM order. Because
+   *      `moveLayer(id)` (no `beforeId`) inserts at the top, iterating
+   *      DOM-bottom-to-top leaves the last-moved on top.
+   *   4. `mapml:layerschanged` is dispatched so the layer control
+   *      (and anyone else observing) rebuilds against the new order.
+   */
+  applyLayerReorder(newOrder: readonly MapLayer[]): void {
+    if (newOrder.length === 0) return;
+    // Move each layer to end-of-viewer in the intended order. Because
+    // `appendChild` on an already-parented node moves rather than
+    // duplicates, the final result is that light-DOM order matches
+    // `newOrder`.
+    for (const layer of newOrder) {
+      layer.setAttribute('data-moving', '');
+      this.appendChild(layer);
+      layer.removeAttribute('data-moving');
+    }
+    // The cached `#layers` array wasn't touched by register/unregister
+    // during the move; resort it from the fresh DOM order.
+    this.#resortLayers();
+    // Restack renderer layers to match DOM order (bottom → top).
+    for (const layer of newOrder) {
+      for (const id of layer.renderedLayerIds()) {
+        this.#renderer.moveLayer(id);
+      }
+    }
+    this.notifyLayersChanged();
+  }
+
+  /**
+   * Commit a `<map-extent>` reorder within `owningLayer`. Same
+   * mechanics as {@link applyLayerReorder} but scoped to the extents
+   * of a single parent `<map-layer>`. Ports the drop handler from
+   * MapML.js's `createLayerControlForExtent.js`.
+   */
+  applyExtentReorder(owningLayer: MapLayer, newOrder: readonly MapExtent[]): void {
+    if (newOrder.length === 0) return;
+    for (const extent of newOrder) {
+      extent.setAttribute('data-moving', '');
+      owningLayer.appendChild(extent);
+      extent.removeAttribute('data-moving');
+    }
+    // Restack renderer layers so extents' children move as a group
+    // relative to sibling extents of the same layer. We restack every
+    // layer to keep the invariant simple.
+    for (const layer of this.#layers) {
+      for (const id of layer.renderedLayerIds()) {
+        this.#renderer.moveLayer(id);
+      }
+    }
+    this.notifyLayersChanged();
+  }
+
+  /** Resort `#layers` by document position, without mutating membership. */
+  #resortLayers(): void {
+    this.#layers.sort((a, b) => {
+      const pos = a.compareDocumentPosition(b);
+      if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+      if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+      return 0;
     });
   }
 

@@ -296,7 +296,10 @@ button.mapml-button:disabled,
   padding-inline-start: 1.6rem;
 }
 
-/* Drag-reorder visual cue (drag behaviour itself not yet ported) */
+/* Drag-reorder visual cue: while the user is dragging a layer or
+ * extent fieldset, the parent container gets mapml-draggable so
+ * every child (and its descendants) shows the row-resize cursor.
+ * Matches MapML.js's mapml.css rule of the same name. */
 .mapml-draggable,
 .mapml-draggable * {
   cursor: row-resize;

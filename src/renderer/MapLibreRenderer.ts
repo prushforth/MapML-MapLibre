@@ -129,6 +129,19 @@ export class MapLibreRenderer implements MapRenderer {
     }
   }
 
+  moveLayer(id: string, beforeId?: string): void {
+    const map = this.#map;
+    if (!map || !map.getLayer(id)) return;
+    // MapLibre's own `moveLayer(id)` (without `beforeId`) places the
+    // layer at the top of the stack; with `beforeId` it inserts before
+    // that layer, matching the JSDoc on the interface.
+    if (beforeId !== undefined && !map.getLayer(beforeId)) {
+      map.moveLayer(id);
+      return;
+    }
+    map.moveLayer(id, beforeId);
+  }
+
   setLayerVisibility(id: string, visible: boolean): void {
     const map = this.#map;
     if (!map || !map.getLayer(id)) return;

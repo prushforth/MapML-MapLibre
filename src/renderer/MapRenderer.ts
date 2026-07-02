@@ -62,6 +62,14 @@ export interface MapRenderer {
 
   addRasterTileLayer(options: RasterTileLayerOptions): void;
   removeLayer(id: string): void;
+  /**
+   * Move the layer with `id` so it renders above the layer with
+   * `beforeId`, or to the top of the stack when `beforeId` is omitted.
+   * No-op when `id` isn't registered. Used to keep the renderer's z-order
+   * in sync with `<map-layer>` / `<map-extent>` DOM order after
+   * drag-to-reorder in the layer control.
+   */
+  moveLayer(id: string, beforeId?: string): void;
   setLayerVisibility(id: string, visible: boolean): void;
   /** Opacity in [0..1]. For raster layers this maps to `raster-opacity`. */
   setLayerOpacity(id: string, opacity: number): void;

@@ -19,6 +19,7 @@ import type { LayerExtent, MapLayer } from './map-layer';
 import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
+import { installDragToReorder } from '../controls/layerControlDrag';
 import type { Locale } from '../i18n/locale';
 
 /**
@@ -283,6 +284,18 @@ export class MapExtent extends HTMLElement {
     return this.#childLayerIds.size;
   }
 
+  /**
+   * Iterate the renderer layer ids owned by this extent. Order is the
+   * order in which `<map-link rel="tile">` children registered
+   * themselves, i.e. approximately DOM order (with async apply()
+   * making no guarantees for the truly race-y cases). Consumed by
+   * {@link MapmlViewer.applyLayerReorder} to re-stack MapLibre layers
+   * after a drag-to-reorder.
+   */
+  *childLayerIds(): IterableIterator<string> {
+    for (const id of this.#childLayerIds) yield id;
+  }
+
   /** Force renderer visibility of this extent's child layers to match `effectivelyVisible`. */
   refreshVisibility(): void {
     const renderer = this.viewer?.renderer;
@@ -339,6 +352,12 @@ export class MapExtent extends HTMLElement {
   }
 
   connectedCallback(): void {
+    // `data-moving` on this element (or an ancestor `<map-layer>`)
+    // signals a drag-to-reorder DOM shuffle: skip the register-and-
+    // validate work so the extent's renderer child layers stay
+    // attached across the DOM move. Matches MapML.js's `data-moving`
+    // contract in `src/map-extent.js`.
+    if (this.closest('[data-moving]')) return;
     this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
     this.#owningLayer = this.closest('map-layer') as MapLayer | null;
     // Compute the projection-mismatch disabled state now that we have
@@ -349,6 +368,13 @@ export class MapExtent extends HTMLElement {
   }
 
   disconnectedCallback(): void {
+    // On drag-to-reorder we set `data-moving` on the element we're
+    // about to move; when a `<map-layer>` is the moved element this
+    // extent's ancestor still carries it, so a `closest` walk finds
+    // it. When *this* extent is the one being dragged, `data-moving`
+    // is on self. Either way, skip teardown so renderer state
+    // survives the DOM move.
+    if (this.closest('[data-moving]') || this.hasAttribute('data-moving')) return;
     // Snapshot the layer we were attached to before we clear it, so
     // the removal can trigger a re-tally on the (still-connected)
     // layer's remaining extents. Without this, removing the last
@@ -616,6 +642,31 @@ export class MapExtent extends HTMLElement {
       opacitySlider.setAttribute('aria-disabled', 'true');
       toggleLabel.style.fontStyle = 'italic';
       opacitySummary.style.fontStyle = 'italic';
+    }
+
+    // Wire drag-to-reorder for sub-layers within their parent layer's
+    // grouped-extents fieldset. Only extents sharing the same parent
+    // `<map-layer>` can swap places. Ports the pointer/touch handler
+    // from MapML.js's `createLayerControlForExtent.js`.
+    (fieldset as HTMLFieldSetElement & { _mapExtent?: MapExtent })._mapExtent = this;
+    const viewer = this.viewer;
+    const owningLayer = this.parentLayer;
+    const hitTestRoot = viewer?.shadowRoot as ShadowRoot | null;
+    if (viewer && owningLayer && hitTestRoot) {
+      installDragToReorder({
+        fieldset,
+        hitTestRoot,
+        siblingSelector: 'fieldset.mapml-layer-extent',
+        onDrop: (newOrder) => {
+          const orderedExtents: MapExtent[] = [];
+          for (const fs of newOrder) {
+            const e = (fs as HTMLFieldSetElement & { _mapExtent?: MapExtent })
+              ._mapExtent;
+            if (e) orderedExtents.push(e);
+          }
+          viewer.applyExtentReorder(owningLayer, orderedExtents);
+        }
+      });
     }
 
     return fieldset;
