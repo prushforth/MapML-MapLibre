@@ -16,6 +16,18 @@ const EMPTY_STYLE = {
 export class MapLibreRenderer implements MapRenderer {
   #map: MapLibreMap | undefined;
   #ready: Promise<void> | undefined;
+  /**
+   * Shared popup for `<map-featurecaption>` hover / focus tooltips.
+   * One popup is reused across every composite feature layer — MapML.js
+   * gets the same shape from Leaflet's per-geometry
+   * `bindTooltip(title, { interactive: true, sticky: true })` in
+   * `MapFeatureLayer._geometryToLayer`, which lazily mounts one
+   * tooltip element per feature. We collapse to a single instance
+   * here because MapLibre's event model is layer-scoped, not
+   * feature-scoped, and a single hover surface is all we ever
+   * expose to the user at a time.
+   */
+  #featurePopup: maplibregl.Popup | undefined;
 
   init({ container, projection, center, zoom, minZoom, maxZoom, controls, locale }: RendererInitOptions): void {
     const opts: maplibregl.MapOptions = {
@@ -70,6 +82,8 @@ export class MapLibreRenderer implements MapRenderer {
   }
 
   destroy(): void {
+    this.#featurePopup?.remove();
+    this.#featurePopup = undefined;
     this.#map?.remove();
     this.#map = undefined;
     this.#ready = undefined;
@@ -146,27 +160,33 @@ export class MapLibreRenderer implements MapRenderer {
         id: fill,
         source: id,
         type: 'fill',
-        filter: ['==', ['geometry-type'], 'Polygon'],
+        filter: featureZoomFilter(['==', ['geometry-type'], 'Polygon']),
         paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.2 },
         layout: visLayout
       });
+      this.#bindFeatureHoverHandlers(fill);
     }
     if (!map.getLayer(line)) {
       map.addLayer({
         id: line,
         source: id,
         type: 'line',
-        filter: ['in', ['geometry-type'], ['literal', ['LineString', 'Polygon']]],
+        filter: featureZoomFilter([
+          'in',
+          ['geometry-type'],
+          ['literal', ['LineString', 'Polygon']]
+        ]),
         paint: { 'line-color': '#3388ff', 'line-width': 3, 'line-opacity': 1 },
         layout: { ...visLayout, 'line-join': 'round', 'line-cap': 'round' }
       });
+      this.#bindFeatureHoverHandlers(line);
     }
     if (!map.getLayer(circle)) {
       map.addLayer({
         id: circle,
         source: id,
         type: 'circle',
-        filter: ['==', ['geometry-type'], 'Point'],
+        filter: featureZoomFilter(['==', ['geometry-type'], 'Point']),
         paint: {
           'circle-color': '#3388ff',
           'circle-radius': 5,
@@ -175,6 +195,7 @@ export class MapLibreRenderer implements MapRenderer {
         },
         layout: visLayout
       });
+      this.#bindFeatureHoverHandlers(circle);
     }
   }
 
@@ -188,6 +209,7 @@ export class MapLibreRenderer implements MapRenderer {
     let removedComposite = false;
     for (const sub of [fill, line, circle]) {
       if (map.getLayer(sub)) {
+        this.#unbindFeatureHoverHandlers(sub);
         map.removeLayer(sub);
         removedComposite = true;
       }
@@ -197,6 +219,12 @@ export class MapLibreRenderer implements MapRenderer {
     }
     if (map.getSource(id)) {
       map.removeSource(id);
+    }
+    // Nothing sub-layered survives to fire mouseleave — retract the
+    // caption popup so it doesn't linger over an empty map when the
+    // last hovered composite goes away.
+    if (!map.getStyle().layers.some((l) => /:(fill|line|circle)$/.test(l.id))) {
+      this.#featurePopup?.remove();
     }
   }
 
@@ -270,6 +298,134 @@ export class MapLibreRenderer implements MapRenderer {
     return [fill, line, circle].filter((sub) => map.getLayer(sub));
   }
 
+  /**
+   * Attach the reusable caption-tooltip handlers to a freshly-created
+   * feature sub-layer. Called once per sub-layer at creation time in
+   * `addOrUpdateFeatureCollection` — MapLibre re-fires `mouseenter` /
+   * `mousemove` / `mouseleave` per layer even when the underlying
+   * feature is the same, so a single set of handlers works across
+   * fill / line / circle without deduplication.
+   */
+  #bindFeatureHoverHandlers(sub: string): void {
+    const map = this.#map;
+    if (!map) return;
+    map.on('mouseenter', sub, this.#onFeatureEnter);
+    map.on('mousemove', sub, this.#onFeatureMove);
+    map.on('mouseleave', sub, this.#onFeatureLeave);
+  }
+
+  /**
+   * Detach the caption-tooltip handlers before dropping a sub-layer.
+   * MapLibre keys listeners by (event, layerId, handler); calling
+   * `off` with the same triple removes exactly the binding we set in
+   * {@link #bindFeatureHoverHandlers}.
+   */
+  #unbindFeatureHoverHandlers(sub: string): void {
+    const map = this.#map;
+    if (!map) return;
+    map.off('mouseenter', sub, this.#onFeatureEnter);
+    map.off('mousemove', sub, this.#onFeatureMove);
+    map.off('mouseleave', sub, this.#onFeatureLeave);
+  }
+
+  #onFeatureEnter = (e: maplibregl.MapLayerMouseEvent): void => {
+    const map = this.#map;
+    if (!map) return;
+    map.getCanvas().style.cursor = 'pointer';
+    // Defer to the shared painter-order pick so the topmost feature
+    // wins when concentric layers overlap (e.g. a point on top of a
+    // polygon fill — MapLibre fires `mouseenter` per layer with no
+    // ordering guarantee, so we can't just use `e.features[0]`).
+    this.#updateFeaturePopupFromCursor(e);
+  };
+
+  #onFeatureMove = (e: maplibregl.MapLayerMouseEvent): void => {
+    this.#updateFeaturePopupFromCursor(e);
+  };
+
+  #onFeatureLeave = (e: maplibregl.MapLayerMouseEvent): void => {
+    const map = this.#map;
+    if (!map) return;
+    // The pointer may still be inside a lower-stacked feature layer
+    // (e.g. leaving a Point but still hovering the underlying Polygon
+    // fill). Re-query and keep the popup up on that feature's caption
+    // rather than blindly retracting.
+    const picked = this.#pickTopFeatureAtCursor(e);
+    if (picked !== null) {
+      this.#featurePopup?.setLngLat(e.lngLat).setText(picked);
+      return;
+    }
+    map.getCanvas().style.cursor = '';
+    this.#featurePopup?.remove();
+  };
+
+  /**
+   * Update (or open) the feature-caption popup with whatever the
+   * topmost captioned feature under the cursor is. No-op when nothing
+   * under the cursor carries a caption — MapLibre's own mouseleave
+   * will retract the popup once the pointer clears every feature
+   * layer.
+   */
+  #updateFeaturePopupFromCursor(e: maplibregl.MapLayerMouseEvent): void {
+    const map = this.#map;
+    if (!map) return;
+    const caption = this.#pickTopFeatureAtCursor(e);
+    if (caption === null) return;
+    this.#ensureFeaturePopup().setLngLat(e.lngLat).setText(caption).addTo(map);
+  }
+
+  /**
+   * Query every registered feature sub-layer at the cursor and return
+   * the topmost feature's caption. Preference order is
+   * point (circle) → linestring (line) → polygon (fill), matching
+   * MapML.js's Leaflet behaviour where marker DOM sits above vector
+   * SVG and so wins the tooltip race even when a background polygon
+   * covers the same pixel. Within each geometry role, painter order
+   * still applies (later-added layer on top). Returns `null` when
+   * nothing under the cursor carries a caption.
+   */
+  #pickTopFeatureAtCursor(e: maplibregl.MapLayerMouseEvent): string | null {
+    const map = this.#map;
+    if (!map) return null;
+    // Bucket sub-layers by geometry role so the query pass can walk
+    // circles first, then lines, then fills — a small hit target
+    // should never be masked by a large polygon underneath it.
+    const roles: { circle: string[]; line: string[]; fill: string[] } = {
+      circle: [],
+      line: [],
+      fill: []
+    };
+    for (const l of map.getStyle().layers) {
+      const m = /:(fill|line|circle)$/.exec(l.id);
+      if (!m) continue;
+      roles[m[1] as 'fill' | 'line' | 'circle'].push(l.id);
+    }
+    for (const bucket of [roles.circle, roles.line, roles.fill]) {
+      if (bucket.length === 0) continue;
+      const hits = map.queryRenderedFeatures(e.point, { layers: bucket });
+      for (const hit of hits) {
+        const caption = hit.properties?.caption;
+        if (typeof caption === 'string' && caption !== '') return caption;
+      }
+    }
+    return null;
+  }
+
+  #ensureFeaturePopup(): maplibregl.Popup {
+    if (!this.#featurePopup) {
+      this.#featurePopup = new maplibregl.Popup({
+        closeButton: false,
+        closeOnClick: false,
+        className: 'mapml-feature-caption-popup',
+        // Nudge the anchor up a hair so a point's tooltip doesn't
+        // sit directly on the cursor and steal `mouseleave`. Matches
+        // Leaflet's default tooltip offset for the top anchor.
+        offset: 8
+      });
+    }
+    return this.#featurePopup;
+  }
+
   /** Escape hatch for early development; will be replaced by typed APIs. */
   get map(): MapLibreMap | undefined {
     return this.#map;
@@ -295,4 +451,26 @@ function featureSubLayerIds(id: string): { fill: string; line: string; circle: s
     line: `${id}:line`,
     circle: `${id}:circle`
   };
+}
+
+/**
+ * Wrap a geometry-role filter with per-feature zoom gating. Each
+ * `<map-feature>` bakes its resolved `min` / `max` (from the element's
+ * attributes, its `<map-layer>`'s `<map-meta name="zoom">`, or the
+ * projection defaults) into its GeoJSON `properties`, so a data-driven
+ * filter reproduces MapML.js's per-feature `_checkRender` gate. MapLibre
+ * re-evaluates filters that reference `["zoom"]` at every integer zoom
+ * crossing, matching Leaflet's `_validateRendering` cadence for
+ * user-visible pop-in / pop-out. The bare `["zoom"]` must be the first
+ * argument of its comparison (MapLibre inherits Mapbox's restriction).
+ */
+function featureZoomFilter(
+  geomFilter: maplibregl.ExpressionSpecification
+): maplibregl.ExpressionSpecification {
+  return [
+    'all',
+    geomFilter,
+    ['>=', ['zoom'], ['get', 'min']],
+    ['<=', ['zoom'], ['get', 'max']]
+  ];
 }

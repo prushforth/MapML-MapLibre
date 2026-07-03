@@ -86,6 +86,31 @@
           </map-geometry>
         </map-feature>
       </map-layer>
+      <!--
+        Zoom-gated features. Both point features live at Halifax
+        (-63.6 44.6) but only render inside their declared zoom
+        window — the first at 0..3, the second at 5..7 — so a test
+        can drive the map between zoom levels and observe MapLibre's
+        data-driven filter kicking in / out.
+      -->
+      <map-layer label="Features (zoom-gated)" checked>
+        <map-feature min="0" max="3">
+          <map-featurecaption>Halifax (low zoom)</map-featurecaption>
+          <map-geometry cs="gcrs">
+            <map-point>
+              <map-coordinates>-63.6 44.6</map-coordinates>
+            </map-point>
+          </map-geometry>
+        </map-feature>
+        <map-feature min="5" max="7">
+          <map-featurecaption>Halifax (mid zoom)</map-featurecaption>
+          <map-geometry cs="gcrs">
+            <map-point>
+              <map-coordinates>-63.6 44.6</map-coordinates>
+            </map-point>
+          </map-geometry>
+        </map-feature>
+      </map-layer>
     </mapml-viewer>
   </body>
 </html>

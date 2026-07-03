@@ -33,11 +33,13 @@ import type { MapmlViewer } from './mapml-viewer';
  *
  * v1 slice — inline features under `<map-layer>` only. Not yet
  * supported: `<map-feature>` under `<map-link rel="features">` (remote
- * / templated feature docs), `<map-properties>` popups, focus-proxy
- * a11y overlay, and per-feature `min` / `max` zoom filtering at the
- * renderer level (attribute is parsed and available via the getters
- * but doesn't yet gate rendering — the layer's own zoom range
- * still applies).
+ * / templated feature docs), `<map-properties>` popups, and the
+ * focus-proxy a11y overlay. Per-feature `min` / `max` zoom filtering
+ * *is* live: each feature's resolved range is baked into its GeoJSON
+ * `properties` and gated by a data-driven filter on the renderer's
+ * fill/line/circle sub-layers (see `featureZoomFilter` in
+ * `../renderer/MapLibreRenderer.ts`), matching MapML.js's
+ * per-feature `_checkRender` gate.
  */
 export class MapFeature extends HTMLElement {
   static readonly observedAttributes = ['zoom', 'min', 'max'] as const;
