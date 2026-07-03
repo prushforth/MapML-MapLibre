@@ -140,12 +140,25 @@ export class MapExtent extends HTMLElement {
     }
   }
 
-  /** Visibility considering both this extent and its owning layer. */
-  get effectivelyVisible(): boolean {
+  /**
+   * True when this extent's registered renderer layers should be
+   * painted — i.e. the extent is `checked`, not `disabled`, and its
+   * owning `<map-layer>` is `checked`. The `hidden` attribute is
+   * deliberately **not** consulted (per the MapML spec, `hidden`
+   * hides the extent from the layer control but does not affect
+   * rendering).
+   *
+   * NOTE: distinct from MapML.js's `isVisible()` — which asks
+   * whether the extent's *bounds* and *zoom* intersect the current
+   * map view. `<map-link>.isVisible()` in this port carries that
+   * viewport-intersection semantic; `renders` is purely about the
+   * `checked` / `disabled` on/off state driving the renderer.
+   */
+  get renders(): boolean {
     if (this.disabled) return false;
     const layer = this.parentLayer;
-    const layerOn = layer ? layer.checked && !layer.hasAttribute('hidden') : true;
-    return layerOn && this.checked && !this.hasAttribute('hidden');
+    const layerOn = layer ? layer.checked : true;
+    return layerOn && this.checked;
   }
 
   /** Snapshot of all direct `<map-input>` children as plain definitions. */
@@ -296,11 +309,11 @@ export class MapExtent extends HTMLElement {
     for (const id of this.#childLayerIds) yield id;
   }
 
-  /** Force renderer visibility of this extent's child layers to match `effectivelyVisible`. */
+  /** Force renderer visibility of this extent's child layers to match {@link MapExtent.renders}. */
   refreshVisibility(): void {
     const renderer = this.viewer?.renderer;
     if (!renderer) return;
-    const visible = this.effectivelyVisible;
+    const visible = this.renders;
     for (const id of this.#childLayerIds) {
       renderer.setLayerVisibility(id, visible);
     }
@@ -401,9 +414,12 @@ export class MapExtent extends HTMLElement {
       // settings panel is already in the right state from the click.
       // See the equivalent comment in MapLayer.attributeChangedCallback.
     } else if (name === 'hidden') {
-      this.refreshVisibility();
-      // `hidden` controls whether this extent appears in the settings
-      // panel at all, so a rebuild is required (unlike `checked`).
+      // `hidden` controls only whether this extent appears in the
+      // settings panel — it must NOT gate rendering. Per the MapML
+      // spec (map-extent-markup / map-layer-markup skills), "the
+      // layer is rendered or not depending on the `checked` attribute
+      // state" regardless of `hidden`. So we rebuild the control but
+      // deliberately skip `refreshVisibility()`.
       this.viewer?.notifyLayersChanged();
     } else if (name === 'label') {
       this.viewer?.notifyLayersChanged();

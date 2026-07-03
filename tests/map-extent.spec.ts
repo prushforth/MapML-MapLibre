@@ -55,15 +55,17 @@ async function waitForRasterLayerCount(page: Page, count: number): Promise<void>
 }
 
 test.describe('map-extent', () => {
-  test('initial state: visible/hidden extents map to MapLibre visibility', async ({ page }) => {
+  test('initial state: all checked extents render regardless of `hidden`', async ({ page }) => {
     await page.goto(FIXTURE);
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
 
+    // Per the MapML spec, `hidden` on `<map-extent>` hides the item
+    // from the layer control but does NOT affect rendering \u2014 all
+    // three tile layers are `checked` so all three should render.
     const snap = await rasterLayers(page);
     expect(snap).toHaveLength(3);
-    expect(snap.filter((l) => l.visibility === 'visible')).toHaveLength(2);
-    expect(snap.filter((l) => l.visibility === 'none')).toHaveLength(1);
+    expect(snap.filter((l) => l.visibility === 'visible')).toHaveLength(3);
   });
 
   test('extent.checked = false hides its renderer layer; reverting restores it', async ({ page }) => {
@@ -73,7 +75,7 @@ test.describe('map-extent', () => {
 
     expect(
       (await rasterLayers(page)).filter((l) => l.visibility === 'visible')
-    ).toHaveLength(2);
+    ).toHaveLength(3);
 
     await page.evaluate(() => {
       const ext = document.querySelector(
@@ -83,7 +85,7 @@ test.describe('map-extent', () => {
     });
     expect(
       (await rasterLayers(page)).filter((l) => l.visibility === 'visible')
-    ).toHaveLength(1);
+    ).toHaveLength(2);
 
     await page.evaluate(() => {
       const ext = document.querySelector(
@@ -93,13 +95,18 @@ test.describe('map-extent', () => {
     });
     expect(
       (await rasterLayers(page)).filter((l) => l.visibility === 'visible')
-    ).toHaveLength(2);
+    ).toHaveLength(3);
   });
 
-  test('extent.hidden = false reveals a previously hidden extent in the control and renderer', async ({ page }) => {
+  test('extent.hidden = false reveals a previously hidden extent in the control (rendering unaffected)', async ({ page }) => {
     await page.goto(FIXTURE);
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
+
+    // Rendering: all three checked extents render regardless of `hidden`.
+    expect(
+      (await rasterLayers(page)).filter((l) => l.visibility === 'visible')
+    ).toHaveLength(3);
 
     const control = page.locator('.mapml-layer-control');
     await control.hover();
@@ -108,7 +115,7 @@ test.describe('map-extent', () => {
       .locator(':scope > .mapml-layer-item-properties .mapml-layer-item-settings-control')
       .click();
 
-    // Hidden extent is excluded from the grouped-extents fieldset.
+    // Layer control: hidden extent is excluded from the grouped-extents fieldset.
     await expect(item.locator('fieldset.mapml-layer-extent')).toHaveCount(2);
 
     await page.evaluate(() => {
@@ -118,22 +125,12 @@ test.describe('map-extent', () => {
       ext.removeAttribute('hidden');
     });
 
-    // Layer control rebuilds via `mapml:layerschanged` (the per-extent
-    // `refreshVisibility()` call from `attributeChangedCallback` does not
-    // by itself rebuild the panel, but unhiding fires through the
-    // `notifyLayersChanged` path via the layer's settings-button click
-    // handler — we instead wait for the DOM to settle).
+    // Removing `hidden` triggers a control rebuild via
+    // `mapml:layerschanged`; the sub-layer fieldset count now
+    // reflects all three extents.
     await expect(item.locator('fieldset.mapml-layer-extent')).toHaveCount(3);
 
-    // After re-open, settings panel may have been collapsed by a rebuild;
-    // re-open it before counting again.
-    const settings = item.locator(':scope > .mapml-layer-item-settings');
-    if ((await settings.getAttribute('hidden')) !== null) {
-      await item
-        .locator(':scope > .mapml-layer-item-properties .mapml-layer-item-settings-control')
-        .click();
-    }
-
+    // Rendering count didn't change \u2014 all three were rendering all along.
     expect(
       (await rasterLayers(page)).filter((l) => l.visibility === 'visible')
     ).toHaveLength(3);

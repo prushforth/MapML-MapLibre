@@ -119,7 +119,12 @@ export class LayerControl implements IControl {
 
     list.replaceChildren();
     const layers = this.#viewer.layers;
-    if (layers.length === 0) {
+    // Skip `<map-layer hidden>`: per the MapML spec, `hidden` hides
+    // the layer from the layer control (rendering follows `checked`
+    // only). Extents apply the same rule via their own
+    // `getLayerControlHTML` in `map-layer.ts`.
+    const visibleLayers = layers.filter((l) => !l.hasAttribute('hidden'));
+    if (visibleLayers.length === 0) {
       container.setAttribute('hidden', '');
       return;
     }
@@ -130,7 +135,7 @@ export class LayerControl implements IControl {
     // styling) still apply.
     const overlays = document.createElement('fieldset');
     overlays.className = 'leaflet-control-layers-overlays';
-    for (const layer of layers) {
+    for (const layer of visibleLayers) {
       overlays.appendChild(this.#renderItem(layer));
     }
     list.appendChild(overlays);

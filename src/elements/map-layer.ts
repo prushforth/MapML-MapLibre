@@ -252,11 +252,6 @@ export class MapLayer extends HTMLElement {
     }
   }
 
-  /** Visibility considering only this layer's own state. */
-  get effectivelyVisible(): boolean {
-    return this.checked && !this.hasAttribute('hidden');
-  }
-
   /**
    * Tracked so that visibility propagation reaches links that are
    * direct children (no `<map-extent>` ancestor). `<map-extent>` also
@@ -488,7 +483,7 @@ export class MapLayer extends HTMLElement {
     _oldValue: string | null,
     newValue: string | null
   ): void {
-    if (name === 'checked' || name === 'hidden') {
+    if (name === 'checked') {
       const renderer = this.viewer?.renderer;
       if (renderer) {
         // Fan out per extent: extent owns the precise per-id list.
@@ -497,15 +492,23 @@ export class MapLayer extends HTMLElement {
         }
         // And any layer-direct ids (no extent ancestor).
         for (const id of this.#directChildIds) {
-          renderer.setLayerVisibility(id, this.effectivelyVisible);
+          renderer.setLayerVisibility(id, this.checked);
         }
       }
       // Deliberately do NOT notify the layer control. The checkbox in
       // the control panel already reflects the user's click; rebuilding
       // would discard the panel's expanded-settings state, focus, and
-      // in-progress opacity drags. Authors who mutate `checked`/`hidden`
-      // programmatically should not expect the control to re-sync until
-      // we add a more granular update path.
+      // in-progress opacity drags. Authors who mutate `checked`
+      // programmatically should not expect the control to re-sync
+      // until we add a more granular update path.
+    } else if (name === 'hidden') {
+      // `hidden` controls only whether the layer appears in the
+      // layer control — it must NOT gate rendering. Per the MapML
+      // spec (map-layer-markup skill: "the layer is hidden in the
+      // layer control"), rendering follows `checked` only. Rebuild
+      // the control so the layer's fieldset shows / hides, but skip
+      // any renderer visibility fan-out.
+      this.viewer?.notifyLayersChanged();
     } else if (name === 'label') {
       this.viewer?.notifyLayersChanged();
     } else if (name === 'disabled') {

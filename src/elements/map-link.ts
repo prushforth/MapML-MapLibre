@@ -314,7 +314,7 @@ export class MapLink extends HTMLElement {
       id,
       tiles: [result.url],
       scheme: this.tms ? 'tms' : 'xyz',
-      visible: extent.effectivelyVisible,
+      visible: extent.renders,
       ...(attribution !== undefined ? { attribution } : {}),
       ...(zoomMeta !== null && zoomMeta !== undefined
         ? { minzoom: zoomMeta.min, maxzoom: zoomMeta.max }
