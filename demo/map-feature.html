@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>map-feature demo</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      mapml-viewer {
+        display: block;
+        height: 100vh;
+      }
+    </style>
+    <script type="module" src="../src/index.ts"></script>
+  </head>
+  <body>
+    <mapml-viewer
+      projection="OSMTILE"
+      lat="45.4"
+      lon="-75.7"
+      zoom="4"
+      controls
+    >
+      <map-layer label="OpenStreetMap" checked>
+        <map-link
+          rel="license"
+          href="https://www.openstreetmap.org/copyright"
+          title="© OpenStreetMap contributors"
+        ></map-link>
+        <map-extent units="OSMTILE" checked hidden>
+          <map-input name="foo" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{foo}/{x}/{y}.png"
+            
+          ></map-link>
+        </map-extent>      
+    </map-layer>
+      <!--
+        Inline `<map-feature>` samples covering all three v1 geometry
+        types (Point / LineString / Polygon) authored in GCRS. The
+        second layer duplicates one polygon in PCRS so the demo
+        exercises both coordinate systems.
+      -->
+      <map-layer label="Features (GCRS)" checked>
+        <map-feature>
+          <map-featurecaption>Ottawa</map-featurecaption>
+          <map-geometry cs="gcrs">
+            <map-point>
+              <map-coordinates>-75.7 45.4</map-coordinates>
+            </map-point>
+          </map-geometry>
+        </map-feature>
+        <map-feature>
+          <map-featurecaption>Ottawa → Montreal</map-featurecaption>
+          <map-geometry cs="gcrs">
+            <map-linestring>
+              <map-coordinates>-75.7 45.4 -73.6 45.5</map-coordinates>
+            </map-linestring>
+          </map-geometry>
+        </map-feature>
+        <map-feature>
+          <map-featurecaption>Toronto → Ottawa → Montreal</map-featurecaption>
+          <map-geometry cs="gcrs">
+            <map-polygon>
+              <map-coordinates>-79.4 43.7 -75.7 45.4 -73.6 45.5 -76.5 44.4</map-coordinates>
+            </map-polygon>
+          </map-geometry>
+        </map-feature>
+      </map-layer>
+      <map-layer label="Features (PCRS)" checked>
+        <map-feature>
+          <map-featurecaption>PCRS polygon (Web Mercator meters)</map-featurecaption>
+          <map-geometry cs="pcrs">
+            <map-polygon>
+              <map-coordinates>
+                -9000000 5500000 -8200000 5500000 -8200000 6100000 -9000000 6100000
+              </map-coordinates>
+            </map-polygon>
+          </map-geometry>
+        </map-feature>
+      </map-layer>
+    </mapml-viewer>
+  </body>
+</html>

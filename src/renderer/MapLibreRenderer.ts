@@ -1,6 +1,7 @@
 import maplibregl, { type Map as MapLibreMap, type IControl, type ControlPosition } from 'maplibre-gl';
 
 import type {
+  FeatureCollectionLayerOptions,
   MapRenderer,
   RasterTileLayerOptions,
   RendererInitOptions
@@ -118,10 +119,80 @@ export class MapLibreRenderer implements MapRenderer {
     });
   }
 
+  addOrUpdateFeatureCollection(options: FeatureCollectionLayerOptions): void {
+    const map = this.#requireMap();
+    const { id, data, visible = true, attribution } = options;
+
+    // Existing source → hot-swap its data, keep sub-layers intact.
+    const existing = map.getSource(id);
+    if (existing !== undefined) {
+      if ((existing as maplibregl.GeoJSONSource).setData) {
+        (existing as maplibregl.GeoJSONSource).setData(data);
+      }
+    } else {
+      const source: maplibregl.GeoJSONSourceSpecification = {
+        type: 'geojson',
+        data,
+        ...(attribution !== undefined ? { attribution } : {})
+      };
+      map.addSource(id, source);
+    }
+
+    const visLayout = { visibility: visible ? ('visible' as const) : ('none' as const) };
+    const { fill, line, circle } = featureSubLayerIds(id);
+    // Painter-order: fills at the bottom, then strokes, then points on top.
+    if (!map.getLayer(fill)) {
+      map.addLayer({
+        id: fill,
+        source: id,
+        type: 'fill',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.2 },
+        layout: visLayout
+      });
+    }
+    if (!map.getLayer(line)) {
+      map.addLayer({
+        id: line,
+        source: id,
+        type: 'line',
+        filter: ['in', ['geometry-type'], ['literal', ['LineString', 'Polygon']]],
+        paint: { 'line-color': '#3388ff', 'line-width': 3, 'line-opacity': 1 },
+        layout: { ...visLayout, 'line-join': 'round', 'line-cap': 'round' }
+      });
+    }
+    if (!map.getLayer(circle)) {
+      map.addLayer({
+        id: circle,
+        source: id,
+        type: 'circle',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-color': '#3388ff',
+          'circle-radius': 5,
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2
+        },
+        layout: visLayout
+      });
+    }
+  }
+
   removeLayer(id: string): void {
     const map = this.#map;
     if (!map) return;
-    if (map.getLayer(id)) {
+    // Composite feature layers register three MapLibre sub-layers
+    // sharing a single source. Tear them all down when the composite
+    // is removed; raster layers use `id` directly.
+    const { fill, line, circle } = featureSubLayerIds(id);
+    let removedComposite = false;
+    for (const sub of [fill, line, circle]) {
+      if (map.getLayer(sub)) {
+        map.removeLayer(sub);
+        removedComposite = true;
+      }
+    }
+    if (!removedComposite && map.getLayer(id)) {
       map.removeLayer(id);
     }
     if (map.getSource(id)) {
@@ -131,34 +202,72 @@ export class MapLibreRenderer implements MapRenderer {
 
   moveLayer(id: string, beforeId?: string): void {
     const map = this.#map;
-    if (!map || !map.getLayer(id)) return;
-    // MapLibre's own `moveLayer(id)` (without `beforeId`) places the
-    // layer at the top of the stack; with `beforeId` it inserts before
-    // that layer, matching the JSDoc on the interface.
-    if (beforeId !== undefined && !map.getLayer(beforeId)) {
-      map.moveLayer(id);
-      return;
+    if (!map) return;
+    const ids = this.#compositeIds(id);
+    if (ids.length === 0) return;
+    let target: string | undefined;
+    if (beforeId !== undefined) {
+      // Move-before uses the composite's bottom-most sub-layer so
+      // `id`'s stack lands strictly below `beforeId`.
+      const beforeIds = this.#compositeIds(beforeId);
+      target = beforeIds[0];
     }
-    map.moveLayer(id, beforeId);
+    for (const sub of ids) {
+      if (target !== undefined && map.getLayer(target)) {
+        map.moveLayer(sub, target);
+      } else {
+        map.moveLayer(sub);
+      }
+    }
   }
 
   setLayerVisibility(id: string, visible: boolean): void {
     const map = this.#map;
-    if (!map || !map.getLayer(id)) return;
-    map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+    if (!map) return;
+    for (const sub of this.#compositeIds(id)) {
+      map.setLayoutProperty(sub, 'visibility', visible ? 'visible' : 'none');
+    }
   }
 
   setLayerOpacity(id: string, opacity: number): void {
     const map = this.#map;
     if (!map) return;
-    const layer = map.getLayer(id);
-    if (!layer) return;
     const clamped = Math.max(0, Math.min(1, opacity));
-    if (layer.type === 'raster') {
-      map.setPaintProperty(id, 'raster-opacity', clamped);
+    // Single-layer path (raster) — keep the historical behaviour.
+    const single = map.getLayer(id);
+    if (single) {
+      if (single.type === 'raster') {
+        map.setPaintProperty(id, 'raster-opacity', clamped);
+        return;
+      }
     }
-    // Other layer types (vector, fill, symbol, …) will be added as the
-    // renderer grows past raster tiles.
+    // Composite feature-collection path — fan out to each sub-layer's
+    // matching opacity paint property. Polygon fills keep their
+    // baseline 20% translucency and scale down with the requested
+    // opacity, so authors setting `opacity="0.5"` on a `<map-layer>`
+    // end up with 10% polygon fill (matching MapML.js's default
+    // FeatureLayer style).
+    const { fill, line, circle } = featureSubLayerIds(id);
+    if (map.getLayer(fill)) map.setPaintProperty(fill, 'fill-opacity', clamped * 0.2);
+    if (map.getLayer(line)) map.setPaintProperty(line, 'line-opacity', clamped);
+    if (map.getLayer(circle)) {
+      map.setPaintProperty(circle, 'circle-opacity', clamped);
+      map.setPaintProperty(circle, 'circle-stroke-opacity', clamped);
+    }
+  }
+
+  /**
+   * Return the concrete MapLibre layer ids backing a caller-supplied
+   * composite `id`. For a raster layer this is `[id]`; for a feature
+   * composite it's the fill/line/circle triple that exists on the map
+   * (each may be missing until `addOrUpdateFeatureCollection` runs).
+   */
+  #compositeIds(id: string): string[] {
+    const map = this.#map;
+    if (!map) return [];
+    if (map.getLayer(id)) return [id];
+    const { fill, line, circle } = featureSubLayerIds(id);
+    return [fill, line, circle].filter((sub) => map.getLayer(sub));
   }
 
   /** Escape hatch for early development; will be replaced by typed APIs. */
@@ -172,4 +281,18 @@ export class MapLibreRenderer implements MapRenderer {
     }
     return this.#map;
   }
+}
+
+/**
+ * Sub-layer ids derived from a composite feature-collection `id`. Each
+ * concrete MapLibre layer suffixes its geometry role (`:fill`, `:line`,
+ * `:circle`) so the composite `id` alone identifies the source and the
+ * whole stack; the caller never needs to know the sub-layer names.
+ */
+function featureSubLayerIds(id: string): { fill: string; line: string; circle: string } {
+  return {
+    fill: `${id}:fill`,
+    line: `${id}:line`,
+    circle: `${id}:circle`
+  };
 }

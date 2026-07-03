@@ -13,6 +13,7 @@ import {
   type ZoomMeta
 } from '../core/mapMeta';
 import { MapExtent } from './map-extent';
+import { MapFeature } from './map-feature';
 import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
@@ -27,6 +28,9 @@ import type { Locale } from '../i18n/locale';
  * existing callers.
  */
 export type LayerExtent = MapmlExtent;
+
+/** Monotonic id source for per-layer GeoJSON feature-collection sources. */
+let nextFeatureLayerId = 0;
 
 /**
  * `<map-layer>` — author-visible toggleable layer in the map.
@@ -60,6 +64,25 @@ export class MapLayer extends HTMLElement {
    * `validateDisabled`, matching MapML.js.
    */
   #writingDisabled = false;
+
+  /**
+   * Direct `<map-feature>` children currently tracked for the layer's
+   * aggregated GeoJSON source. `<map-feature>` calls
+   * {@link registerFeature} on connect and {@link unregisterFeature}
+   * on disconnect. All features under this layer share a single
+   * MapLibre GeoJSON source + fill / line / circle sub-layers, matching
+   * MapML.js's `MapFeatureLayer` (one Leaflet layer per `<map-layer>`).
+   */
+  #features = new Set<MapFeature>();
+  /**
+   * Stable composite id for the per-layer GeoJSON feature-collection
+   * source. Assigned lazily on the first feature register so layers
+   * with only tile children don't allocate one. Persists across
+   * feature adds / removes; only reset when the layer disconnects.
+   */
+  #featureLayerId: string | null = null;
+  /** Microtask coalescing flag for {@link notifyFeaturesChanged}. */
+  #featuresChangeScheduled = false;
 
   get viewer(): MapmlViewer | null {
     return this.#owningViewer ?? (this.closest('mapml-viewer') as MapmlViewer | null);
@@ -167,6 +190,14 @@ export class MapLayer extends HTMLElement {
               };
       }
     }
+    // Fold in any direct-child `<map-feature>` bounds. Matches
+    // MapML.js's `_calculateBounds`, which unions `MapFeatureLayer`
+    // bounds into `<map-layer>.extent` alongside the extents'.
+    for (const feature of this.#features) {
+      const fpcrs = feature.pcrsBounds;
+      if (fpcrs === null) continue;
+      pcrs = pcrs === null ? fpcrs : unionPcrsBounds(pcrs, fpcrs);
+    }
     if (pcrs === null) {
       const em = this.extentMeta;
       if (em !== null) {
@@ -239,9 +270,111 @@ export class MapLayer extends HTMLElement {
     this.#directChildIds.delete(id);
   }
 
+  /**
+   * Register a `<map-feature>` child so its geometry contributes to
+   * this layer's aggregated GeoJSON source. Called by
+   * `<map-feature>.connectedCallback`. Schedules a rebuild via
+   * {@link notifyFeaturesChanged}.
+   */
+  registerFeature(feature: MapFeature): void {
+    if (this.#features.has(feature)) return;
+    this.#features.add(feature);
+    this.notifyFeaturesChanged();
+  }
+
+  /**
+   * Unregister a `<map-feature>` child. Called by
+   * `<map-feature>.disconnectedCallback`. When the last feature leaves
+   * the layer, the composite MapLibre feature layer is torn down.
+   */
+  unregisterFeature(feature: MapFeature): void {
+    if (!this.#features.delete(feature)) return;
+    this.notifyFeaturesChanged();
+  }
+
+  /**
+   * Coalesced rebuild trigger. Any feature register / unregister /
+   * mutation calls this; multiple calls in the same synchronous block
+   * (e.g. HTML-parser insertion of a `<map-layer>` with many
+   * `<map-feature>` children) fold into one source upload on the next
+   * microtask.
+   */
+  notifyFeaturesChanged(): void {
+    if (this.#featuresChangeScheduled) return;
+    this.#featuresChangeScheduled = true;
+    queueMicrotask(() => {
+      this.#featuresChangeScheduled = false;
+      void this.#rebuildFeatures();
+    });
+  }
+
+  /**
+   * Build the FeatureCollection from every direct-child
+   * `<map-feature>` and push it to the renderer. Registers the
+   * composite id with `#directChildIds` on first upload so
+   * visibility / opacity fan-out from `<map-layer>`'s own attribute
+   * handlers reaches the feature stack. Tears down the composite when
+   * the last feature is removed.
+   *
+   * `whenReady()` guards the initial upload against the "Style is not
+   * done loading" MapLibre error: `<map-feature>`s attached during
+   * parser insertion register before the renderer's first `load`
+   * fires, and `map.addSource` on an unloaded style throws.
+   */
+  async #rebuildFeatures(): Promise<void> {
+    const viewer = this.viewer;
+    if (!viewer) return;
+    await viewer.whenReady();
+    // Abort if the layer disconnected (or got re-hosted to a
+    // different viewer) while we were awaiting the initial style load.
+    if (!this.isConnected || this.viewer !== viewer) return;
+    const renderer = viewer.renderer;
+    const features: GeoJSON.Feature[] = [];
+    // Walk direct children in DOM order so downstream event handlers
+    // (once popups land) can rely on painter order matching source
+    // order.
+    for (const child of this.children) {
+      if (child instanceof MapFeature) {
+        features.push(...child.toGeoJsonFeatures());
+      }
+    }
+    if (features.length === 0) {
+      if (this.#featureLayerId !== null) {
+        renderer.removeLayer(this.#featureLayerId);
+        this.#directChildIds.delete(this.#featureLayerId);
+        this.#featureLayerId = null;
+        this.viewer?.notifyLayersChanged();
+      }
+      return;
+    }
+    if (this.#featureLayerId === null) {
+      this.#featureLayerId = `map-features-${++nextFeatureLayerId}`;
+      this.#directChildIds.add(this.#featureLayerId);
+      // Freshly-registered composite: notify the layer control so an
+      // otherwise-empty layer flips to "has content".
+      this.viewer?.notifyLayersChanged();
+    }
+    const collection: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features
+    };
+    renderer.addOrUpdateFeatureCollection({
+      id: this.#featureLayerId,
+      data: collection,
+      visible: this.checked
+    });
+    // Apply any non-default layer opacity to the freshly-registered
+    // sub-layers. `setOpacity` fans out to every direct-child id, so
+    // this handles both first-upload and re-upload cases.
+    if (this.#opacity !== 1) {
+      renderer.setLayerOpacity(this.#featureLayerId, this.#opacity);
+    }
+  }
+
   /** True if any extent has at least one registered renderer layer. */
   get hasRenderableContent(): boolean {
     if (this.#directChildIds.size > 0) return true;
+    if (this.#features.size > 0) return true;
     for (const ext of this.#extents()) {
       if ((ext as MapExtentWithCount).childLayerCount > 0) return true;
     }
@@ -333,6 +466,19 @@ export class MapLayer extends HTMLElement {
     // See connectedCallback: skip unregister when the layer is only
     // being re-parented as part of a drag-to-reorder DOM shuffle.
     if (this.hasAttribute('data-moving')) return;
+    // Tear down the aggregated feature layer. Individual
+    // `<map-feature>` disconnects call `unregisterFeature` first,
+    // which schedules a rebuild that will now see an empty layer
+    // (feature children have all disconnected in DOM order before
+    // this layer); the microtask, however, aborts on `!isConnected`.
+    // Handle the cleanup here so the composite doesn't leak in the
+    // renderer.
+    if (this.#featureLayerId !== null) {
+      this.#owningViewer?.renderer.removeLayer(this.#featureLayerId);
+      this.#directChildIds.delete(this.#featureLayerId);
+      this.#featureLayerId = null;
+    }
+    this.#features.clear();
     this.#owningViewer?.unregisterLayer(this);
     this.#owningViewer = null;
   }

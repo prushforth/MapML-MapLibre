@@ -1,12 +1,22 @@
 import { MapmlViewer } from './elements/mapml-viewer';
 import { MapLayer } from './elements/map-layer';
 import { MapExtent } from './elements/map-extent';
+import { MapFeature } from './elements/map-feature';
 import { MapInput } from './elements/map-input';
 import { MapLink } from './elements/map-link';
 import { MapMeta } from './elements/map-meta';
 import { MapCaption } from './elements/map-caption';
 
-export { MapmlViewer, MapLayer, MapExtent, MapInput, MapLink, MapMeta, MapCaption };
+export {
+  MapmlViewer,
+  MapLayer,
+  MapExtent,
+  MapFeature,
+  MapInput,
+  MapLink,
+  MapMeta,
+  MapCaption
+};
 export type { LayerExtent } from './elements/map-layer';
 export type {
   MapmlCoord,
@@ -25,11 +35,26 @@ export {
 export type {
   MapRenderer,
   RendererInitOptions,
-  RasterTileLayerOptions
+  RasterTileLayerOptions,
+  FeatureCollectionLayerOptions
 } from './renderer/MapRenderer';
 export { MapLibreRenderer } from './renderer/MapLibreRenderer';
 export type { MapInputDef, TemplateEvaluationResult } from './core/template';
 export { evaluateTileTemplate } from './core/template';
+export type {
+  FeatureCS,
+  FeatureShape,
+  FeaturePointShape,
+  FeatureLineStringShape,
+  FeaturePolygonShape
+} from './core/feature';
+export {
+  parseCoordinatesText,
+  parseGeometryCS,
+  shapesFromGeometry,
+  shapesToGeoJson,
+  shapesToPcrsBounds
+} from './core/feature';
 export type { ExtentMeta, MapMetaName, ZoomMeta } from './core/mapMeta';
 export {
   MAP_META_NAMES,
@@ -46,6 +71,7 @@ if (typeof customElements !== 'undefined') {
   define('mapml-viewer', MapmlViewer);
   define('map-layer', MapLayer);
   define('map-extent', MapExtent);
+  define('map-feature', MapFeature);
   define('map-input', MapInput);
   define('map-link', MapLink);
   define('map-meta', MapMeta);
