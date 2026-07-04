@@ -453,7 +453,7 @@ Recent slice that landed (extent derivation, MapML.js-parity envelope shape):
   smoke's `layer.extent` test updated to the envelope shape.
 
 After that small win, the next concentrated TDD push is either
-**View Source + `<map-feature>` element port** (finishes the map-level
+**View Source + `geojson2mapml` port** (finishes the map-level
 menu: `cmViewSource` and closes the loop on GeoJSON paste via
 `geojson2mapml`, currently the only paste shape we log-and-ignore) or
 **proj4 + non-OSMTILE CRS tables** to unblock CBMTILE / APSTILE /
@@ -461,3 +461,42 @@ WGS84 renderers. Most of what we need for OSMTILE already lives in
 [src/core/crs.ts](src/core/crs.ts); the Copy submenu already routes
 its non-OSMTILE cases through MapML.js's own `(not implemented yet)`
 placeholder so string-diff tests stay green through the transition.
+
+Recent slice that landed (`<map-feature>` popups):
+
+- **`<map-properties>` click-popups** —
+  [src/renderer/MapLibreRenderer.ts](src/renderer/MapLibreRenderer.ts)
+  now opens a `.maplibregl-popup.mapml-feature-content-popup` when
+  the user clicks a `<map-feature>` that carries a `<map-properties>`
+  child. Content shape mirrors MapML.js's
+  `MapLayer._attachSkipButtons` — a `.mapml-popup-content` wrapper
+  (`role="document"`, `tabindex="-1"`) with an `<h3>` heading
+  (`<map-featurecaption>` text, falling back to the localized
+  `dfFeatureCaption` when absent), a `.mapml-popup-properties`
+  container holding the author's `<map-properties>` `innerHTML`
+  verbatim (via `insertAdjacentHTML`, same trust model as MapML.js —
+  no sanitizer), and a `.mapml-zoom-link` at the bottom driven by
+  the localized `popupZoom` string. The zoom-link calls
+  `map.jumpTo({ center: [centerLng, centerLat], zoom })` using the
+  per-feature centroid + native zoom baked in by
+  {@link MapFeature.toGeoJsonFeatures} (`centerLng` / `centerLat` /
+  `zoom` properties on each GeoJSON feature), and dismisses the
+  popup on click. The popup container gets `role="dialog"` on
+  `open` so ATs land the correct landmark. A single reused
+  [`maplibregl.Popup`](https://maplibre.org/maplibre-gl-js/docs/API/classes/Popup/)
+  instance is stored on `#featureContentPopup` so a second click
+  replaces the first popup rather than stacking. Painter-order-aware
+  pick (circle → line → fill) is shared with the hover-caption
+  pipeline via {@link MapLibreRenderer.#pickTopFeature}, gated on a
+  `requireProperty` argument so hover picks on `caption` and click
+  picks on `propertiesHtml`. Locale bundle is piped through
+  {@link RendererInitOptions.mapmlLocale} at map init — matches
+  MapML.js's once-per-install locale contract. Four new tests in
+  [tests/map-feature.spec.ts](tests/map-feature.spec.ts) cover the
+  popup opens with caption + properties + zoom-link, does NOT open
+  for features without `<map-properties>`, the zoom-link jumps and
+  dismisses, and the fallback heading when no `<map-featurecaption>`.
+  `MapFeature.zoomTo()` shipped alongside for parity with
+  `<map-layer>.zoomTo` / `<map-extent>.zoomTo` (Point-degenerate
+  geometries jump to the centroid + native zoom instead of collapsing
+  `fitBounds` to level 0).

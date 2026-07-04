@@ -6,6 +6,8 @@ import type {
   RasterTileLayerOptions,
   RendererInitOptions
 } from './MapRenderer';
+import type { Locale } from '../i18n/locale';
+import { defaultLocale } from '../i18n/locale';
 
 const EMPTY_STYLE = {
   version: 8 as const,
@@ -29,7 +31,27 @@ export class MapLibreRenderer implements MapRenderer {
    */
   #featurePopup: maplibregl.Popup | undefined;
 
-  init({ container, projection, center, zoom, minZoom, maxZoom, controls, locale }: RendererInitOptions): void {
+  /**
+   * Click-scoped popup for `<map-properties>` content. A separate
+   * instance from {@link #featurePopup} so hover-caption + click-open
+   * can coexist without stomping each other (MapLibre's `Popup` is
+   * single-shot: `addTo` on one anchor point retracts a previous
+   * anchor). Reused across clicks so a second feature-click replaces
+   * the first popup rather than stacking.
+   */
+  #featureContentPopup: maplibregl.Popup | undefined;
+
+  /**
+   * MapML {@link Locale} bundle. Consumed by the click-popup pipeline
+   * for the "Zoom to here" link label and the fallback heading when
+   * a `<map-feature>` has no `<map-featurecaption>`. Set once in
+   * {@link init}; changing the viewer's locale later doesn't relabel
+   * already-open popups (matches MapML.js's once-per-install policy).
+   */
+  #mapmlLocale: Locale = defaultLocale;
+
+  init({ container, projection, center, zoom, minZoom, maxZoom, controls, locale, mapmlLocale }: RendererInitOptions): void {
+    if (mapmlLocale) this.#mapmlLocale = mapmlLocale;
     const opts: maplibregl.MapOptions = {
       container,
       style: EMPTY_STYLE,
@@ -84,6 +106,8 @@ export class MapLibreRenderer implements MapRenderer {
   destroy(): void {
     this.#featurePopup?.remove();
     this.#featurePopup = undefined;
+    this.#featureContentPopup?.remove();
+    this.#featureContentPopup = undefined;
     this.#map?.remove();
     this.#map = undefined;
     this.#ready = undefined;
@@ -236,10 +260,11 @@ export class MapLibreRenderer implements MapRenderer {
       map.removeSource(id);
     }
     // Nothing sub-layered survives to fire mouseleave — retract the
-    // caption popup so it doesn't linger over an empty map when the
-    // last hovered composite goes away.
+    // caption popup + any open content popup so they don't linger
+    // over an empty map when the last hovered composite goes away.
     if (!map.getStyle().layers.some((l) => /:(fill|line|circle)$/.test(l.id))) {
       this.#featurePopup?.remove();
+      this.#featureContentPopup?.remove();
     }
   }
 
@@ -319,7 +344,9 @@ export class MapLibreRenderer implements MapRenderer {
    * `addOrUpdateFeatureCollection` — MapLibre re-fires `mouseenter` /
    * `mousemove` / `mouseleave` per layer even when the underlying
    * feature is the same, so a single set of handlers works across
-   * fill / line / circle without deduplication.
+   * fill / line / circle without deduplication. Also binds the
+   * click handler that opens the `<map-properties>` popup for
+   * features that carry one.
    */
   #bindFeatureHoverHandlers(sub: string): void {
     const map = this.#map;
@@ -327,6 +354,7 @@ export class MapLibreRenderer implements MapRenderer {
     map.on('mouseenter', sub, this.#onFeatureEnter);
     map.on('mousemove', sub, this.#onFeatureMove);
     map.on('mouseleave', sub, this.#onFeatureLeave);
+    map.on('click', sub, this.#onFeatureClick);
   }
 
   /**
@@ -341,6 +369,7 @@ export class MapLibreRenderer implements MapRenderer {
     map.off('mouseenter', sub, this.#onFeatureEnter);
     map.off('mousemove', sub, this.#onFeatureMove);
     map.off('mouseleave', sub, this.#onFeatureLeave);
+    map.off('click', sub, this.#onFeatureClick);
   }
 
   #onFeatureEnter = (e: maplibregl.MapLayerMouseEvent): void => {
@@ -361,6 +390,14 @@ export class MapLibreRenderer implements MapRenderer {
   #onFeatureLeave = (e: maplibregl.MapLayerMouseEvent): void => {
     const map = this.#map;
     if (!map) return;
+    // While the content popup is open the hover popup is suppressed
+    // (see `#updateFeaturePopupFromCursor`); nothing to swap onto.
+    // Reset the cursor + retract state so a subsequent close of the
+    // content popup lands us in a clean baseline.
+    if (this.#featureContentPopup?.isOpen()) {
+      map.getCanvas().style.cursor = '';
+      return;
+    }
     // The pointer may still be inside a lower-stacked feature layer
     // (e.g. leaving a Point but still hovering the underlying Polygon
     // fill). Re-query and keep the popup up on that feature's caption
@@ -375,15 +412,327 @@ export class MapLibreRenderer implements MapRenderer {
   };
 
   /**
+   * Click handler for feature sub-layers. Opens a
+   * `<map-properties>` popup for the topmost feature under the cursor
+   * that carries one; when the top hit has no `<map-properties>`, no
+   * popup is shown (matches MapML.js's `MapFeatureLayer.createGeometry`
+   * where popup binding is gated on `feature.querySelector('map-properties')`).
+   *
+   * Static-feature clicks always yield a single-entry popup (`1/1`
+   * counter, disabled prev/next). Matches MapML.js, where prev/next
+   * are only meaningful for a `<map-link rel="identify">` server
+   * response that returns multiple features for a single click —
+   * static inline features in the DOM are addressed one-at-a-time.
+   * The nav infrastructure (prev/next buttons, counter) is still
+   * rendered so `|<` / `>|` remain reachable and the DOM shape stays
+   * stable across the future `rel="identify"` port.
+   *
+   * MapLibre re-fires `click` per layer, but a single click over
+   * three sub-layers only surfaces at most three events — the pick
+   * pass in {@link #pickTopFeature} normalises them to the top hit,
+   * so the popup opens exactly once regardless of geometry-role
+   * overlap.
+   */
+  #onFeatureClick = (e: maplibregl.MapLayerMouseEvent): void => {
+    const map = this.#map;
+    if (!map) return;
+    const feature = this.#pickTopFeature(e, 'propertiesHtml');
+    if (feature === null) return;
+    this.#openFeatureContentPopupAt(e.lngLat, feature);
+  };
+
+  /**
+   * Open a single-entry content-popup for the clicked feature. Nav
+   * bar renders with a `1/1` counter and disabled prev/next — matches
+   * MapML.js's static-feature behaviour. The `<map-link rel="identify">`
+   * server-response path (which returns N features per click and
+   * enables the prev/next cycle) is a future addition and will land
+   * its own multi-entry popup opener alongside the identify handler.
+   */
+  #openFeatureContentPopupAt(
+    lngLat: maplibregl.LngLatLike,
+    feature: maplibregl.MapGeoJSONFeature
+  ): void {
+    const map = this.#map;
+    if (!map) return;
+    // Retract the hover popup so it doesn't sit on top of the
+    // content popup for the same feature.
+    this.#featurePopup?.remove();
+    const props = feature.properties ?? {};
+    const content = this.#buildFeatureContentDom(props, 0, 1);
+    this.#ensureFeatureContentPopup()
+      .setLngLat(lngLat)
+      .setDOMContent(content)
+      .addTo(map);
+  }
+
+  /**
+   * Build the DOM tree used inside the feature content-popup. Shape
+   * mirrors MapML.js's `MapLayer._attachSkipButtons` output:
+   *
+   *   <div class="mapml-popup-content" role="document" tabindex="-1">
+   *     <h3>{caption or dfFeatureCaption}</h3>
+   *     {propertiesHtml — verbatim from <map-properties>}
+   *     <a class="mapml-zoom-link">Zoom to here</a>
+   *     <hr class="mapml-popup-divider">
+   *     <nav class="mapml-focus-buttons">
+   *       <button>|&#10094;</button>   <!-- focus map -->
+   *       <button>&#10094;</button>    <!-- previous feature -->
+   *       <p>n/total</p>
+   *       <button>&#10095;</button>    <!-- next feature -->
+   *       <button>&#10095;|</button>   <!-- focus controls -->
+   *     </nav>
+   *   </div>
+   *
+   * The zoom-link is wired directly to `map.jumpTo` using the
+   * per-feature `centerLng` / `centerLat` / `zoom` properties baked
+   * in by {@link MapFeature.toGeoJsonFeatures}, so the popup pipeline
+   * doesn't need to reach back into the DOM for a `<map-feature>`
+   * element.
+   *
+   * `index` (0-based) + `total` drive the `n/total` counter. Prev /
+   * next are always disabled today — MapML.js's parity behaviour is
+   * that static inline features are addressed one-at-a-time, so
+   * clicking a `<map-feature>` always yields `1/1`. Multi-feature
+   * cycling is reserved for the future `<map-link rel="identify">`
+   * response path where a single click legitimately produces N hits.
+   */
+  #buildFeatureContentDom(
+    properties: Record<string, unknown>,
+    index: number,
+    total: number
+  ): HTMLElement {
+    const map = this.#requireMap();
+    const wrapper = document.createElement('div');
+    wrapper.className = 'mapml-popup-content';
+    wrapper.setAttribute('role', 'document');
+    wrapper.tabIndex = -1;
+
+    // Heading = caption when present, else the locale's
+    // dfFeatureCaption fallback (matches MapML.js's
+    // `_geometryToLayer`'s `title` derivation).
+    const caption = properties.caption;
+    const heading = document.createElement('h3');
+    heading.textContent =
+      typeof caption === 'string' && caption !== ''
+        ? caption
+        : this.#mapmlLocale.dfFeatureCaption;
+    wrapper.appendChild(heading);
+
+    // Properties HTML — insertAdjacentHTML matches MapML.js's
+    // `options.properties.insertAdjacentHTML('afterbegin', ...)`.
+    // The HTML is author-controlled inline markup; no sanitizer is
+    // applied (same trust model as MapML.js).
+    const html = properties.propertiesHtml;
+    if (typeof html === 'string' && html !== '') {
+      const props = document.createElement('div');
+      props.className = 'mapml-popup-properties';
+      props.insertAdjacentHTML('afterbegin', html);
+      wrapper.appendChild(props);
+    }
+
+    // Zoom-to-here link. Anchor `href` is a placeholder — clicks are
+    // intercepted so the browser doesn't navigate.
+    const centerLng = properties.centerLng;
+    const centerLat = properties.centerLat;
+    const zoom = properties.zoom;
+    if (
+      typeof centerLng === 'number' &&
+      typeof centerLat === 'number' &&
+      typeof zoom === 'number' &&
+      Number.isFinite(centerLng) &&
+      Number.isFinite(centerLat) &&
+      Number.isFinite(zoom)
+    ) {
+      const zoomLink = document.createElement('a');
+      zoomLink.className = 'mapml-zoom-link';
+      zoomLink.href = `#${zoom},${centerLng},${centerLat}`;
+      zoomLink.textContent = this.#mapmlLocale.popupZoom;
+      const jump = (ev: Event): void => {
+        ev.preventDefault();
+        map.jumpTo({ center: [centerLng, centerLat], zoom });
+        this.#featureContentPopup?.remove();
+      };
+      zoomLink.addEventListener('click', jump);
+      zoomLink.addEventListener('keydown', (ev) => {
+        if ((ev as KeyboardEvent).key === 'Enter') jump(ev);
+      });
+      wrapper.appendChild(zoomLink);
+    }
+
+    // Nav bar. Rendered even for a single-feature popup so the
+    // "focus map" / "focus controls" affordances are always
+    // reachable. Prev / next are disabled when total <= 1.
+    const divider = document.createElement('hr');
+    divider.className = 'mapml-popup-divider';
+    wrapper.appendChild(divider);
+    wrapper.appendChild(this.#buildFeatureNavBar(index, total));
+
+    return wrapper;
+  }
+
+  /**
+   * Build the `<nav class="mapml-focus-buttons">` element that sits at
+   * the bottom of the feature-popup. Shape mirrors MapML.js's
+   * `_attachSkipButtons`:
+   *
+   *   |<   <   n/total   >   >|
+   *
+   * `|<` closes the popup and focuses the map canvas.
+   * `<` / `>` are disabled for static-feature popups (total === 1) —
+   * MapML.js only enables cycling when a `<map-link rel="identify">`
+   * response returns multiple features for a single click. Rendering
+   * them (rather than omitting) keeps the popup DOM shape and layout
+   * stable regardless of the popup source.
+   * `>|` closes the popup and focuses the first control button.
+   */
+  #buildFeatureNavBar(index: number, total: number): HTMLElement {
+    const map = this.#requireMap();
+    const nav = document.createElement('nav');
+    nav.className = 'mapml-focus-buttons';
+    const safeTotal = total < 1 ? 1 : total;
+    const current = Math.min(Math.max(index + 1, 1), safeTotal);
+    const canCycle = safeTotal >= 2;
+
+    const makeButton = (
+      label: string,
+      title: string,
+      onClick: () => void,
+      disabled = false
+    ): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mapml-popup-button';
+      btn.title = title;
+      btn.setAttribute('aria-label', title);
+      btn.disabled = disabled;
+      const inner = document.createElement('span');
+      inner.setAttribute('aria-hidden', 'true');
+      inner.innerHTML = label;
+      btn.appendChild(inner);
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        onClick();
+      });
+      return btn;
+    };
+
+    nav.appendChild(
+      makeButton('|&#10094;', this.#mapmlLocale.kbdFocusMap, () => {
+        this.#featureContentPopup?.remove();
+        // MapLibre puts `tabindex="0"` on the canvas element (not its
+        // container div), so that's the focusable target that restores
+        // keyboard control to the map after popup interaction.
+        map.getCanvas().focus();
+      })
+    );
+
+    // Prev / next click handlers are unwired for static features
+    // today — MapML.js's `_previousFeature` / `_nextFeature` are only
+    // meaningful when the popup was opened by a `rel="identify"`
+    // response. Disabling the buttons matches that behaviour and
+    // keeps them from being a no-op keyboard trap.
+    nav.appendChild(
+      makeButton(
+        '&#10094;',
+        this.#mapmlLocale.kbdPrevFeature,
+        () => {
+          /* wired by the future rel="identify" opener */
+        },
+        !canCycle
+      )
+    );
+
+    const counter = document.createElement('p');
+    counter.className = 'mapml-feature-count';
+    counter.textContent = `${current}/${safeTotal}`;
+    nav.appendChild(counter);
+
+    nav.appendChild(
+      makeButton(
+        '&#10095;',
+        this.#mapmlLocale.kbdNextFeature,
+        () => {
+          /* wired by the future rel="identify" opener */
+        },
+        !canCycle
+      )
+    );
+
+    nav.appendChild(
+      makeButton('&#10095;|', this.#mapmlLocale.kbdFocusControls, () => {
+        this.#featureContentPopup?.remove();
+        // First-focusable-control fallback. MapML.js uses
+        // `map._controlContainer.querySelector('A:not([hidden])')`,
+        // which relies on Leaflet's `<a>`-based control buttons.
+        // MapLibre uses `<button>`s, so query for the first
+        // enabled control button and focus it.
+        const firstControlBtn = map
+          .getContainer()
+          .querySelector<HTMLElement>(
+            '.maplibregl-ctrl button:not([disabled])'
+          );
+        firstControlBtn?.focus();
+      })
+    );
+
+    return nav;
+  }
+
+  #ensureFeatureContentPopup(): maplibregl.Popup {
+    if (!this.#featureContentPopup) {
+      this.#featureContentPopup = new maplibregl.Popup({
+        closeButton: true,
+        // MapML.js's popups close on Escape but stay open on a
+        // map click that misses the feature; the closest MapLibre
+        // opt-in is `closeOnClick: false` (author dismisses via the
+        // close button or a subsequent feature click).
+        closeOnClick: false,
+        className: 'mapml-feature-content-popup',
+        // Nudge the anchor up so a Point popup doesn't sit directly
+        // on the cursor.
+        offset: 12,
+        // Focus the popup on open so keyboard users don't have to
+        // pan through the tab order to reach it. MapLibre focuses
+        // the popup content wrapper (or the close button if that's
+        // the first focusable), matching MapML.js's
+        // `_attachSkipButtons` which calls `content.focus()`.
+        focusAfterOpen: true
+      });
+      // The maplibregl popup container renders outside the shadow
+      // root; role="dialog" on that container gives screen readers
+      // the same landmark MapML.js sets in `_attachSkipButtons`.
+      this.#featureContentPopup.on('open', () => {
+        this.#featureContentPopup
+          ?.getElement()
+          ?.setAttribute('role', 'dialog');
+      });
+    }
+    return this.#featureContentPopup;
+  }
+
+  /**
    * Update (or open) the feature-caption popup with whatever the
    * topmost captioned feature under the cursor is. No-op when nothing
    * under the cursor carries a caption — MapLibre's own mouseleave
    * will retract the popup once the pointer clears every feature
    * layer.
+   *
+   * Suppressed entirely while the content popup is open, so the
+   * hover tooltip doesn't paint over the click-popup's text (the
+   * caption is already the popup's `<h3>` heading — a second copy
+   * over the top would just obscure the properties body).
    */
   #updateFeaturePopupFromCursor(e: maplibregl.MapLayerMouseEvent): void {
     const map = this.#map;
     if (!map) return;
+    if (this.#featureContentPopup?.isOpen()) {
+      // Belt and braces — the content popup should have retracted
+      // this one on open, but a stale mousemove could re-open it
+      // between the click and the popup mounting into the DOM.
+      this.#featurePopup?.remove();
+      return;
+    }
     const caption = this.#pickTopFeatureAtCursor(e);
     if (caption === null) return;
     this.#ensureFeaturePopup().setLngLat(e.lngLat).setText(caption).addTo(map);
@@ -400,11 +749,25 @@ export class MapLibreRenderer implements MapRenderer {
    * nothing under the cursor carries a caption.
    */
   #pickTopFeatureAtCursor(e: maplibregl.MapLayerMouseEvent): string | null {
+    const feature = this.#pickTopFeature(e, 'caption');
+    const caption = feature?.properties?.caption;
+    return typeof caption === 'string' && caption !== '' ? caption : null;
+  }
+
+  /**
+   * Painter-order-aware feature pick at the given cursor point. Returns
+   * the topmost hit whose `properties[requireProperty]` is a non-empty
+   * string, or (when `requireProperty` is omitted) the first hit
+   * regardless of properties. Preference order between geometry roles
+   * is point (circle) → linestring (line) → polygon (fill), so a
+   * small hit target isn't masked by a large polygon underneath it.
+   */
+  #pickTopFeature(
+    e: maplibregl.MapLayerMouseEvent,
+    requireProperty?: 'caption' | 'propertiesHtml'
+  ): maplibregl.MapGeoJSONFeature | null {
     const map = this.#map;
     if (!map) return null;
-    // Bucket sub-layers by geometry role so the query pass can walk
-    // circles first, then lines, then fills — a small hit target
-    // should never be masked by a large polygon underneath it.
     const roles: { circle: string[]; line: string[]; fill: string[] } = {
       circle: [],
       line: [],
@@ -419,8 +782,9 @@ export class MapLibreRenderer implements MapRenderer {
       if (bucket.length === 0) continue;
       const hits = map.queryRenderedFeatures(e.point, { layers: bucket });
       for (const hit of hits) {
-        const caption = hit.properties?.caption;
-        if (typeof caption === 'string' && caption !== '') return caption;
+        if (requireProperty === undefined) return hit;
+        const val = hit.properties?.[requireProperty];
+        if (typeof val === 'string' && val !== '') return hit;
       }
     }
     return null;

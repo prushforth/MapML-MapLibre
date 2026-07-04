@@ -1,4 +1,5 @@
 import type { MapmlProjection } from '../core/projection';
+import type { Locale } from '../i18n/locale';
 
 export interface RendererInitOptions {
   container: HTMLElement;
@@ -23,6 +24,15 @@ export interface RendererInitOptions {
    * once per install.
    */
   locale?: Record<string, string>;
+  /**
+   * MapML {@link Locale} bundle. Used by renderer-owned surfaces that
+   * MapLibre doesn't localise for us — currently the feature-popup
+   * pipeline ("Zoom to here" link + `dfFeatureCaption` heading
+   * fallback). Read once at init; subsequent viewer-locale changes
+   * don't relabel already-open popups (matches MapML.js's
+   * once-per-install policy).
+   */
+  mapmlLocale?: Locale;
 }
 
 export interface RasterTileLayerOptions {

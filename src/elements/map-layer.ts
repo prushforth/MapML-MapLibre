@@ -333,6 +333,14 @@ export class MapLayer extends HTMLElement {
         features.push(...child.toGeoJsonFeatures());
       }
     }
+    // Assign a stable, monotonically-increasing numeric `id` to every
+    // emitted feature. MapLibre preserves these on `queryRenderedFeatures`
+    // hits, and the popup pipeline uses `(hit.source, hit.id)` to
+    // locate the clicked feature inside the pop-up navigation list
+    // (see `#buildFeatureNavList` in the renderer).
+    features.forEach((f, i) => {
+      f.id = i;
+    });
     if (features.length === 0) {
       if (this.#featureLayerId !== null) {
         renderer.removeLayer(this.#featureLayerId);

@@ -1,5 +1,6 @@
 import {
   formatPcrsExtent,
+  osmtilePcrsToGcrs,
   projectionMaxZoom,
   type MapmlExtent,
   type PcrsBounds
@@ -33,13 +34,16 @@ import type { MapmlViewer } from './mapml-viewer';
  *
  * v1 slice — inline features under `<map-layer>` only. Not yet
  * supported: `<map-feature>` under `<map-link rel="features">` (remote
- * / templated feature docs), `<map-properties>` popups, and the
- * focus-proxy a11y overlay. Per-feature `min` / `max` zoom filtering
- * *is* live: each feature's resolved range is baked into its GeoJSON
- * `properties` and gated by a data-driven filter on the renderer's
- * fill/line/circle sub-layers (see `featureZoomFilter` in
- * `../renderer/MapLibreRenderer.ts`), matching MapML.js's
- * per-feature `_checkRender` gate.
+ * / templated feature docs), the focus-proxy a11y overlay, and the
+ * in-popup next/previous feature navigation. `<map-featurecaption>`
+ * renders as a hover tooltip; `<map-properties>` renders as a
+ * click-popup with a "Zoom to here" link — see
+ * {@link MapLibreRenderer} for the popup pipeline. Per-feature `min`
+ * / `max` zoom filtering *is* live: each feature's resolved range is
+ * baked into its GeoJSON `properties` and gated by a data-driven
+ * filter on the renderer's fill/line/circle sub-layers (see
+ * `featureZoomFilter` in `../renderer/MapLibreRenderer.ts`),
+ * matching MapML.js's per-feature `_checkRender` gate.
  */
 export class MapFeature extends HTMLElement {
   static readonly observedAttributes = ['zoom', 'min', 'max'] as const;
@@ -142,6 +146,25 @@ export class MapFeature extends HTMLElement {
     return el?.textContent?.trim() ?? '';
   }
 
+  /** The (first) direct-child `<map-properties>` element, or `null`. */
+  get propertiesEl(): Element | null {
+    return this.querySelector(':scope > map-properties');
+  }
+
+  /**
+   * Author-supplied HTML content of `<map-properties>` (empty when the
+   * element is absent). Mirrors MapML.js's
+   * `feature.querySelector('map-properties').innerHTML`, which is fed
+   * verbatim into the popup's `mapml-popup-content` div. The value is
+   * trusted (inline authoring under the page author's control); the
+   * renderer inserts it via `insertAdjacentHTML`, which does not
+   * execute inline `<script>` per the HTML spec.
+   */
+  get propertiesHtml(): string {
+    const el = this.propertiesEl;
+    return el ? el.innerHTML : '';
+  }
+
   /**
    * Resolved coordinate system for this feature's `<map-geometry>`.
    *
@@ -197,6 +220,26 @@ export class MapFeature extends HTMLElement {
     };
     const caption = this.featureCaption;
     if (caption !== '') properties.caption = caption;
+    // `<map-properties>` HTML rides along as `propertiesHtml`; the
+    // renderer inserts it into a click-popup when the user clicks the
+    // feature (matches MapML.js's `options.properties` path in
+    // `MapFeatureLayer.createGeometry`). Feature-popup content is only
+    // built when this key is present + non-empty.
+    const propertiesHtml = this.propertiesHtml.trim();
+    if (propertiesHtml !== '') properties.propertiesHtml = propertiesHtml;
+    // Bake the feature's centroid (in GCRS) so the click-popup's
+    // "Zoom to here" link can pan without re-reading the DOM.
+    const pcrs = shapesToPcrsBounds(shapes, this.cs, projection);
+    if (pcrs !== null) {
+      const cx = (pcrs.min[0] + pcrs.max[0]) / 2;
+      const cy = (pcrs.min[1] + pcrs.max[1]) / 2;
+      // OSMTILE / GLOBE both use Web Mercator PCRS; other projections
+      // will land their own PCRS→GCRS transform here alongside the
+      // rest of the CRS wiring.
+      const [lng, lat] = osmtilePcrsToGcrs(cx, cy);
+      properties.centerLng = lng;
+      properties.centerLat = lat;
+    }
     return shapesToGeoJson(shapes, this.cs, projection, properties);
   }
 
@@ -240,6 +283,46 @@ export class MapFeature extends HTMLElement {
   }
   getLayerEl(): MapLayer | null {
     return this.parentLayer;
+  }
+
+  /**
+   * Pan + zoom the viewer to this feature.
+   *
+   * Reads the feature's own extent envelope, fits the map to its
+   * `topLeft.gcrs` / `bottomRight.gcrs` corners, and clamps into the
+   * feature's `[min, max]` zoom window (matches MapML.js's
+   * `<map-feature>.zoomTo` behaviour via `getZoomToZoom`). No-op if
+   * the feature has no geometry or the map isn't ready.
+   *
+   * Point features degenerate to a `jumpTo` at the feature's centroid
+   * + declared native `zoom`, so `fitBounds` doesn't collapse to zoom
+   * 0 for a zero-area extent.
+   */
+  zoomTo(): void {
+    const map = this.viewer?.renderer.map;
+    if (!map) return;
+    const ext = this.extent;
+    if (ext === null) return;
+    const west = ext.topLeft.gcrs.horizontal;
+    const north = ext.topLeft.gcrs.vertical;
+    const east = ext.bottomRight.gcrs.horizontal;
+    const south = ext.bottomRight.gcrs.vertical;
+    if (west === east && north === south) {
+      // Point (or any zero-area geometry) — jumpTo lands us at a
+      // useful zoom rather than fitBounds collapsing to level 0.
+      map.jumpTo({ center: [west, north], zoom: this.zoom });
+      return;
+    }
+    map.fitBounds(
+      [
+        [west, south],
+        [east, north]
+      ],
+      { animate: false, padding: 0, maxZoom: this.max }
+    );
+    if (map.getZoom() < this.min) {
+      map.setZoom(this.min);
+    }
   }
 
   connectedCallback(): void {

@@ -118,6 +118,79 @@ test.describe('<map-feature>', () => {
     }
   });
 
+  test('markup-only descendants (coordinates, properties, caption, geometry) are not rendered post-upgrade', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+
+    // MapmlViewer creates a shadow root without a `<slot>`, so light-DOM
+    // children are structurally absent from the render tree. `getComputedStyle`
+    // still returns `inline` (the "would-be" value if they were rendered),
+    // so bounding-rect zero-size is the observable signal that raw markup
+    // text — coordinate numbers, captions, property HTML — never leaks
+    // into the viewport post-upgrade.
+    //
+    // Pre-upgrade FOUC (before the custom element is defined) is
+    // handled by the author-provided `<style>` block in
+    // `demo/map-feature.html`. The `mapml-viewer:not(:defined) > *`
+    // recipe has to live in the page `<head>` — JS-injected CSS
+    // runs after the browser's first paint, so it can't beat FOUC.
+    const shouldNotRender = [
+      'map-layer',
+      'map-extent',
+      'map-feature',
+      'map-geometry',
+      'map-coordinates',
+      'map-featurecaption',
+      'map-properties',
+      'map-point',
+      'map-linestring',
+      'map-polygon',
+      'map-input',
+      'map-link',
+      'map-meta'
+    ];
+    const sizes = await page.evaluate((tags) => {
+      const out: Record<string, Array<{ w: number; h: number }>> = {};
+      for (const tag of tags) {
+        const els = Array.from(document.querySelectorAll(`mapml-viewer ${tag}`));
+        out[tag] = els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { w: r.width, h: r.height };
+        });
+      }
+      return out;
+    }, shouldNotRender);
+    for (const [tag, arr] of Object.entries(sizes)) {
+      for (const s of arr) {
+        expect(s.w, `${tag} width`).toBe(0);
+        expect(s.h, `${tag} height`).toBe(0);
+      }
+    }
+
+    // The demo also ships the recommended pre-upgrade CSS in its own
+    // `<head>` — the canonical `mapml-viewer:not(:defined) > *`
+    // recipe.
+    const inlineFoucCss = await page.evaluate(() => {
+      const styles = Array.from(document.querySelectorAll('style'));
+      for (const s of styles) {
+        const txt = s.textContent ?? '';
+        if (
+          txt.includes('mapml-viewer:not(:defined) > *') &&
+          txt.includes('display: none')
+        ) {
+          return txt;
+        }
+      }
+      return null;
+    });
+    expect(
+      inlineFoucCss,
+      'demo/map-feature.html should ship the pre-upgrade FOUC recipe in <head>'
+    ).not.toBeNull();
+  });
+
   test('unchecking the feature layer flips all three sub-layers to visibility: none', async ({
     page
   }) => {
@@ -536,5 +609,447 @@ test.describe('<map-feature>', () => {
     // affirmatively. Absence-of-popup is the assertion.
     await page.waitForTimeout(200);
     await expect(popup).toHaveCount(0);
+  });
+
+  test('clicking a feature with <map-properties> opens a content popup with the caption + properties + zoom-to link', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    // Project the Ottawa Point (-75.7, 45.4) to canvas pixel coords.
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-75.7, 45.4]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+
+    const popup = page.locator('mapml-viewer .maplibregl-popup');
+    await expect(popup).toHaveCount(0);
+
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+
+    // Content popup is a separate DOM instance from the hover-caption
+    // popup — assert on its class to disambiguate.
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+    // Heading = caption.
+    await expect(contentPopup.locator('h3')).toHaveText('Ottawa');
+    // `<map-properties>` content is inserted verbatim into a
+    // `.mapml-popup-properties` wrapper so authors can style it.
+    await expect(contentPopup.locator('.mapml-popup-properties p')).toContainText(
+      'Capital of Canada.'
+    );
+    // Table structure survives the HTML round-trip.
+    await expect(
+      contentPopup.locator('.mapml-popup-properties td').first()
+    ).toHaveText('1,017,449');
+    // Zoom-to-here link uses the localized `popupZoom` string and a
+    // hash-style href that reflects the feature's centroid + zoom.
+    const zoomLink = contentPopup.locator('a.mapml-zoom-link');
+    await expect(zoomLink).toHaveText('Zoom to here');
+    const href = await zoomLink.getAttribute('href');
+    expect(href).toMatch(/^#\d+(\.\d+)?,-75\.7\d*,45\.4\d*$/);
+    // Container carries role=dialog for AT (matches MapML.js's
+    // `_attachSkipButtons` behaviour on the popup outer container).
+    await expect(contentPopup).toHaveAttribute('role', 'dialog');
+    // Popup close button is present (MapLibre's built-in).
+    await expect(
+      contentPopup.locator('.maplibregl-popup-close-button')
+    ).toHaveCount(1);
+
+    // Shipped popup cosmetics (moved from the demo into the viewer's
+    // shadow-root stylesheet in `src/renderer/featurePopup.css.ts`):
+    // heading font-size, properties table borders, zoom-link spacing.
+    // Without the shipped rules the h3 renders at its UA default
+    // ~1.17em and the table cells have no borders — regressions here
+    // would land the demo file's inline copies back into every
+    // author's `<head>`.
+    const headingFontSize = await contentPopup
+      .locator('h3')
+      .evaluate((el) => getComputedStyle(el).fontSize);
+    // 1rem == 16px in default browser settings.
+    expect(headingFontSize).toBe('16px');
+    const tdBorderTop = await contentPopup
+      .locator('.mapml-popup-properties td')
+      .first()
+      .evaluate((el) => getComputedStyle(el).borderTopWidth);
+    expect(tdBorderTop).not.toBe('0px');
+    const zoomLinkDisplay = await contentPopup
+      .locator('a.mapml-zoom-link')
+      .evaluate((el) => getComputedStyle(el).display);
+    expect(zoomLinkDisplay).toBe('inline-block');
+  });
+
+  test('hover-caption tooltip is suppressed while the content popup is open', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    // Project the Ottawa Point to canvas coords.
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-75.7, 45.4]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+
+    const viewer = page.locator('mapml-viewer');
+    const captionPopup = viewer.locator('.maplibregl-popup.mapml-feature-caption-popup');
+    const contentPopup = viewer.locator('.maplibregl-popup.mapml-feature-content-popup');
+
+    // Hover first — caption tooltip shows.
+    await page.mouse.move(box!.x + 5, box!.y + 5);
+    await page.mouse.move(box!.x + target.x, box!.y + target.y);
+    await expect(captionPopup).toBeVisible();
+
+    // Click to open the content popup. The hover-caption popup must
+    // retract so it doesn't overlap the click-popup's h3 / properties.
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+    await expect(contentPopup).toBeVisible();
+    await expect(captionPopup).toHaveCount(0);
+
+    // Nudge the mouse over the same feature — a stale `mousemove`
+    // must not re-open the hover popup while the content popup is up.
+    await page.mouse.move(box!.x + target.x + 1, box!.y + target.y + 1);
+    await page.mouse.move(box!.x + target.x, box!.y + target.y);
+    await page.waitForTimeout(200);
+    await expect(captionPopup).toHaveCount(0);
+    await expect(contentPopup).toBeVisible();
+  });
+
+  test('clicking a feature without <map-properties> does not open a content popup', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    // The GCRS polygon (Toronto → Ottawa → Montreal) is authored
+    // without `<map-properties>`. Aim for a point inside the GCRS
+    // polygon but south of the PCRS polygon's ~44.15°N south edge so
+    // we don't accidentally hit the PCRS polygon (which does carry
+    // properties). (-78.4, 44.0) lands inside the GCRS quadrilateral
+    // between the Toronto→Ottawa and (-76.5,44.4)→Toronto edges.
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-78.4, 44.0]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await page.waitForTimeout(200);
+    await expect(contentPopup).toHaveCount(0);
+  });
+
+  test('clicking the "Zoom to here" link pans + zooms the map and dismisses the popup', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-75.7, 45.4]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+
+    const initialZoom = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { getZoom(): number } };
+        }
+      ).renderer.map;
+      return map.getZoom();
+    });
+    expect(initialZoom).toBeLessThan(5);
+
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+
+    await contentPopup.locator('a.mapml-zoom-link').click();
+
+    // Popup dismisses.
+    await expect(contentPopup).toHaveCount(0);
+    // Map jumps to the feature's declared zoom (default = viewer's
+    // current zoom at feature-collection build time). At initial
+    // zoom 4 the "Zoom to here" href round-trips zoom=4 so post-click
+    // getZoom() is unchanged. Verify the center jumped instead.
+    const after = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: {
+            map: {
+              getZoom(): number;
+              getCenter(): { lng: number; lat: number };
+            };
+          };
+        }
+      ).renderer.map;
+      return { zoom: map.getZoom(), center: map.getCenter() };
+    });
+    expect(after.center.lng).toBeCloseTo(-75.7, 3);
+    expect(after.center.lat).toBeCloseTo(45.4, 3);
+  });
+
+  test('feature with no <map-featurecaption> falls back to the localized `dfFeatureCaption` heading', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    // Strip the Ottawa Point's caption; its `<map-properties>` stays.
+    await page.evaluate(() => {
+      const feature = document.querySelector(
+        'map-layer:nth-of-type(2) > map-feature:nth-of-type(1) > map-featurecaption'
+      );
+      feature?.remove();
+    });
+    // Wait for the coalesced source rebuild.
+    await page.waitForFunction(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: {
+            map: {
+              getStyle(): { layers: Array<{ id: string }> };
+              getSource(id: string): {
+                serialize(): {
+                  data?: { features?: Array<{ properties?: { caption?: string } }> };
+                };
+              };
+            };
+          };
+        }
+      ).renderer.map;
+      const composites = new Set<string>();
+      for (const l of map.getStyle().layers) {
+        const m = /^(map-features-\d+):/.exec(l.id);
+        if (m) composites.add(m[1]!);
+      }
+      for (const id of composites) {
+        const feats = map.getSource(id)?.serialize().data?.features ?? [];
+        // Look for the point at (-75.7, 45.4) that no longer has caption.
+        for (const f of feats) {
+          if (f.properties?.caption === undefined) {
+            return true;
+          }
+        }
+      }
+      return false;
+    });
+
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-75.7, 45.4]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+    // Default English `dfFeatureCaption` = "Feature".
+    await expect(contentPopup.locator('h3')).toHaveText('Feature');
+  });
+
+  test('popup renders a nav bar with |< < 1/1 > >| for a static feature (MapML.js parity)', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    // Click the Ottawa Point (has <map-properties>).
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-75.7, 45.4]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+
+    const nav = contentPopup.locator('nav.mapml-focus-buttons');
+    await expect(nav).toBeVisible();
+
+    const buttons = nav.locator('button.mapml-popup-button');
+    // 4 buttons: |<  <  >  >|  (counter is a <p>, not a <button>).
+    await expect(buttons).toHaveCount(4);
+
+    // Titles + aria-labels use the localized `kbd*` strings.
+    await expect(buttons.nth(0)).toHaveAttribute('title', 'Focus map');
+    await expect(buttons.nth(0)).toHaveAttribute('aria-label', 'Focus map');
+    await expect(buttons.nth(1)).toHaveAttribute('title', 'Previous feature');
+    await expect(buttons.nth(2)).toHaveAttribute('title', 'Next feature');
+    await expect(buttons.nth(3)).toHaveAttribute('title', 'Focus controls');
+
+    // MapML.js parity: static-feature clicks always yield `1/1`.
+    // Cycling across features is reserved for the future
+    // `<map-link rel="identify">` server-response path (where a
+    // single click may return multiple features from the server).
+    const counter = nav.locator('p.mapml-feature-count');
+    await expect(counter).toHaveText('1/1');
+    // Prev / next are disabled for static features so keyboard
+    // users don't tab into no-op buttons.
+    await expect(buttons.nth(1)).toBeDisabled();
+    await expect(buttons.nth(2)).toBeDisabled();
+    // |< / >| stay enabled — they're always meaningful.
+    await expect(buttons.nth(0)).toBeEnabled();
+    await expect(buttons.nth(3)).toBeEnabled();
+
+    // Layout: nav is a flex row so buttons + counter sit on a single
+    // line. Without the shipped `featurePopup.css`, the counter's
+    // `<p>` would force a line break above and below it, splitting
+    // the bar into three rows.
+    await expect(nav).toHaveCSS('display', 'flex');
+    // Divider above the nav is visible (has a top border) rather
+    // than collapsing to a bare `<hr>`.
+    const divider = contentPopup.locator('hr.mapml-popup-divider');
+    await expect(divider).toBeVisible();
+    const dividerBorder = await divider.evaluate(
+      (el) => getComputedStyle(el).borderTopWidth
+    );
+    // Any positive top border width — the exact px count is a
+    // policy detail we don't want to pin here.
+    expect(dividerBorder).not.toBe('0px');
+  });
+
+  test('|< button closes the popup and focuses the map canvas', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-75.7, 45.4]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+
+    // First button in the nav bar is |< (Focus map).
+    await contentPopup
+      .locator('nav.mapml-focus-buttons button.mapml-popup-button')
+      .first()
+      .click();
+
+    await expect(contentPopup).toHaveCount(0);
+    // MapLibre's canvas element carries `tabindex="0"` for interactive
+    // maps and is what receives keyboard focus after popup dismiss.
+    const focusedTag = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const activeInShadow = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+      return activeInShadow?.className ?? '';
+    });
+    expect(focusedTag).toMatch(/maplibregl-canvas/);
+  });
+
+  test('>| button closes the popup and focuses the first control button', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-75.7, 45.4]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+
+    // Last button in the nav bar is >| (Focus controls).
+    await contentPopup
+      .locator('nav.mapml-focus-buttons button.mapml-popup-button')
+      .last()
+      .click();
+
+    await expect(contentPopup).toHaveCount(0);
+    // The zoom-in button is the first control button MapLibre installs
+    // (top-right, inside `.maplibregl-ctrl-top-right .maplibregl-ctrl-zoom`).
+    const focusedControlClass = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const activeInShadow = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+      return activeInShadow?.className ?? '';
+    });
+    expect(focusedControlClass).toMatch(/maplibregl-ctrl/);
   });
 });

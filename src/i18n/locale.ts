@@ -93,6 +93,42 @@ export interface Locale {
    * Mirrors MapML.js's `locale.dfPastedLayer`.
    */
   dfPastedLayer: string;
+  /**
+   * Heading text for a feature-popup that has no
+   * `<map-featurecaption>`. Mirrors MapML.js's `locale.dfFeatureCaption`.
+   */
+  dfFeatureCaption: string;
+  // Feature-popup surfaces
+  /**
+   * Link label rendered at the bottom of a `<map-feature>` popup that
+   * pans + zooms the viewer to the feature. Mirrors MapML.js's
+   * `locale.popupZoom` (used by `attachZoomLink` in `MapLayer.js`).
+   */
+  popupZoom: string;
+  /**
+   * `title` / `aria-label` for the popup nav bar's `|<` button, which
+   * closes the popup and focuses the map. Mirrors MapML.js's
+   * `locale.kbdFocusMap` (used by `_attachSkipButtons`).
+   */
+  kbdFocusMap: string;
+  /**
+   * `title` / `aria-label` for the popup nav bar's `<` button, which
+   * cycles to the previous popup-carrying feature. Mirrors MapML.js's
+   * `locale.kbdPrevFeature`.
+   */
+  kbdPrevFeature: string;
+  /**
+   * `title` / `aria-label` for the popup nav bar's `>` button, which
+   * cycles to the next popup-carrying feature. Mirrors MapML.js's
+   * `locale.kbdNextFeature`.
+   */
+  kbdNextFeature: string;
+  /**
+   * `title` / `aria-label` for the popup nav bar's `>|` button, which
+   * closes the popup and focuses the first control. Mirrors MapML.js's
+   * `locale.kbdFocusControls`.
+   */
+  kbdFocusControls: string;
 }
 
 /**
@@ -136,7 +172,13 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'lcOpacity',
   'dfLayer',
   'dfExtent',
-  'dfPastedLayer'
+  'dfPastedLayer',
+  'dfFeatureCaption',
+  'popupZoom',
+  'kbdFocusMap',
+  'kbdPrevFeature',
+  'kbdNextFeature',
+  'kbdFocusControls'
 ];
 
 /**

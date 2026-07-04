@@ -23,6 +23,7 @@ import { ControlsTokenList, CONTROLSLIST_TOKENS } from '../core/controlsList';
 import { MapmlAttributionControl } from '../controls/MapmlAttributionControl';
 import { MapmlGeolocateControl } from '../controls/MapmlGeolocateControl';
 import { MapmlScaleControl } from '../controls/MapmlScaleControl';
+import { featurePopupCss } from '../renderer/featurePopup.css';
 import { type Locale, getViewerLocale } from '../i18n/locale';
 import type { MapLayer } from './map-layer';
 import type { MapExtent } from './map-extent';
@@ -179,7 +180,8 @@ export class MapmlViewer extends HTMLElement {
 .container { position: absolute; inset: 0; }
 ${layerControlCss}
 ${reloadButtonCss}
-${contextMenuCss}`;
+${contextMenuCss}
+${featurePopupCss}`;
     root.appendChild(style);
 
     this.#container = document.createElement('div');
@@ -219,7 +221,12 @@ ${contextMenuCss}`;
       // pick up the same language as our custom controls and menus.
       // Set once at map construction — same lifetime constraint as
       // MapML.js, where `_setLocale` runs once per install.
-      locale: mapmlLocaleToMapLibre(this.locale)
+      locale: mapmlLocaleToMapLibre(this.locale),
+      // Also hand the full MapML {@link Locale} bundle over for the
+      // renderer-owned surfaces MapLibre doesn't localise for us
+      // (feature-popup "Zoom to here" link + `dfFeatureCaption`
+      // fallback heading).
+      mapmlLocale: this.locale
     };
     // Honour viewer-level <map-meta name="zoom" content="min=…,max=…">
     // as the renderer's zoom bounds. Layer-level meta is handled
