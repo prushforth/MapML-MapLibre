@@ -28,6 +28,13 @@ interface MockCoordEl {
 interface MockShapeEl {
   tagName: string;
   querySelectorAll(sel: string): MockCoordEl[];
+  /** Only used by the `<map-multipolygon>` branch (direct-child iteration). */
+  children?: MockPolygonChildEl[];
+}
+
+interface MockPolygonChildEl {
+  tagName: string;
+  querySelectorAll(sel: string): MockCoordEl[];
 }
 
 interface MockGeometryEl {
@@ -44,6 +51,29 @@ function shape(tag: string, coords: string[]): MockShapeEl {
   return {
     tagName: tag.toUpperCase(),
     querySelectorAll: (sel: string): MockCoordEl[] => (sel === 'map-coordinates' ? els : [])
+  };
+}
+
+/**
+ * Build a `<map-multipolygon>` mock. Each entry in `polygons` is the
+ * list of `<map-coordinates>` textContents for one child `<map-polygon>`
+ * (v1 emits a single ring per polygon; holes deferred).
+ */
+function multiPolygonShape(polygons: string[][]): MockShapeEl {
+  const children: MockPolygonChildEl[] = polygons.map((polyCoords) => {
+    const els = polyCoords.map(coord);
+    return {
+      tagName: 'MAP-POLYGON',
+      querySelectorAll: (sel: string): MockCoordEl[] =>
+        sel === 'map-coordinates' ? els : []
+    };
+  });
+  return {
+    tagName: 'MAP-MULTIPOLYGON',
+    children,
+    // The multipolygon branch drives children iteration, but keep a
+    // permissive querySelectorAll in case something upstream calls it.
+    querySelectorAll: (): MockCoordEl[] => []
   };
 }
 
@@ -127,6 +157,48 @@ describe('shapesFromGeometry', () => {
     expect((shapes[0] as { coordinates: [number, number][][] }).coordinates[0]).toHaveLength(5);
   });
 
+  it('parses a map-polygon with a hole (second <map-coordinates> becomes an inner ring)', () => {
+    const g = geometry([
+      shape('map-polygon', [
+        '0 0 10 0 10 10 0 10',
+        '2 2 8 2 8 8 2 8'
+      ])
+    ]);
+    const shapes = shapesFromGeometry(g);
+    expect(shapes).toHaveLength(1);
+    expect(shapes[0]!.kind).toBe('Polygon');
+    const rings = (shapes[0] as { coordinates: [number, number][][] }).coordinates;
+    expect(rings).toHaveLength(2);
+    expect(rings[0]).toEqual([
+      [0, 0],
+      [10, 0],
+      [10, 10],
+      [0, 10],
+      [0, 0]
+    ]);
+    expect(rings[1]).toEqual([
+      [2, 2],
+      [8, 2],
+      [8, 8],
+      [2, 8],
+      [2, 2]
+    ]);
+  });
+
+  it('skips degenerate <map-coordinates> rings and keeps the valid ones', () => {
+    const g = geometry([
+      shape('map-polygon', [
+        '0 0 10 0 10 10 0 10',
+        '5 5', // degenerate: fewer than 3 pairs
+        '3 3 4 3 4 4 3 4'
+      ])
+    ]);
+    const shapes = shapesFromGeometry(g);
+    const rings = (shapes[0] as { coordinates: [number, number][][] }).coordinates;
+    expect(rings).toHaveLength(2);
+    expect(rings[1]![0]).toEqual([3, 3]);
+  });
+
   it('yields multiple shapes when siblings are present', () => {
     const g = geometry([
       shape('map-point', ['0 0']),
@@ -139,7 +211,7 @@ describe('shapesFromGeometry', () => {
   });
 
   it('ignores unsupported geometry element names', () => {
-    const g = geometry([shape('map-multipoint', ['0 0 1 1'])]);
+    const g = geometry([shape('map-geometrycollection', ['0 0 1 1'])]);
     expect(shapesFromGeometry(g)).toEqual([]);
   });
 
@@ -235,5 +307,329 @@ describe('shapesToPcrsBounds', () => {
     expect(b).not.toBeNull();
     expect(b!.min[0]).toBeCloseTo(-b!.max[0], 6);
     expect(b!.min[1]).toBeCloseTo(-b!.max[1], 6);
+  });
+});
+
+describe('shapesFromGeometry — <map-multipoint>', () => {
+  it('parses all pairs from a single <map-coordinates> child into one MultiPoint', () => {
+    const g = geometry([shape('map-multipoint', ['-75 45 -74 46 -73 47'])]);
+    expect(shapesFromGeometry(g)).toEqual([
+      {
+        kind: 'MultiPoint',
+        coordinates: [
+          [-75, 45],
+          [-74, 46],
+          [-73, 47]
+        ]
+      }
+    ]);
+  });
+
+  it('flattens multiple <map-coordinates> children into one MultiPoint', () => {
+    // Rare shape but MapML.js's path.js concatenates them, so we do too.
+    const g = geometry([shape('map-multipoint', ['-75 45', '-74 46'])]);
+    expect(shapesFromGeometry(g)).toEqual([
+      {
+        kind: 'MultiPoint',
+        coordinates: [
+          [-75, 45],
+          [-74, 46]
+        ]
+      }
+    ]);
+  });
+
+  it('rejects a multipoint with zero pairs', () => {
+    const g = geometry([shape('map-multipoint', [''])]);
+    expect(shapesFromGeometry(g)).toEqual([]);
+  });
+
+  it('renders a MultiPoint as GeoJSON, reprojecting from PCRS', () => {
+    const features = shapesToGeoJson(
+      [{ kind: 'MultiPoint', coordinates: [[0, 0], [0, 0]] }],
+      'pcrs',
+      'OSMTILE'
+    );
+    expect(features).toHaveLength(1);
+    expect(features[0]!.geometry.type).toBe('MultiPoint');
+    const coords = (features[0]!.geometry as GeoJSON.MultiPoint).coordinates;
+    expect(coords).toHaveLength(2);
+    expect(coords[0]![0]).toBeCloseTo(0, 6);
+    expect(coords[0]![1]).toBeCloseTo(0, 6);
+  });
+
+  it('MultiPoint PCRS bounds is the min/max over all points', () => {
+    const b = shapesToPcrsBounds(
+      [{ kind: 'MultiPoint', coordinates: [[10, 20], [-5, 30], [40, 0]] }],
+      'pcrs',
+      'OSMTILE'
+    );
+    expect(b).toEqual({ min: [-5, 0], max: [40, 30] });
+  });
+});
+
+describe('shapesFromGeometry — <map-multilinestring>', () => {
+  it('parses each <map-coordinates> child as its own line', () => {
+    const g = geometry([
+      shape('map-multilinestring', ['0 0 1 1 2 2', '10 10 20 20'])
+    ]);
+    expect(shapesFromGeometry(g)).toEqual([
+      {
+        kind: 'MultiLineString',
+        coordinates: [
+          [
+            [0, 0],
+            [1, 1],
+            [2, 2]
+          ],
+          [
+            [10, 10],
+            [20, 20]
+          ]
+        ]
+      }
+    ]);
+  });
+
+  it('drops lines with fewer than 2 pairs and keeps the rest', () => {
+    const g = geometry([
+      shape('map-multilinestring', ['0 0', '10 10 20 20'])
+    ]);
+    const shapes = shapesFromGeometry(g);
+    expect(shapes).toHaveLength(1);
+    expect((shapes[0] as { coordinates: [number, number][][] }).coordinates).toEqual([
+      [
+        [10, 10],
+        [20, 20]
+      ]
+    ]);
+  });
+
+  it('rejects a multilinestring with no valid lines', () => {
+    const g = geometry([shape('map-multilinestring', ['0 0'])]);
+    expect(shapesFromGeometry(g)).toEqual([]);
+  });
+
+  it('renders a MultiLineString as GeoJSON', () => {
+    const features = shapesToGeoJson(
+      [
+        {
+          kind: 'MultiLineString',
+          coordinates: [
+            [
+              [0, 0],
+              [1, 1]
+            ],
+            [
+              [2, 2],
+              [3, 3]
+            ]
+          ]
+        }
+      ],
+      'gcrs',
+      'OSMTILE'
+    );
+    expect(features).toEqual([
+      {
+        type: 'Feature',
+        geometry: {
+          type: 'MultiLineString',
+          coordinates: [
+            [
+              [0, 0],
+              [1, 1]
+            ],
+            [
+              [2, 2],
+              [3, 3]
+            ]
+          ]
+        },
+        properties: {}
+      }
+    ]);
+  });
+
+  it('MultiLineString PCRS bounds unions every vertex on every line', () => {
+    const b = shapesToPcrsBounds(
+      [
+        {
+          kind: 'MultiLineString',
+          coordinates: [
+            [
+              [0, 0],
+              [10, 10]
+            ],
+            [
+              [-5, 20],
+              [15, -3]
+            ]
+          ]
+        }
+      ],
+      'pcrs',
+      'OSMTILE'
+    );
+    expect(b).toEqual({ min: [-5, -3], max: [15, 20] });
+  });
+});
+
+describe('shapesFromGeometry — <map-multipolygon>', () => {
+  it('parses each <map-polygon> child as its own polygon', () => {
+    const g = geometry([
+      multiPolygonShape([
+        ['0 0 10 0 10 10 0 10'],
+        ['20 20 30 20 30 30 20 30']
+      ])
+    ]);
+    const shapes = shapesFromGeometry(g);
+    expect(shapes).toHaveLength(1);
+    expect(shapes[0]!.kind).toBe('MultiPolygon');
+    expect(
+      (shapes[0] as { coordinates: [number, number][][][] }).coordinates
+    ).toEqual([
+      [
+        [
+          [0, 0],
+          [10, 0],
+          [10, 10],
+          [0, 10],
+          [0, 0]
+        ]
+      ],
+      [
+        [
+          [20, 20],
+          [30, 20],
+          [30, 30],
+          [20, 30],
+          [20, 20]
+        ]
+      ]
+    ]);
+  });
+
+  it('drops polygons with fewer than 3 vertex pairs and keeps the rest', () => {
+    const g = geometry([
+      multiPolygonShape([
+        ['0 0 1 0'], // only 2 pairs — invalid
+        ['20 20 30 20 30 30 20 30']
+      ])
+    ]);
+    const shapes = shapesFromGeometry(g);
+    expect(shapes).toHaveLength(1);
+    expect(
+      (shapes[0] as { coordinates: [number, number][][][] }).coordinates
+    ).toHaveLength(1);
+  });
+
+  it('honours holes on a child <map-polygon> inside <map-multipolygon>', () => {
+    // Matches the New Brunswick shape: the first polygon has an outer
+    // ring plus three small hole rings; the second polygon is a plain
+    // outer ring. Regression for the "misrendered multipolygon" bug.
+    const g = geometry([
+      multiPolygonShape([
+        [
+          '0 0 100 0 100 100 0 100',
+          '10 10 20 10 20 20 10 20',
+          '40 40 50 40 50 50 40 50',
+          '70 70 80 70 80 80 70 80'
+        ],
+        ['200 200 210 200 210 210 200 210']
+      ])
+    ]);
+    const shapes = shapesFromGeometry(g);
+    expect(shapes).toHaveLength(1);
+    const polys = (shapes[0] as { coordinates: [number, number][][][] })
+      .coordinates;
+    expect(polys).toHaveLength(2);
+    // First polygon: 1 outer + 3 holes.
+    expect(polys[0]).toHaveLength(4);
+    expect(polys[0]![1]).toEqual([
+      [10, 10],
+      [20, 10],
+      [20, 20],
+      [10, 20],
+      [10, 10]
+    ]);
+    // Second polygon: just an outer ring.
+    expect(polys[1]).toHaveLength(1);
+  });
+
+  it('rejects a multipolygon with no valid polygons', () => {
+    const g = geometry([multiPolygonShape([['0 0']])]);
+    expect(shapesFromGeometry(g)).toEqual([]);
+  });
+
+  it('renders a MultiPolygon as GeoJSON', () => {
+    const features = shapesToGeoJson(
+      [
+        {
+          kind: 'MultiPolygon',
+          coordinates: [
+            [
+              [
+                [0, 0],
+                [1, 0],
+                [1, 1],
+                [0, 1],
+                [0, 0]
+              ]
+            ]
+          ]
+        }
+      ],
+      'gcrs',
+      'OSMTILE'
+    );
+    expect(features).toHaveLength(1);
+    expect(features[0]!.geometry.type).toBe('MultiPolygon');
+    expect(
+      (features[0]!.geometry as GeoJSON.MultiPolygon).coordinates
+    ).toEqual([
+      [
+        [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+          [0, 0]
+        ]
+      ]
+    ]);
+  });
+
+  it('MultiPolygon PCRS bounds unions every vertex on every ring', () => {
+    const b = shapesToPcrsBounds(
+      [
+        {
+          kind: 'MultiPolygon',
+          coordinates: [
+            [
+              [
+                [0, 0],
+                [10, 0],
+                [10, 10],
+                [0, 10],
+                [0, 0]
+              ]
+            ],
+            [
+              [
+                [-5, -5],
+                [3, -5],
+                [3, 20],
+                [-5, 20],
+                [-5, -5]
+              ]
+            ]
+          ]
+        }
+      ],
+      'pcrs',
+      'OSMTILE'
+    );
+    expect(b).toEqual({ min: [-5, -5], max: [10, 20] });
   });
 });

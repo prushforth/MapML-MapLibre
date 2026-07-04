@@ -155,12 +155,23 @@ export class MapLibreRenderer implements MapRenderer {
     const visLayout = { visibility: visible ? ('visible' as const) : ('none' as const) };
     const { fill, line, circle } = featureSubLayerIds(id);
     // Painter-order: fills at the bottom, then strokes, then points on top.
+    // Every filter accepts BOTH the singular geometry type and its
+    // `Multi*` sibling, because `['geometry-type']` on a GeoJSON
+    // source returns the exact author-emitted type (e.g. `MultiPolygon`
+    // stays `MultiPolygon`; MapLibre does not collapse it to `Polygon`
+    // the way Mapbox Vector Tiles historically did). Omitting the
+    // `Multi*` case would leave MultiPolygon features unfilled + un-
+    // stroked, MultiLineString unstroked, and MultiPoint uncircled.
     if (!map.getLayer(fill)) {
       map.addLayer({
         id: fill,
         source: id,
         type: 'fill',
-        filter: featureZoomFilter(['==', ['geometry-type'], 'Polygon']),
+        filter: featureZoomFilter([
+          'in',
+          ['geometry-type'],
+          ['literal', ['Polygon', 'MultiPolygon']]
+        ]),
         paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.2 },
         layout: visLayout
       });
@@ -174,7 +185,7 @@ export class MapLibreRenderer implements MapRenderer {
         filter: featureZoomFilter([
           'in',
           ['geometry-type'],
-          ['literal', ['LineString', 'Polygon']]
+          ['literal', ['LineString', 'MultiLineString', 'Polygon', 'MultiPolygon']]
         ]),
         paint: { 'line-color': '#3388ff', 'line-width': 3, 'line-opacity': 1 },
         layout: { ...visLayout, 'line-join': 'round', 'line-cap': 'round' }
@@ -186,7 +197,11 @@ export class MapLibreRenderer implements MapRenderer {
         id: circle,
         source: id,
         type: 'circle',
-        filter: featureZoomFilter(['==', ['geometry-type'], 'Point']),
+        filter: featureZoomFilter([
+          'in',
+          ['geometry-type'],
+          ['literal', ['Point', 'MultiPoint']]
+        ]),
         paint: {
           'circle-color': '#3388ff',
           'circle-radius': 5,
