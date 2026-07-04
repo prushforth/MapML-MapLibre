@@ -106,6 +106,19 @@ export interface Locale {
    */
   popupZoom: string;
   /**
+   * Column header for the "property name" column of the default
+   * `<map-properties>` table emitted by
+   * {@link buildPropertiesTable}. Mirrors MapML.js's
+   * `locale.popupPropName` (used by `Util._properties2Table`).
+   */
+  popupPropName: string;
+  /**
+   * Column header for the "property value" column of the default
+   * `<map-properties>` table. Mirrors MapML.js's
+   * `locale.popupPropValue`.
+   */
+  popupPropValue: string;
+  /**
    * `title` / `aria-label` for the popup nav bar's `|<` button, which
    * closes the popup and focuses the map. Mirrors MapML.js's
    * `locale.kbdFocusMap` (used by `_attachSkipButtons`).
@@ -175,6 +188,8 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'dfPastedLayer',
   'dfFeatureCaption',
   'popupZoom',
+  'popupPropName',
+  'popupPropValue',
   'kbdFocusMap',
   'kbdPrevFeature',
   'kbdNextFeature',
@@ -290,8 +305,43 @@ const _initialLocale: Locale =
  * The `M` compatibility singleton. Mirrors MapML.js's `window.M` so
  * pages that inspect or override `M.options.locale` work here too.
  * Also attached to `window` (browsers only) as a side-effect below.
+ *
+ * Additional members are bolted on from other modules to avoid
+ * circular imports — e.g. `M.geojson2mapml` is assigned in
+ * `src/index.ts`. The type below lists them as optional so
+ * consumers can call them without a cast.
  */
-export const M: { options: MOptions } = {
+export interface MSingleton {
+  options: MOptions;
+  /**
+   * MapML.js-parity binding. Assigned in `src/index.ts`; call as
+   * `M.geojson2mapml(json, options?)` to get back a detached
+   * `<map-layer>` element to append. Mirrors
+   * `M.geojson2mapml = Util.geojson2mapml` from MapML.js's
+   * `src/mapml/GlobalM.js`.
+   *
+   * The signature is intentionally lax so this file can stay
+   * independent of `src/core/geojson2mapml.ts` (avoiding the circular
+   * import that would arise if the pure function imported `M` for
+   * its locale default *and* this interface referenced the function's
+   * exported type). See `src/index.ts` for the assignment site.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  geojson2mapml?: (json: any, options?: any, locale?: Locale) => HTMLElement;
+  /**
+   * MapML.js-parity binding. Assigned in `src/index.ts`; call as
+   * `M.mapml2geojson(layerEl, options?)` to get a GeoJSON
+   * `FeatureCollection`. Mirrors `M.mapml2geojson =
+   * Util.mapml2geojson` from `../MapML.js/src/mapml/GlobalM.js`.
+   *
+   * Signature intentionally lax for the same reason as
+   * {@link geojson2mapml}.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mapml2geojson?: (layer: Element, options?: any) => any;
+}
+
+export const M: MSingleton = {
   options: {
     locale: cloneLocale(_initialLocale),
     localeEn,
@@ -374,7 +424,7 @@ export function getViewerLocale(viewer: Element): Locale {
 // MapML.js where `window.M = M`. Guarded so this module is safe to
 // import in Node (build tools, unit tests).
 if (typeof window !== 'undefined') {
-  (window as unknown as { M?: { options: MOptions } }).M = M;
+  (window as unknown as { M?: MSingleton }).M = M;
 }
 
 // Apply any pre-existing `<map-options>` runtime override. Must run

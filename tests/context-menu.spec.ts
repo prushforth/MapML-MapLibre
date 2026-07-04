@@ -427,7 +427,7 @@ test.describe('ContextMenu', () => {
     await expect(debug.locator('.mapml-contextmenu-submenu-indicator')).toHaveCount(0);
   });
 
-  test('menu item order matches MapML.js (Back/Forward/Reload/Fullscreen/—/Copy/Paste/—/Toggle Controls/Toggle Debug)', async ({ page }) => {
+  test('menu item order matches MapML.js (Back/Forward/Reload/Fullscreen/—/Copy/Paste/—/Toggle Controls/Toggle Debug/View Source)', async ({ page }) => {
     await page.goto('/demo/');
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
@@ -453,7 +453,8 @@ test.describe('ContextMenu', () => {
       'paste',
       '---',
       'toggle-controls',
-      'toggle-debug'
+      'toggle-debug',
+      'view-source'
     ]);
   });
 });
@@ -706,5 +707,195 @@ test.describe('ContextMenu \u2014 Paste', () => {
       const pasted = v.layers.find((l) => l.label === 'Pasted OSM');
       return pasted !== undefined && !pasted.hasAttribute('disabled');
     });
+  });
+
+  test('P key pastes a GeoJSON Feature as a new <map-layer> via geojson2mapml', async ({ page }) => {
+    // MapML.js `Util._pasteLayer` routes JSON-shaped text to
+    // `mapEl.geojson2mapml(JSON.parse(text))`. Our port replaces the
+    // previous log-and-noop branch with the same call.
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+
+    const geojson = JSON.stringify({
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        coordinates: [-75.6916809, 45.4186964]
+      },
+      properties: { name: 'Ottawa', pop: 934243 }
+    });
+    await page.evaluate((s) => navigator.clipboard.writeText(s), geojson);
+
+    const before = await viewer.evaluate(
+      (el) => (el as unknown as { layers: readonly unknown[] }).layers.length
+    );
+
+    await rightClickCanvas(page);
+    await page.keyboard.press('p');
+
+    await page.waitForFunction(
+      (count) =>
+        (document.querySelector('mapml-viewer') as unknown as {
+          layers: readonly unknown[];
+        }).layers.length > count,
+      before
+    );
+
+    // The new layer should carry a <map-feature> with a <map-point>
+    // and the GeoJSON properties rendered as a table (mirrors
+    // MapML.js's default `_properties2Table`).
+    const shape = await viewer.evaluate((el) => {
+      const layers = (el as unknown as {
+        layers: readonly Element[];
+      }).layers;
+      const last = layers[layers.length - 1] as Element;
+      return {
+        hasFeature: !!last.querySelector('map-feature'),
+        hasPoint: !!last.querySelector('map-geometry > map-point > map-coordinates'),
+        coords:
+          last
+            .querySelector('map-geometry > map-point > map-coordinates')
+            ?.textContent?.trim() ?? '',
+        hasTable: !!last.querySelector('map-properties table'),
+        propKeys: Array.from(last.querySelectorAll('map-properties tbody th')).map(
+          (th) => th.textContent
+        ),
+        // extent + projection + cs metas that geojson2mapml always emits
+        metaNames: Array.from(last.querySelectorAll(':scope > map-meta')).map(
+          (m) => m.getAttribute('name')
+        )
+      };
+    });
+    expect(shape.hasFeature).toBe(true);
+    expect(shape.hasPoint).toBe(true);
+    expect(shape.coords).toBe('-75.6916809 45.4186964');
+    expect(shape.hasTable).toBe(true);
+    expect(shape.propKeys).toEqual(['name', 'pop']);
+    expect(shape.metaNames).toEqual(['extent', 'projection', 'cs']);
+  });
+
+  test('P key pastes a GeoJSON FeatureCollection with one <map-feature> per input feature', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+
+    const geojson = JSON.stringify({
+      type: 'FeatureCollection',
+      name: 'Two Cities',
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [-75.69, 45.42] },
+          properties: { city: 'Ottawa' }
+        },
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [-73.57, 45.51] },
+          properties: { city: 'Montreal' }
+        }
+      ]
+    });
+    await page.evaluate((s) => navigator.clipboard.writeText(s), geojson);
+
+    await rightClickCanvas(page);
+    await page.keyboard.press('p');
+
+    await page.waitForFunction(() =>
+      (document.querySelector('mapml-viewer') as unknown as {
+        layers: readonly { label: string }[];
+      }).layers.some((l) => l.label === 'Two Cities')
+    );
+
+    const featureCount = await viewer.evaluate((el) => {
+      const layers = (el as unknown as {
+        layers: readonly Element[];
+      }).layers;
+      const two = layers.find(
+        (l) => (l as unknown as { label: string }).label === 'Two Cities'
+      ) as Element;
+      return two.querySelectorAll('map-feature').length;
+    });
+    expect(featureCount).toBe(2);
+  });
+});
+
+// -----------------------------------------------------------------------
+// View Source
+// -----------------------------------------------------------------------
+
+test.describe('ContextMenu \u2014 View Source', () => {
+  test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+  test('View Source item is present, enabled, labelled, and carries the V shortcut hint', async ({ page }) => {
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    await rightClickCanvas(page);
+
+    const item = viewer.locator(ITEM('view-source'));
+    await expect(item).toBeVisible();
+    await expect(item).toBeEnabled();
+    await expect(item.locator('> span').first()).toHaveText('View Map Source');
+    await expect(item.locator('kbd')).toHaveText('V');
+  });
+
+  test('V key opens a new tab whose text contains the viewer markup (indented)', async ({ page, context }) => {
+    // Confirms two things at once: the shortcut wires through
+    // `MapmlViewer.viewSource()` (so it opens a popup) and the
+    // pretty-printer emits newline-separated indented markup rather
+    // than a single long `outerHTML` line.
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+
+    await rightClickCanvas(page);
+    const [popup] = await Promise.all([
+      context.waitForEvent('page'),
+      page.keyboard.press('v')
+    ]);
+    // The blob URL loads plain text; grab the rendered content.
+    await popup.waitForLoadState('domcontentloaded');
+    const text = await popup.evaluate(() => document.body.innerText);
+
+    expect(text.startsWith('<mapml-viewer')).toBe(true);
+    expect(text.trimEnd().endsWith('</mapml-viewer>')).toBe(true);
+    // Pretty-printed \u2014 at least one child element should live on
+    // its own indented line. `demo/index.html` seeds the viewer with
+    // <map-layer>, so its opening tag should appear after a newline
+    // and some leading whitespace.
+    expect(/\n\s+<map-layer/.test(text)).toBe(true);
+  });
+
+  test('View Source shows the DOM as it was at connect time, ignoring subsequent pastes', async ({ page, context }) => {
+    // MapML.js snapshots `outerHTML` in `connectedCallback` so pastes
+    // don't drift the "source" away from the author's original
+    // markup. We match \u2014 the snapshot lives in `#source`.
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+
+    // Paste a distinctive marker layer via clipboard route so it
+    // enters the viewer through the same code path a user would use.
+    const marker = '<map-layer label="Should Not Appear In Source" checked></map-layer>';
+    await page.evaluate((s) => navigator.clipboard.writeText(s), marker);
+    await rightClickCanvas(page);
+    await page.keyboard.press('p');
+    await page.waitForFunction(() =>
+      (document.querySelector('mapml-viewer') as unknown as {
+        layers: readonly { label: string }[];
+      }).layers.some((l) => l.label === 'Should Not Appear In Source')
+    );
+
+    // Now open View Source.
+    await rightClickCanvas(page);
+    const [popup] = await Promise.all([
+      context.waitForEvent('page'),
+      page.keyboard.press('v')
+    ]);
+    await popup.waitForLoadState('domcontentloaded');
+    const text = await popup.evaluate(() => document.body.innerText);
+
+    expect(text).not.toContain('Should Not Appear In Source');
   });
 });

@@ -13,6 +13,11 @@ import {
   type FeatureCS,
   type FeatureShape
 } from '../core/feature';
+import {
+  featureToGeoJson,
+  type Mapml2GeojsonFeature,
+  type Mapml2GeojsonOptions
+} from '../core/mapml2geojson';
 import type { MapLayer } from './map-layer';
 import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
@@ -323,6 +328,17 @@ export class MapFeature extends HTMLElement {
     if (map.getZoom() < this.min) {
       map.setZoom(this.min);
     }
+  }
+
+  /**
+   * Serialise this `<map-feature>` as a GeoJSON `Feature`. Mirrors
+   * MapML.js's `<map-feature>.mapml2geojson(options)`. Uses the same
+   * property-extraction + coordinate-transform semantics as
+   * {@link mapml2geojson} on `<map-layer>`.
+   */
+  mapml2geojson(options: Mapml2GeojsonOptions = {}): Mapml2GeojsonFeature {
+    const projection = options.projection ?? this.viewer?.projection ?? 'OSMTILE';
+    return featureToGeoJson(this, options, null, projection);
   }
 
   connectedCallback(): void {

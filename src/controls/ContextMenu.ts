@@ -14,17 +14,17 @@ import {
  *
  * Item ordering matches MapML.js's `src/mapml/handlers/ContextMenu.js`
  * verbatim (Back / Forward / Reload / Fullscreen / — / Copy / Paste /
- * — / Toggle Controls / Toggle Debug Mode). Copy opens a submenu popup
- * (Map / Extent / Location) mounted as a sibling of the main menu in
- * the viewer's shadow root; Paste consumes the clipboard and delegates
- * to {@link pasteToViewer}. Toggle Debug Mode ships *disabled* until
- * the debug overlay lands.
+ * — / Toggle Controls / Toggle Debug Mode / View Source). Copy opens
+ * a submenu popup (Map / Extent / Location) mounted as a sibling of
+ * the main menu in the viewer's shadow root; Paste consumes the
+ * clipboard and delegates to {@link pasteToViewer}. Toggle Debug Mode
+ * ships *disabled* until the debug overlay lands. View Source calls
+ * {@link MapmlViewer.viewSource}, which opens a new tab with the
+ * pretty-printed viewer markup.
  *
  * Currently active items: Back / Forward / Reload / Fullscreen / Copy
- * (with Map / Extent / Location submenu) / Paste / Toggle Controls.
- * Deferred (disabled) item: Toggle Debug Mode. The View Map Source
- * item at MapML.js index 10 is intentionally omitted for now; add it
- * back alongside the actual serializer.
+ * (with Map / Extent / Location submenu) / Paste / Toggle Controls /
+ * View Source. Deferred (disabled) item: Toggle Debug Mode.
  *
  * The menu is rendered into the viewer's shadow root (not into a
  * MapLibre control well) so its positioning is unconstrained.
@@ -43,6 +43,7 @@ import {
  *     - `T`   toggle controls
  *     - `C`   open Copy submenu (focus lands on first submenu item)
  *     - `P`   paste from clipboard
+ *     - `V`   view source (opens a new tab with pretty-printed markup)
  *     - `Enter` / `Space`   activate focused item
  *     - `Escape`   close
  *     - `ArrowUp` / `ArrowDown` / `Home` / `End`   navigation
@@ -232,7 +233,7 @@ export class ContextMenu {
     // MapML.js index → our index (mapping shown for clarity):
     //   0 Back, 1 Forward, 2 Reload, 3 Fullscreen, 4 sep,
     //   5 Copy (submenu), 6 Paste, 7 sep, 8 Toggle Controls, 9 Debug,
-    //   (10 View Source — deferred, not added here).
+    //   10 View Source.
     this.#items = [
       make({ kind: 'item', id: 'back', label: L.cmBack, kbd: 'Alt+Left Arrow', run: () => this.#viewer.back(), isEnabled: () => this.#viewer.historyIndex > 0 }),
       make({ kind: 'item', id: 'forward', label: L.cmForward, kbd: 'Alt+Right Arrow', run: () => this.#viewer.forward(), isEnabled: () => this.#viewer.historyIndex + 1 < this.#viewer.historyLength }),
@@ -260,7 +261,8 @@ export class ContextMenu {
       }),
       make({ kind: 'separator' }),
       make({ kind: 'item', id: 'toggle-controls', label: L.cmToggleControls, kbd: 'T', run: () => this.#toggleControls() }),
-      make({ kind: 'item', id: 'toggle-debug', label: L.cmToggleDebug, kbd: 'D', run: () => {}, isEnabled: () => false })
+      make({ kind: 'item', id: 'toggle-debug', label: L.cmToggleDebug, kbd: 'D', run: () => {}, isEnabled: () => false }),
+      make({ kind: 'item', id: 'view-source', label: L.cmViewSource, kbd: 'V', run: () => this.#viewer.viewSource() })
     ];
   }
 
@@ -582,6 +584,18 @@ export class ContextMenu {
         }
         return false;
       }
+      case 'KeyV': {
+        const view = this.#items.find(
+          (it): it is Extract<ContextMenuItem, { kind: 'item' }> =>
+            it.kind === 'item' && it.id === 'view-source'
+        );
+        if (view && !view.el.disabled) {
+          e.preventDefault();
+          view.el.click();
+          return true;
+        }
+        return false;
+      }
       default:
         return false;
     }
@@ -724,6 +738,7 @@ export class ContextMenu {
       case 'KeyF':
       case 'KeyC':
       case 'KeyP':
+      case 'KeyV':
         // Delegate to the shared letter-shortcut handler so keyboard
         // (menu-focused) and mouse-opened (focus-elsewhere) flows go
         // through the same branch.

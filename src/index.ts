@@ -63,6 +63,35 @@ export {
   parseMetaContent,
   parseZoomMeta
 } from './core/mapMeta';
+export type {
+  GeoJsonInput,
+  GeoJsonFeature,
+  GeoJsonFeatureCollection,
+  GeoJsonGeometry,
+  Geojson2MapmlOptions
+} from './core/geojson2mapml';
+export { geojson2mapml } from './core/geojson2mapml';
+export type {
+  Mapml2GeojsonOptions,
+  Mapml2GeojsonFeatureCollection,
+  Mapml2GeojsonFeature,
+  Mapml2GeojsonGeometry
+} from './core/mapml2geojson';
+export { mapml2geojson } from './core/mapml2geojson';
+
+// MapML.js-parity: hang `geojson2mapml` + `mapml2geojson` off the
+// global `M` singleton so pages can call `M.geojson2mapml(json,
+// options)` / `M.mapml2geojson(layer, options)` unchanged. Mirrors
+// `M.geojson2mapml = Util.geojson2mapml` / `M.mapml2geojson =
+// Util.mapml2geojson` in `../MapML.js/src/mapml/GlobalM.js`. Done
+// here (not in `src/i18n/locale.ts`) to avoid a circular import —
+// `geojson2mapml` itself imports `M` to default the `locale` argument.
+import { M } from './i18n/locale';
+import { geojson2mapml as _geojson2mapml } from './core/geojson2mapml';
+import { mapml2geojson as _mapml2geojson } from './core/mapml2geojson';
+M.geojson2mapml = _geojson2mapml;
+M.mapml2geojson = _mapml2geojson;
+export { M };
 
 if (typeof customElements !== 'undefined') {
   const define = (name: string, ctor: CustomElementConstructor): void => {

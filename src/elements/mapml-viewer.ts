@@ -8,7 +8,13 @@ import {
   projectionMaxZoom,
   type MapmlExtent
 } from '../core/crs';
+import {
+  geojson2mapml as geojsonToMapmlLayer,
+  type GeoJsonInput,
+  type Geojson2MapmlOptions
+} from '../core/geojson2mapml';
 import { parseExtentMeta, parseZoomMeta, type ExtentMeta, type ZoomMeta } from '../core/mapMeta';
+import { prettyPrintMapml } from '../core/prettyPrintMapml';
 import { isMapmlProjection, isUnsupportedMapmlProjection, type MapmlProjection } from '../core/projection';
 import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
 import type { RendererInitOptions } from '../renderer/MapRenderer';
@@ -170,6 +176,19 @@ export class MapmlViewer extends HTMLElement {
    * the author has taken over and we release management.
    */
   #lastWrittenAriaLabel: string | null = null;
+  /**
+   * Snapshot of the viewer's `outerHTML` at the moment
+   * {@link connectedCallback} first runs. Consumed by
+   * {@link MapmlViewer.viewSource}, which opens a new tab containing
+   * this text (pretty-printed for readability).
+   *
+   * Captured once (`null` beforehand) so subsequent runtime mutations
+   * of the light DOM — pastes, `<map-layer>` additions, drag-and-drop —
+   * don't drift the "source" view away from the author's original
+   * markup. Matches MapML.js's `this._source = this.outerHTML`
+   * assignment in `src/mapml-viewer.js#connectedCallback`.
+   */
+  #source: string | null = null;
 
   constructor() {
     super();
@@ -194,6 +213,13 @@ ${featureFocusCss}`;
   connectedCallback(): void {
     if (this.#connected) return;
     this.#connected = true;
+
+    // Snapshot the author's markup once, before we mount any controls
+    // or observers that could mutate light-DOM. `viewSource()` serves
+    // this back verbatim (pretty-printed) so the "View Source"
+    // context-menu item always shows the original, not the post-run
+    // DOM. Matches MapML.js.
+    this.#source = this.outerHTML;
 
     // Initialise the token list before we install controls, since the
     // install logic reads `contains('geolocation')` etc. Reflect the
@@ -423,6 +449,70 @@ ${featureFocusCss}`;
     const map = this.#renderer.map;
     if (!map) return;
     map.jumpTo({ center: [lon, lat], zoom });
+  }
+
+  /**
+   * Open a new window / tab containing the viewer's captured markup
+   * for the "View Source" affordance.
+   *
+   * The source is the snapshot taken by {@link connectedCallback} — so
+   * pastes and other runtime mutations don't drift what the user
+   * sees away from the original document.
+   *
+   * MapML.js's `viewSource()` blobs `outerHTML` verbatim (a single
+   * long line). MapML-MapLibre pretty-prints it via
+   * {@link prettyPrintMapml} so the tab shows a readable, indented
+   * tree — the user still sees the same MapML, just formatted.
+   *
+   * Uses a `blob:` URL + `window.open` so the new tab has an isolated
+   * origin (nothing on the source page can script into it). Called
+   * from the map-level context menu's "View Source" item and its
+   * `V` shortcut.
+   */
+  viewSource(): void {
+    const raw = this.#source ?? this.outerHTML;
+    let body: string;
+    try {
+      // Re-parse the snapshot in a detached document so we don't have
+      // to walk the live viewer (which has been mutated by observers /
+      // upgrades). Falls back to raw text on any parser hiccup.
+      const doc = new DOMParser().parseFromString(raw, 'text/html');
+      const root = doc.querySelector('mapml-viewer');
+      body = root !== null ? prettyPrintMapml(root) : raw;
+    } catch {
+      body = raw;
+    }
+    const blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
+    // Delay revocation so the new tab has time to load the blob URL.
+    // Same trade-off MapML.js makes (it revokes immediately, which
+    // works in current browsers because the blob is copied on `open`,
+    // but delaying is safer).
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  /**
+   * Build a `<map-layer>` from GeoJSON and append it to this viewer.
+   *
+   * Mirrors MapML.js's `mapEl.geojson2mapml` (`src/mapml-viewer.js`).
+   * Delegates the actual construction to the renderer-agnostic
+   * {@link geojsonToMapmlLayer} helper; the wrapper only supplies the
+   * viewer's projection as the default (when the caller didn't
+   * override it via `options.projection`) and appends the result.
+   *
+   * @returns The appended `<map-layer>` element, so callers can chain
+   *   further mutations (e.g. tweak the label, register listeners).
+   */
+  geojson2mapml(
+    json: GeoJsonInput | string,
+    options: Geojson2MapmlOptions = {}
+  ): HTMLElement {
+    const opts: Geojson2MapmlOptions = { ...options };
+    if (opts.projection === undefined) opts.projection = this.projection;
+    const layer = geojsonToMapmlLayer(json, opts, this.locale);
+    this.appendChild(layer);
+    return layer;
   }
 
   #applySizeAttribute(name: 'width' | 'height'): void {

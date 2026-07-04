@@ -245,7 +245,7 @@ intentionally out of scope (SKIP).
 ## Suggested next slices (smallest-effort, highest-value first)
 
 Recent slices that landed (with tests in `tests/`, currently
-82/82 Playwright green; Vitest 22/22):
+227/227 Playwright green; Vitest 99/99):
 
 - unknown-projection warning + WGS84/CBMTILE/APSTILE distinction
 - layerLabel default `'Layer'`
@@ -452,10 +452,7 @@ Recent slice that landed (extent derivation, MapML.js-parity envelope shape):
   [tests/extent-derivation.spec.ts](tests/extent-derivation.spec.ts);
   smoke's `layer.extent` test updated to the envelope shape.
 
-After that small win, the next concentrated TDD push is either
-**View Source + `geojson2mapml` port** (finishes the map-level
-menu: `cmViewSource` and closes the loop on GeoJSON paste via
-`geojson2mapml`, currently the only paste shape we log-and-ignore) or
+After that small win, the next concentrated TDD push is
 **proj4 + non-OSMTILE CRS tables** to unblock CBMTILE / APSTILE /
 WGS84 renderers. Most of what we need for OSMTILE already lives in
 [src/core/crs.ts](src/core/crs.ts); the Copy submenu already routes
@@ -500,3 +497,82 @@ Recent slice that landed (`<map-feature>` popups):
   `<map-layer>.zoomTo` / `<map-extent>.zoomTo` (Point-degenerate
   geometries jump to the centroid + native zoom instead of collapsing
   `fitBounds` to level 0).
+
+Recent slice that landed (View Source + `geojson2mapml`):
+
+- **View Source menu item** \u2014 last entry in the map-level
+  ContextMenu (`V` shortcut), matches MapML.js's `cmViewSource` slot.
+  Wires to a new [`MapmlViewer.viewSource()`](src/elements/mapml-viewer.ts)
+  method that opens a `blob:` URL in a new tab. The tab content is
+  the viewer's markup pretty-printed via
+  [src/core/prettyPrintMapml.ts](src/core/prettyPrintMapml.ts) \u2014
+  a small DOM-walking indenter that classifies each element as
+  `empty` / `textOnly` / `block` / `mixed` and formats accordingly
+  (void elements like `<map-input>` / `<map-meta>` / `<map-link>`
+  self-close; `<script>` / `<style>` keep their bodies verbatim;
+  mixed prose falls back to raw `outerHTML` so we never reflow it).
+  MapML-MapLibre extension over MapML.js's raw `outerHTML` dump. The
+  source is snapshotted in `connectedCallback` (matches
+  `this._source = this.outerHTML`) so post-connect pastes /
+  drag-drop don't drift the tab's contents. New menu-order test
+  updated to include `view-source`; 3 new View Source tests in
+  [tests/context-menu.spec.ts](tests/context-menu.spec.ts) cover
+  presence + shortcut, popup-open + pretty-print, and snapshot
+  immutability under paste.
+- **`geojson2mapml` port** \u2014
+  [src/core/geojson2mapml.ts](src/core/geojson2mapml.ts) is a
+  renderer-agnostic TypeScript port of
+  `../MapML.js/src/mapml/utils/Util.js#geojson2mapml` +
+  `_properties2Table`. Produces a `<map-layer label=\"\u2026\" checked>`
+  with the same `[extent, projection, cs]` `<map-meta>` scaffold
+  MapML.js emits (extent meta uses the exact whitespace quirk so
+  string-diff tests match). Supports Feature, FeatureCollection, and
+  bare Geometry inputs; all seven geometry types (Point / MultiPoint /
+  LineString / MultiLineString / Polygon / MultiPolygon /
+  GeometryCollection) including polygon holes and multipolygon
+  wrapping; explicit and derived `bbox` (`insertAdjacentHTML`'d as
+  the first child); `caption` / `properties` / `geometryFunction`
+  options with the same shape as upstream. Default
+  `<map-properties>` table headers use new `popupPropName` /
+  `popupPropValue` locale keys. Exposed via
+  [`MapmlViewer.geojson2mapml(json, options)`](src/elements/mapml-viewer.ts),
+  matching MapML.js's `mapEl.geojson2mapml`. Wired into
+  [`pasteToViewer`](src/controls/contextMenuCopyPaste.ts) so a
+  GeoJSON blob on the clipboard produces a real `<map-layer>` (was
+  previously log-and-noop). 2 new GeoJSON paste tests in
+  [tests/context-menu.spec.ts](tests/context-menu.spec.ts) cover
+  Feature (asserts geometry, properties table, meta scaffold) and
+  FeatureCollection (asserts one `<map-feature>` per feature).
+
+Recent slice that landed (`mapml2geojson` — reverse direction):
+
+- **`M.mapml2geojson` port** —
+  [src/core/mapml2geojson.ts](src/core/mapml2geojson.ts) is the
+  reverse-direction port of `Util.mapml2geojson` +
+  `_geometry2geojson` + `_table2properties` +
+  `_breakArray` from
+  `../MapML.js/src/mapml/utils/Util.js`. Reads a `<map-layer>` (or a
+  single `<map-feature>`) and emits a plain GeoJSON
+  `FeatureCollection` (or `Feature`) with the exact field ordering
+  MapML.js emits (`{ title, type, bbox?, features }` at the top
+  level, `{ type, geometry, properties }` per feature). All seven
+  geometry shapes plus `GeometryCollection`; polygons carry inner
+  rings; `<map-a>` / `<map-span>` wrappers unwrap into their
+  contained geometry. Property extraction path matches MapML.js:
+  `null` when `<map-properties>` is absent → `propertyFunction`
+  option if provided → `<table>` parsed via `table2properties`
+  (drops `<thead>`, uses cell `innerHTML` verbatim as key / value)
+  → fallback strips HTML tags from the properties element's
+  `innerHTML` into `{ prop0: … }`. Coordinate transform:
+  `transform: true` (default) reprojects `pcrs` coordinates to
+  GCRS via `osmtilePcrsToGcrs`; `transform: false` emits raw source
+  values. Exposed via `M.mapml2geojson`, `MapLayer.mapml2geojson`,
+  and `MapFeature.mapml2geojson` — mirrors upstream's three entry
+  points. 12 new tests in
+  [tests/mapml2geojson.spec.ts](tests/mapml2geojson.spec.ts) cover
+  every geometry type, both property paths, both `transform` modes,
+  bbox extraction, and a round-trip (`M.geojson2mapml` →
+  `M.mapml2geojson`) that confirms the two directions are
+  symmetric. Puts the GeoJSON API at parity with MapML.js for the
+  OSMTILE happy-path; non-OSMTILE PCRS transformation is the same
+  gate as elsewhere (proj4 + CRS tables).

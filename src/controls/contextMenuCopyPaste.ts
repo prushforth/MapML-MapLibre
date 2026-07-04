@@ -22,6 +22,7 @@ import {
   osmtileGcrsToPcrs,
   osmtilePcrsToTcrs
 } from '../core/crs';
+import type { GeoJsonInput } from '../core/geojson2mapml';
 import type { MapmlViewer } from '../elements/mapml-viewer';
 import type { Locale } from '../i18n/locale';
 
@@ -267,9 +268,11 @@ export async function writeToClipboard(text: string): Promise<void> {
  *      GeoJSON URLs are handled the same as MapML URLs for now (a
  *      future geojson2mapml port will branch inside the map-layer
  *      element instead of here).
- *
- * GeoJSON JSON text is not yet supported (no geojson2mapml port); the
- * function logs a warning and returns without side effects.
+ *   4. GeoJSON JSON text (Feature / FeatureCollection / Geometry)
+ *      \u2192 handed to {@link MapmlViewer.geojson2mapml}, which
+ *      builds and appends a `<map-layer>` containing one
+ *      `<map-feature>` per input feature. Uses the viewer's own
+ *      projection.
  *
  * Async so callers can `await` the paste before assertions.
  */
@@ -322,17 +325,13 @@ export async function pasteToViewer(
     // Not a URL; fall through.
   }
 
-  // Last resort: try GeoJSON. Not implemented yet; log and no-op.
+  // Last resort: try GeoJSON. Recognise Feature / FeatureCollection /
+  // any Geometry, and delegate to viewer.geojson2mapml — same routing
+  // MapML.js's `Util._pasteLayer` uses (`mapEl.geojson2mapml(JSON.parse(text))`).
   try {
     const parsed: unknown = JSON.parse(text);
-    if (
-      parsed !== null &&
-      typeof parsed === 'object' &&
-      'type' in (parsed as Record<string, unknown>)
-    ) {
-      console.warn(
-        'MapML: pasting GeoJSON is not supported yet (geojson2mapml port pending).'
-      );
+    if (isGeoJsonInput(parsed)) {
+      viewer.geojson2mapml(parsed as GeoJsonInput);
       return;
     }
   } catch {
@@ -340,6 +339,30 @@ export async function pasteToViewer(
   }
 
   console.log('MapML: paste ignored \u2014 unrecognised clipboard content.');
+}
+
+/**
+ * True when `v` is a plausible top-level GeoJSON object: has a `type`
+ * field matching one of the accepted values. Deliberately loose so
+ * paste of an in-progress GeoJSON snippet still routes to
+ * {@link geojson2mapml} (which will surface any deeper parse errors
+ * via its own console output).
+ */
+function isGeoJsonInput(v: unknown): boolean {
+  if (v === null || typeof v !== 'object') return false;
+  const t = (v as { type?: unknown }).type;
+  if (typeof t !== 'string') return false;
+  return (
+    t === 'Feature' ||
+    t === 'FeatureCollection' ||
+    t === 'Point' ||
+    t === 'MultiPoint' ||
+    t === 'LineString' ||
+    t === 'MultiLineString' ||
+    t === 'Polygon' ||
+    t === 'MultiPolygon' ||
+    t === 'GeometryCollection'
+  );
 }
 
 /** Minimal attribute-value escaper for the URL branch of paste. */

@@ -12,6 +12,11 @@ import {
   type ExtentMeta,
   type ZoomMeta
 } from '../core/mapMeta';
+import {
+  mapml2geojson,
+  type Mapml2GeojsonFeatureCollection,
+  type Mapml2GeojsonOptions
+} from '../core/mapml2geojson';
 import { MapExtent } from './map-extent';
 import { MapFeature } from './map-feature';
 import type { MapMeta } from './map-meta';
@@ -505,6 +510,17 @@ export class MapLayer extends HTMLElement {
    */
   getOuterHTML(): string {
     return this.outerHTML;
+  }
+
+  /**
+   * Serialise this `<map-layer>` and every direct-descendant
+   * `<map-feature>` as a GeoJSON `FeatureCollection`. Mirrors
+   * MapML.js's `<map-layer>.mapml2geojson(options)`.
+   *
+   * @see {@link mapml2geojson} for the option shape.
+   */
+  mapml2geojson(options: Mapml2GeojsonOptions = {}): Mapml2GeojsonFeatureCollection {
+    return mapml2geojson(this, options);
   }
 
   connectedCallback(): void {

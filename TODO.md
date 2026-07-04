@@ -150,30 +150,42 @@ Sources of truth:
   shapes: `<map-layer>…</map-layer>` (appended verbatim),
   `<map-feature>…</map-feature>` (wrapped in a `<map-layer
   label="{dfPastedLayer}" checked>` with a `<map-meta
-  name="projection">` recording the paste-time projection), and an
-  absolute URL (appended as `<map-layer src="…">`). GeoJSON JSON is
-  detected and logged (`geojson2mapml` port is still pending). The
+  name="projection">` recording the paste-time projection), an
+  absolute URL (appended as `<map-layer src="…">`), and
+  **GeoJSON** JSON (Feature / FeatureCollection / Geometry). GeoJSON
+  routes through [`MapmlViewer.geojson2mapml`](src/elements/mapml-viewer.ts)
+  → [`geojson2mapml`](src/core/geojson2mapml.ts), producing a
+  `<map-layer>` with the same `[extent, projection, cs]` `<map-meta>`
+  scaffold + one `<map-feature>` per input feature that MapML.js emits.
+  The default `<map-properties>` table headers are localized via new
+  `popupPropName` / `popupPropValue` locale keys. The
   connect-race that briefly flagged a freshly pasted `<map-layer>` as
   `disabled` is fixed: `<map-link>` now cascades a `validateDisabled`
   through the parent extent + layer after `#apply()` succeeds, and the
   extent's own `#validateDisabled` re-tallies the owning layer when
   its state flips (regression covered by the "pasted `<map-layer>` is
   enabled in the layer control" spec).
-- **View Source** — MapML.js opens a new window with the serialised viewer
-  DOM. Small; would land alongside Copy. Not yet added to the menu
-  (localized as `cmViewSource` but no `view-source` item exists yet).
+- **View Source** — *done*. Shipped as the last item in the
+  map-level context menu (`V` shortcut), matching MapML.js's `cmViewSource`
+  slot. Calls [`MapmlViewer.viewSource()`](src/elements/mapml-viewer.ts),
+  which opens a new tab loading a `blob:` URL. Content is a
+  pretty-printed rendering of the viewer's markup via
+  [src/core/prettyPrintMapml.ts](src/core/prettyPrintMapml.ts) —
+  MapML-MapLibre extension over MapML.js's raw `outerHTML` dump, so
+  the tab shows an indented tree instead of a single long line. The
+  source is snapshotted in `connectedCallback` (matches MapML.js's
+  `this._source = this.outerHTML`) so runtime pastes / drag-drop
+  don't drift the tab's contents away from the author's original
+  markup.
 - **Debug Toggle** — shipped as a disabled `toggle-debug` menu item with
   its localized label + `D` shortcut. Enable it when the debug overlay
   itself lands (Phase D).
-- **Paste — GeoJSON** — `pasteToViewer` recognises GeoJSON JSON but
-  logs "not supported yet" instead of building a `<map-layer>`. Needs
-  the `geojson2mapml` port
-  (`MapML.js/src/mapml/utils/Util.js#geojson2mapml`) — which itself
-  depends on the `<map-feature>` / `<map-properties>` element port
-  (Phase B). Same helper is called from MapML.js's drag-and-drop path,
-  so porting it unlocks that flow too. URL-that-points-at-GeoJSON
-  branching (content-type sniff) can live at that point too; today
-  URL paste always assumes MapML.
+- **URL paste — content-type sniff** — today URL paste always
+  assumes MapML. MapML.js additionally `fetch`es the URL, inspects
+  `Content-Type` (`application/json` / `application/geo+json`), and
+  routes GeoJSON URLs through `geojson2mapml` too. Small follow-up now
+  that the JSON branch is wired — the same helper handles both
+  paths.
 - **Copy → Location for non-OSMTILE + `map`/`tile` variants** —
   OSMTILE ships closed-form transforms for `gcrs` / `pcrs` / `tcrs` /
   `tilematrix`. Non-OSMTILE projections and the `map` / `tile` /
@@ -518,6 +530,59 @@ should be a drop-in.
 Reference for MapLibre side:
 - `renderer.setProjection({type: 'globe' | 'mercator'})`
 - `renderer.setPitch(deg)` / `renderer.setBearing(deg)` for perspective.
+
+
+## GeoJSON API — `M.geojson2mapml` + `M.mapml2geojson`  *(done; gaps below)*
+
+Both directions of the GeoJSON API are wired to match MapML.js:
+
+- **`M.geojson2mapml(json, options?)`** and
+  **`viewer.geojson2mapml(json, options?)`** — build a `<map-layer>`
+  from GeoJSON. Source in [src/core/geojson2mapml.ts](src/core/geojson2mapml.ts).
+  Options: `label`, `projection`, `caption`, `properties`,
+  `geometryFunction` (same shape as MapML.js).
+- **`M.mapml2geojson(layer, options?)`**,
+  **`layer.mapml2geojson(options?)`**, and
+  **`feature.mapml2geojson(options?)`** — read a `<map-layer>` (or
+  `<map-feature>`) back to a plain GeoJSON `FeatureCollection` /
+  `Feature`. Source in [src/core/mapml2geojson.ts](src/core/mapml2geojson.ts).
+  Options: `propertyFunction`, `transform` (default `true`),
+  `projection` override. Handles Point / LineString / Polygon (with
+  holes) / MultiPoint / MultiLineString / MultiPolygon /
+  GeometryCollection. Unwraps `<map-a>` / `<map-span>` around
+  geometries. Reads `<map-meta name="extent">` into `bbox`.
+
+Sources of truth:
+- [src/core/geojson2mapml.ts](src/core/geojson2mapml.ts) and
+  [src/core/mapml2geojson.ts](src/core/mapml2geojson.ts)
+- Global binding site: [src/index.ts](src/index.ts) (`M.geojson2mapml`
+  and `M.mapml2geojson` are attached here to avoid a circular import
+  between `core/*` and `i18n/locale.ts`).
+- Tests:
+  - GeoJSON → MapML: 2 paste tests in
+    [tests/context-menu.spec.ts](tests/context-menu.spec.ts)
+    ("GeoJSON Feature" + "FeatureCollection" branches).
+  - MapML → GeoJSON: 12 tests in
+    [tests/mapml2geojson.spec.ts](tests/mapml2geojson.spec.ts).
+- Reference: `../MapML.js/src/mapml/utils/Util.js#geojson2mapml`,
+  `#mapml2geojson`, `#_geometry2geojson`, `#_table2properties`,
+  `#_breakArray`, and the entry points in
+  `../MapML.js/src/mapml-viewer.js`, `src/layer.js`,
+  `src/map-feature.js`.
+
+### Remaining gaps
+
+- **Non-OSMTILE projections** — `pcrs` coordinates are transformed to
+  GCRS using the OSMTILE closed-form Web Mercator math. CBMTILE /
+  APSTILE / WGS84 will land alongside proj4 + the per-projection CRS
+  tables (see `proj4 + non-OSMTILE CRS tables` in `tests-migration.md`).
+- **URL paste — content-type sniff** — see the note under
+  ContextMenu Paste; the same helper (`viewer.geojson2mapml`) is
+  already available, so URL paste just needs a `Content-Type` check.
+- **`M.mapml2geojson` doesn't take a `Location` header / URL input** —
+  MapML.js's version is `Util.mapml2geojson(element, options)` only;
+  no URL branch. We match. Included here for completeness so future
+  work doesn't accidentally add scope creep.
 
 
 ## Out-of-scope reminders (already noted in the porting plan)
