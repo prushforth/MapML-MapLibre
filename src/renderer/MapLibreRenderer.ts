@@ -6,6 +6,7 @@ import type {
   RasterTileLayerOptions,
   RendererInitOptions
 } from './MapRenderer';
+import { FeatureFocusIndex, type FeatureFocusItem } from './FeatureFocusIndex';
 import type { Locale } from '../i18n/locale';
 import { defaultLocale } from '../i18n/locale';
 
@@ -40,6 +41,32 @@ export class MapLibreRenderer implements MapRenderer {
    * the first popup rather than stacking.
    */
   #featureContentPopup: maplibregl.Popup | undefined;
+
+  /**
+   * Keyboard-focus index for `<map-feature>`s. Owns the invisible
+   * proxy-button DOM that gives canvas-drawn features a place in the
+   * tab order — the same role Leaflet's SVG paths play for MapML.js.
+   * Instantiated on {@link init} and torn down in {@link destroy}.
+   */
+  #featureFocusIndex: FeatureFocusIndex | undefined;
+
+  /**
+   * The proxy element (if any) that opened the currently-visible
+   * content popup. Cleared on popup close. When Escape / Tab-out
+   * dismisses the popup this is the element we send focus back to
+   * (matches MapML.js's `group.focus()` in `_attachSkipButtons`).
+   * `null` when the popup was opened by mouse click — we return
+   * focus to the map canvas instead.
+   */
+  #popupSourceProxy: HTMLElement | null = null;
+
+  /**
+   * The focus item paired with {@link #popupSourceProxy}. Retained so
+   * we can re-focus the proxy through the index (which may have
+   * re-mounted the proxy under a different sort position by the
+   * time the popup closes). `null` when the popup was mouse-opened.
+   */
+  #popupSourceItem: FeatureFocusItem | null = null;
 
   /**
    * MapML {@link Locale} bundle. Consumed by the click-popup pipeline
@@ -82,6 +109,22 @@ export class MapLibreRenderer implements MapRenderer {
       }
     });
 
+    // Stand up the keyboard-focus index alongside the map. The index
+    // installs its DOM container immediately (between the canvas
+    // container and the control container) so the tab order is set
+    // correctly even before any `<map-feature>`s upload their
+    // aggregated source.
+    this.#featureFocusIndex = new FeatureFocusIndex(
+      map,
+      this.#mapmlLocale,
+      (item, sourceProxy, lngLat) => {
+        this.#openFeatureContentPopupAt(lngLat, item.properties, {
+          sourceProxy,
+          sourceItem: item
+        });
+      }
+    );
+
     // Controls are installed by the viewer once the renderer is ready,
     // so that custom controls (LayerControl, ReloadButton) get a stable
     // handle. The bare `controls` flag is left here as a no-op marker
@@ -108,6 +151,10 @@ export class MapLibreRenderer implements MapRenderer {
     this.#featurePopup = undefined;
     this.#featureContentPopup?.remove();
     this.#featureContentPopup = undefined;
+    this.#featureFocusIndex?.destroy();
+    this.#featureFocusIndex = undefined;
+    this.#popupSourceProxy = null;
+    this.#popupSourceItem = null;
     this.#map?.remove();
     this.#map = undefined;
     this.#ready = undefined;
@@ -259,6 +306,11 @@ export class MapLibreRenderer implements MapRenderer {
     if (map.getSource(id)) {
       map.removeSource(id);
     }
+    // Drop any focus proxies that belonged to this composite so
+    // Tab doesn't land on a stale entry pointing at a removed
+    // `<map-feature>`. Safe to call even for raster layers — the
+    // index simply no-ops when the id has no entries.
+    this.#featureFocusIndex?.setFeatureFocusItems(id, []);
     // Nothing sub-layered survives to fire mouseleave — retract the
     // caption popup + any open content popup so they don't linger
     // over an empty map when the last hovered composite goes away.
@@ -322,6 +374,16 @@ export class MapLibreRenderer implements MapRenderer {
       map.setPaintProperty(circle, 'circle-opacity', clamped);
       map.setPaintProperty(circle, 'circle-stroke-opacity', clamped);
     }
+  }
+
+  setFeatureFocusItems(
+    sourceId: string,
+    items: readonly FeatureFocusItem[]
+  ): void {
+    // `#featureFocusIndex` is stood up in `init` and torn down in
+    // `destroy`; callers can safely invoke this before either without
+    // getting a runtime error.
+    this.#featureFocusIndex?.setFeatureFocusItems(sourceId, items);
   }
 
   /**
@@ -438,7 +500,7 @@ export class MapLibreRenderer implements MapRenderer {
     if (!map) return;
     const feature = this.#pickTopFeature(e, 'propertiesHtml');
     if (feature === null) return;
-    this.#openFeatureContentPopupAt(e.lngLat, feature);
+    this.#openFeatureContentPopupAt(e.lngLat, feature.properties ?? {}, null);
   };
 
   /**
@@ -448,18 +510,27 @@ export class MapLibreRenderer implements MapRenderer {
    * server-response path (which returns N features per click and
    * enables the prev/next cycle) is a future addition and will land
    * its own multi-entry popup opener alongside the identify handler.
+   *
+   * `source` is `null` for mouse-opens (Escape returns focus to the
+   * canvas) or a `{ sourceProxy, sourceItem }` pair for keyboard-opens
+   * (Escape / Tab-out returns focus to the source proxy element via
+   * the feature-focus index). Matches MapML.js's
+   * `_attachSkipButtons` behaviour: mouse clicks land back at
+   * `map._container`; keyboard opens land back at the source `<g>`.
    */
   #openFeatureContentPopupAt(
     lngLat: maplibregl.LngLatLike,
-    feature: maplibregl.MapGeoJSONFeature
+    properties: Record<string, unknown>,
+    source: { sourceProxy: HTMLElement; sourceItem: FeatureFocusItem } | null
   ): void {
     const map = this.#map;
     if (!map) return;
     // Retract the hover popup so it doesn't sit on top of the
     // content popup for the same feature.
     this.#featurePopup?.remove();
-    const props = feature.properties ?? {};
-    const content = this.#buildFeatureContentDom(props, 0, 1);
+    this.#popupSourceProxy = source?.sourceProxy ?? null;
+    this.#popupSourceItem = source?.sourceItem ?? null;
+    const content = this.#buildFeatureContentDom(properties, 0, 1);
     this.#ensureFeatureContentPopup()
       .setLngLat(lngLat)
       .setDOMContent(content)
@@ -619,6 +690,11 @@ export class MapLibreRenderer implements MapRenderer {
 
     nav.appendChild(
       makeButton('|&#10094;', this.#mapmlLocale.kbdFocusMap, () => {
+        // Opt out of the popup-close focus-restore (so the source
+        // proxy isn't re-focused underneath us) and put focus on
+        // the canvas.
+        this.#popupSourceProxy = null;
+        this.#popupSourceItem = null;
         this.#featureContentPopup?.remove();
         // MapLibre puts `tabindex="0"` on the canvas element (not its
         // container div), so that's the focusable target that restores
@@ -661,6 +737,10 @@ export class MapLibreRenderer implements MapRenderer {
 
     nav.appendChild(
       makeButton('&#10095;|', this.#mapmlLocale.kbdFocusControls, () => {
+        // Opt out of the popup-close focus-restore so the source
+        // proxy isn't re-focused underneath us.
+        this.#popupSourceProxy = null;
+        this.#popupSourceItem = null;
         this.#featureContentPopup?.remove();
         // First-focusable-control fallback. MapML.js uses
         // `map._controlContainer.querySelector('A:not([hidden])')`,
@@ -703,13 +783,127 @@ export class MapLibreRenderer implements MapRenderer {
       // root; role="dialog" on that container gives screen readers
       // the same landmark MapML.js sets in `_attachSkipButtons`.
       this.#featureContentPopup.on('open', () => {
-        this.#featureContentPopup
-          ?.getElement()
-          ?.setAttribute('role', 'dialog');
+        const el = this.#featureContentPopup?.getElement();
+        if (!el) return;
+        el.setAttribute('role', 'dialog');
+        // MapLibre's `focusAfterOpen: true` picks the first focusable
+        // descendant, which — with `closeButton: true` — is the close
+        // button. MapML.js instead focuses the popup *content
+        // wrapper* (a tabindex="-1" `<div>`) so screen readers
+        // announce the heading first and the close button is
+        // reachable via Shift+Tab. Override that here to match.
+        const content = el.querySelector<HTMLElement>('.mapml-popup-content');
+        content?.focus();
+        // Attach popup-scoped keyboard handling. Escape / Shift+Tab
+        // out of the content wrapper / Tab out of the close button
+        // all dismiss the popup and return focus to whoever opened
+        // it (proxy for keyboard opens, canvas for mouse opens).
+        // Matches MapML.js's `focusFeature` handler in
+        // `_attachSkipButtons`.
+        el.addEventListener('keydown', this.#onPopupKeyDown);
+      });
+      this.#featureContentPopup.on('close', () => {
+        // Only steal focus back to the source when the popup was
+        // dismissed while our proxy/canvas still expects it. If
+        // focus has already moved elsewhere (e.g. the |< or >|
+        // button ran its own `focus()` call), respect that
+        // decision — the button handlers clear `#popupSourceProxy`
+        // to opt out of the automatic restore.
+        this.#returnPopupFocus();
+        this.#popupSourceProxy = null;
+        this.#popupSourceItem = null;
       });
     }
     return this.#featureContentPopup;
   }
+
+  /**
+   * Send focus back to whoever opened the popup. Keyboard opens go
+   * to the source proxy (via the feature-focus index, so the sort
+   * order can have shifted underneath us); mouse opens fall through
+   * to the map canvas. No-op when neither is available (e.g. the
+   * popup was dismissed programmatically after the map was destroyed).
+   */
+  #returnPopupFocus(): void {
+    const map = this.#map;
+    if (!map) return;
+    const proxy = this.#popupSourceProxy;
+    const item = this.#popupSourceItem;
+    if (proxy !== null && item !== null && this.#featureFocusIndex) {
+      const ok = this.#featureFocusIndex.focusProxyForItem(
+        item.sourceId,
+        item.featureId
+      );
+      if (ok) return;
+      // Fallback: proxy no longer inbound after a pan/zoom while the
+      // popup was open. Focus the canvas so the tab order keeps
+      // ticking rather than dropping to `<body>`.
+    }
+    map.getCanvas().focus();
+  }
+
+  /**
+   * Popup-scoped keydown handler. Wires the MapML.js-parity keyboard
+   * dismiss semantics onto the MapLibre popup DOM:
+   *
+   *   - Escape          → close popup, return focus to opener.
+   *   - Shift+Tab from  → close popup, return focus to opener (so
+   *     the popup content   Shift+Tab out of the popup lands back at
+   *     wrapper              the map/proxy, not at whatever precedes
+   *                          the map in tab order).
+   *   - Tab from the    → close popup, return focus to opener.
+   *     close button       Matches MapML.js's `focusFeature` handler.
+   *   - Enter on the    → close popup, return focus to opener (parity
+   *     close button       with MapML.js).
+   *
+   * Any keys landing on internal focusable descendants (buttons,
+   * zoom link) inside the popup are left alone — they need to
+   * trigger their native activation (Enter fires click on buttons,
+   * Space toggles buttons). The nav bar's `|<` / `>|` buttons
+   * clear `#popupSourceProxy` themselves before running `focus()`
+   * so the popup-close handler doesn't fight them for control.
+   */
+  #onPopupKeyDown = (ev: KeyboardEvent): void => {
+    const key = ev.key;
+    const target = ev.target;
+    // Escape from anywhere inside the popup closes.
+    if (key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.#featureContentPopup?.remove();
+      return;
+    }
+    if (!(target instanceof HTMLElement)) return;
+    const isCloseButton = target.classList.contains('maplibregl-popup-close-button');
+    // Shift+Tab out of the content wrapper leaves the popup — match
+    // MapML.js which closes the popup and returns to the source.
+    if (
+      key === 'Tab' &&
+      ev.shiftKey &&
+      target.classList.contains('mapml-popup-content')
+    ) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.#featureContentPopup?.remove();
+      return;
+    }
+    // Tab off the close button (forward) is the other side of the
+    // popup boundary — same treatment.
+    if (isCloseButton && key === 'Tab' && !ev.shiftKey) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.#featureContentPopup?.remove();
+      return;
+    }
+    // Enter on close button is parity with MapML.js (which
+    // conditions on keycode 13 + close-button target).
+    if (isCloseButton && key === 'Enter') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.#featureContentPopup?.remove();
+      return;
+    }
+  };
 
   /**
    * Update (or open) the feature-caption popup with whatever the

@@ -19,6 +19,7 @@ import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import { installDragToReorder } from '../controls/layerControlDrag';
 import type { Locale } from '../i18n/locale';
+import type { FeatureFocusItem } from '../renderer/FeatureFocusIndex';
 
 /**
  * Extent surface for `<map-layer>` \u2014 the same multi-CRS envelope
@@ -325,12 +326,64 @@ export class MapLayer extends HTMLElement {
     if (!this.isConnected || this.viewer !== viewer) return;
     const renderer = viewer.renderer;
     const features: GeoJSON.Feature[] = [];
+    // Parallel array of focus-index items. One entry per
+    // `<map-feature>` (not per emitted GeoJSON feature) so arrow-key
+    // navigation lands on whole features, not on individual parts of
+    // a `Multi*` geometry. The featureId is the id assigned to the
+    // *first* GeoJSON feature the element emits — stable across
+    // rebuilds because we walk children in DOM order.
+    const focusItems: FeatureFocusItem[] = [];
     // Walk direct children in DOM order so downstream event handlers
     // (once popups land) can rely on painter order matching source
     // order.
     for (const child of this.children) {
       if (child instanceof MapFeature) {
-        features.push(...child.toGeoJsonFeatures());
+        const emitted = child.toGeoJsonFeatures();
+        if (emitted.length === 0) continue;
+        const firstId = features.length;
+        features.push(...emitted);
+        const props = emitted[0]!.properties ?? {};
+        const centerLng = props.centerLng;
+        const centerLat = props.centerLat;
+        // No centroid → no meaningful proxy anchor; skip. Only
+        // happens for a `<map-feature>` with an empty
+        // `<map-geometry>`, which also wouldn't render.
+        if (
+          typeof centerLng !== 'number' ||
+          typeof centerLat !== 'number' ||
+          !Number.isFinite(centerLng) ||
+          !Number.isFinite(centerLat)
+        ) {
+          continue;
+        }
+        // GCRS bounding box for the focus-ring overlay. Falls back
+        // to a degenerate box at the centroid when `.extent` is
+        // unavailable (rare — MapFeature.extent is derivable
+        // whenever `pcrsBounds` is, which we just proved above).
+        // MapmlExtent's `topLeft.gcrs` is (west, north);
+        // `bottomRight.gcrs` is (east, south).
+        const ext = child.extent;
+        const bboxWest = ext?.topLeft.gcrs.horizontal ?? centerLng;
+        const bboxNorth = ext?.topLeft.gcrs.vertical ?? centerLat;
+        const bboxEast = ext?.bottomRight.gcrs.horizontal ?? centerLng;
+        const bboxSouth = ext?.bottomRight.gcrs.vertical ?? centerLat;
+        focusItems.push({
+          sourceId: '', // filled in below once the id is known
+          featureId: firstId,
+          featureEl: child,
+          caption: typeof props.caption === 'string' ? props.caption : '',
+          hasPopup: typeof props.propertiesHtml === 'string' && props.propertiesHtml !== '',
+          centerLng,
+          centerLat,
+          bboxWest,
+          bboxSouth,
+          bboxEast,
+          bboxNorth,
+          zoom: typeof props.zoom === 'number' ? props.zoom : 0,
+          min: typeof props.min === 'number' ? props.min : 0,
+          max: typeof props.max === 'number' ? props.max : Number.POSITIVE_INFINITY,
+          properties: { ...props }
+        });
       }
     }
     // Assign a stable, monotonically-increasing numeric `id` to every
@@ -357,20 +410,26 @@ export class MapLayer extends HTMLElement {
       // otherwise-empty layer flips to "has content".
       this.viewer?.notifyLayersChanged();
     }
+    const layerId = this.#featureLayerId;
+    for (const item of focusItems) item.sourceId = layerId;
     const collection: GeoJSON.FeatureCollection = {
       type: 'FeatureCollection',
       features
     };
     renderer.addOrUpdateFeatureCollection({
-      id: this.#featureLayerId,
+      id: layerId,
       data: collection,
       visible: this.checked
     });
+    // Publish focus proxies for the keyboard-index pipeline. Empty
+    // when the layer is currently unchecked (`visible: false`); the
+    // proxies come back on toggle-on via a follow-up rebuild.
+    renderer.setFeatureFocusItems(layerId, this.checked ? focusItems : []);
     // Apply any non-default layer opacity to the freshly-registered
     // sub-layers. `setOpacity` fans out to every direct-child id, so
     // this handles both first-upload and re-upload cases.
     if (this.#opacity !== 1) {
-      renderer.setLayerOpacity(this.#featureLayerId, this.#opacity);
+      renderer.setLayerOpacity(layerId, this.#opacity);
     }
   }
 
@@ -502,6 +561,15 @@ export class MapLayer extends HTMLElement {
         for (const id of this.#directChildIds) {
           renderer.setLayerVisibility(id, this.checked);
         }
+      }
+      // Keep the focus-index in sync with `checked`. Rebuilding the
+      // aggregated GeoJSON is a no-op reupload (features haven't
+      // changed), but the rebuild also republishes the focus items
+      // gated on `this.checked` so unchecked layers drop out of the
+      // tab order entirely — matches MapML.js, where a hidden
+      // `FeatureLayer` has no focusable SVG paths.
+      if (this.#features.size > 0) {
+        this.notifyFeaturesChanged();
       }
       // Deliberately do NOT notify the layer control. The checkbox in
       // the control panel already reflects the user's click; rebuilding

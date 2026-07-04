@@ -436,9 +436,12 @@ on [demo/i18n-options.html](demo/i18n-options.html).
   variant for BACKGROUND if we want full visual parity there too.
 - **Geolocate: user-location marker as a proper `FeatureIndex`
   member** — our dot is `tabindex="0"` so it sits between the
-  canvas and the controls, but it isn't integrated with a
-  MapML.js-style `FeatureIndex` (arrow-key navigation through the map's
-  focusable features). That integration lands with `<map-feature>`.
+  canvas and the controls, but it isn't integrated with the
+  MapML.js-style `FeatureFocusIndex` (arrow-key navigation through
+  the map's focusable features). The FeatureFocusIndex shipped
+  alongside `<map-feature>` (see `src/renderer/FeatureFocusIndex.ts`);
+  extending it to enroll the geolocate dot as a virtual entry (so
+  arrow keys hop from features to the dot and back) is a follow-up.
 - **`MapmlGeolocateControl` observer covers state-transition titles
   only**; MapLibre still owns the initial title (via
   `_getUIString('GeolocateControl.FindMyLocation')`), which we redirect
@@ -526,7 +529,12 @@ These are *not* immediate but worth keeping in view:
 - Non-OSMTILE `<map-input>` axis/unit combinations (needs `proj4` + the
   CRS axis tables in `../MapML.js/src/mapml/GlobalM.js`).
 - `<map-link rel="features|image|query|style|stylesheet">`.
-- `<map-feature>` → GeoJSON + focus-proxy a11y overlay.
+- `FeatureIndexOverlay` (visual "1..7" numbered nav overlay + number-key
+  shortcuts + Home/End/PgUp/PgDn). Keyboard focus + arrow-key inter-
+  feature navigation itself shipped alongside `<map-feature>` — see
+  `src/renderer/FeatureFocusIndex.ts`. The overlay is only the visual
+  affordance on top of that machinery; targeted file
+  `src/controls/FeatureIndexOverlay.ts`.
 - `SearchButton` (`../MapML.js/src/mapml/control/SearchButton.js`).
 - Pulling the MapML core (parser, template engine, CRS metadata) out of
   this repo into a `@mapml/core` package shared with MapML.js (plan Phase B).

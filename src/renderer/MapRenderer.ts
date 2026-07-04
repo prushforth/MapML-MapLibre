@@ -1,5 +1,8 @@
 import type { MapmlProjection } from '../core/projection';
 import type { Locale } from '../i18n/locale';
+import type { FeatureFocusItem } from './FeatureFocusIndex';
+
+export type { FeatureFocusItem } from './FeatureFocusIndex';
 
 export interface RendererInitOptions {
   container: HTMLElement;
@@ -112,4 +115,24 @@ export interface MapRenderer {
   setLayerVisibility(id: string, visible: boolean): void;
   /** Opacity in [0..1]. For raster layers this maps to `raster-opacity`. */
   setLayerOpacity(id: string, opacity: number): void;
+
+  /**
+   * Publish the feature-focus set for `sourceId` — the composite
+   * GeoJSON source's `<map-feature>` descriptors used by the
+   * keyboard-focus proxy pipeline. Passing an empty array clears
+   * the set (matches `removeLayer` semantics for feature composites).
+   *
+   * The renderer maintains one focus proxy `<button>` per item,
+   * anchored to each feature's centroid inside the map container.
+   * Ordering / sorting / tabindex-juggling is renderer-internal;
+   * callers only ever describe the *set* of items eligible for
+   * keyboard focus. See {@link FeatureFocusItem} for the item shape.
+   *
+   * Not part of the initial renderer contract (Leaflet already
+   * exposes SVG-path focus targets natively) — added when the
+   * MapLibre canvas port needed to fabricate the missing DOM. Any
+   * future renderer that inherits per-feature DOM focus from its
+   * geometry backing may safely no-op this method.
+   */
+  setFeatureFocusItems(sourceId: string, items: readonly FeatureFocusItem[]): void;
 }

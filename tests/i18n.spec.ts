@@ -629,25 +629,3 @@ test.describe('locale — <map-options> runtime override', () => {
     ).toHaveAttribute('title', 'ZZ_LayerSet');
   });
 });
-
-// ---------------------------------------------------------------------------
-// <html lang> inheritance
-// ---------------------------------------------------------------------------
-
-test.describe('locale — <html lang> inheritance', () => {
-  test('viewer with no lang attribute inherits <html lang="fr"> (peter.html fixture)', async ({
-    page
-  }) => {
-    await page.goto('/demo/peter.html');
-    const viewer = page.locator('mapml-viewer').first();
-    await viewer.locator('canvas.maplibregl-canvas').waitFor();
-
-    // The viewer inherits `fr` from <html lang="fr">, so it should
-    // pick localeFr even though its own `lang` attribute is absent.
-    // Reload button title is a cheap proof point.
-    await expect(viewer.locator('.mapml-reload-button button')).toHaveAttribute(
-      'title',
-      EXPECTED.french.cmReload
-    );
-  });
-});

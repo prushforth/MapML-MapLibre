@@ -24,6 +24,7 @@ import { MapmlAttributionControl } from '../controls/MapmlAttributionControl';
 import { MapmlGeolocateControl } from '../controls/MapmlGeolocateControl';
 import { MapmlScaleControl } from '../controls/MapmlScaleControl';
 import { featurePopupCss } from '../renderer/featurePopup.css';
+import { featureFocusCss } from '../renderer/FeatureFocusIndex';
 import { type Locale, getViewerLocale } from '../i18n/locale';
 import type { MapLayer } from './map-layer';
 import type { MapExtent } from './map-extent';
@@ -181,7 +182,8 @@ export class MapmlViewer extends HTMLElement {
 ${layerControlCss}
 ${reloadButtonCss}
 ${contextMenuCss}
-${featurePopupCss}`;
+${featurePopupCss}
+${featureFocusCss}`;
     root.appendChild(style);
 
     this.#container = document.createElement('div');

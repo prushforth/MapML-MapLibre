@@ -1053,3 +1053,559 @@ test.describe('<map-feature>', () => {
     expect(focusedControlClass).toMatch(/maplibregl-ctrl/);
   });
 });
+
+/**
+ * Keyboard-focus / a11y tests.
+ *
+ * Exercise the FeatureFocusIndex pipeline that MapML-MapLibre stands
+ * up in place of Leaflet's per-geometry SVG focus targets: an
+ * invisible-but-focusable `<button>` proxy per `<map-feature>`,
+ * living between the map canvas and the control container inside the
+ * viewer's shadow root so Tab flows canvas → nearest feature →
+ * controls.
+ *
+ * Fixture reuses [demo/map-feature.html](../demo/map-feature.html)
+ * (three inline features under one `<map-layer>` + one PCRS polygon
+ * under another) so the specs never invent geometry outside what the
+ * element-level tests already exercise.
+ */
+test.describe('<map-feature> keyboard focus', () => {
+  test('one focus proxy is emitted per <map-feature>, only the nearest carries tabindex="0"', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    // Wait for the focus-index microtask to publish proxies after the
+    // aggregated GeoJSON source lands. `queueMicrotask` batches with
+    // the source-upload, so a single frame flush is enough.
+    const proxies = await page.evaluate(async () => {
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      const viewer = document.querySelector('mapml-viewer');
+      const layer = viewer?.shadowRoot?.querySelector('.mapml-feature-focus-layer');
+      const btns = Array.from(
+        layer?.querySelectorAll<HTMLButtonElement>(
+          '.mapml-feature-focus-proxy'
+        ) ?? []
+      );
+      return btns.map((b) => ({
+        source: b.dataset.source ?? '',
+        featureId: b.dataset.feature ?? '',
+        tabIndex: b.tabIndex,
+        ariaLabel: b.getAttribute('aria-label') ?? ''
+      }));
+    });
+
+    // 4 inline features across 2 layers: Ottawa Point, LineString,
+    // Polygon (no popup), PCRS polygon. All within the initial view
+    // at zoom 4 centred on Ottawa, so all four contribute proxies.
+    expect(proxies.length).toBe(4);
+    // Exactly one carries tabindex="0" (the nearest inbound proxy).
+    const tabStops = proxies.filter((p) => p.tabIndex === 0);
+    expect(tabStops.length).toBe(1);
+    // The nearest to the map centre is the Ottawa Point (feature
+    // caption "Ottawa"); confirms distance-sort ordering.
+    expect(tabStops[0]!.ariaLabel).toBe('Ottawa');
+    // The rest use tabindex="-1" — arrow keys reach them, plain Tab
+    // does not.
+    for (const p of proxies) {
+      if (p !== tabStops[0]) expect(p.tabIndex).toBe(-1);
+    }
+  });
+
+  test('the tabindex="0" focus proxy is the first tab stop after the map canvas', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    // Let the focus-index microtask publish its proxies.
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    // Focus the canvas explicitly (Playwright's tab starts from
+    // `<body>`; jumping to the canvas keeps the assertion scoped
+    // to the "canvas → next-tab-stop" transition MapML.js cares about).
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const canvas = viewer?.shadowRoot?.querySelector<HTMLElement>(
+        '.maplibregl-canvas'
+      );
+      canvas?.focus();
+    });
+
+    await page.keyboard.press('Tab');
+
+    const focusedClass = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const active = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+      return active?.className ?? '';
+    });
+    // Focus lands on a focus proxy, not on a MapLibre control.
+    expect(focusedClass).toMatch(/mapml-feature-focus-proxy/);
+  });
+
+  test('ArrowDown / ArrowRight moves focus to the next feature; ArrowUp / ArrowLeft to the previous', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    // Prime focus on the nearest proxy (Ottawa Point). We call
+    // `.focus()` directly rather than tabbing so the assertions are
+    // decoupled from the browser's Tab-order machinery.
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const btn = viewer?.shadowRoot?.querySelector<HTMLButtonElement>(
+        '.mapml-feature-focus-proxy[tabindex="0"]'
+      );
+      btn?.focus();
+    });
+
+    // Track the sequence of accessible names as we arrow through.
+    const trace = async (): Promise<string> =>
+      page.evaluate(() => {
+        const viewer = document.querySelector('mapml-viewer');
+        const active = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+        return active?.getAttribute('aria-label') ?? '';
+      });
+
+    expect(await trace()).toBe('Ottawa');
+    await page.keyboard.press('ArrowDown');
+    const second = await trace();
+    expect(second).not.toBe('Ottawa');
+    // ArrowUp returns.
+    await page.keyboard.press('ArrowUp');
+    expect(await trace()).toBe('Ottawa');
+    // ArrowRight is a synonym for ArrowDown (matches MapML.js's
+    // keyCode 39 / 40 handling in `_handleFocus`).
+    await page.keyboard.press('ArrowRight');
+    expect(await trace()).toBe(second);
+    // ArrowLeft is a synonym for ArrowUp.
+    await page.keyboard.press('ArrowLeft');
+    expect(await trace()).toBe('Ottawa');
+  });
+
+  test('arrow-key navigation wraps at both ends of the focus list', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    const count = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      return viewer?.shadowRoot?.querySelectorAll('.mapml-feature-focus-proxy')
+        .length ?? 0;
+    });
+    expect(count).toBeGreaterThan(1);
+
+    // Focus the first tab stop then ArrowUp wraps to the last proxy.
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const btn = viewer?.shadowRoot?.querySelector<HTMLButtonElement>(
+        '.mapml-feature-focus-proxy[tabindex="0"]'
+      );
+      btn?.focus();
+    });
+    await page.keyboard.press('ArrowUp');
+    // The active element should now be the LAST proxy in the sorted
+    // list (i.e. the farthest inbound feature from the map centre).
+    const lastLabel = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const proxies = Array.from(
+        viewer?.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+          '.mapml-feature-focus-proxy'
+        ) ?? []
+      );
+      const active = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+      return {
+        activeLabel: active?.getAttribute('aria-label') ?? '',
+        lastLabel: proxies[proxies.length - 1]?.getAttribute('aria-label') ?? ''
+      };
+    });
+    expect(lastLabel.activeLabel).toBe(lastLabel.lastLabel);
+  });
+
+  test('Enter on a proxy opens the content popup for its feature', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    // Focus the Ottawa Point (which has `<map-properties>`).
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const btn = Array.from(
+        viewer?.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+          '.mapml-feature-focus-proxy'
+        ) ?? []
+      ).find((b) => b.getAttribute('aria-label') === 'Ottawa');
+      btn?.focus();
+    });
+
+    await page.keyboard.press('Enter');
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+    await expect(contentPopup.locator('h3')).toHaveText('Ottawa');
+  });
+
+  test('Space on a proxy also opens the content popup', async ({ page }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const btn = Array.from(
+        viewer?.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+          '.mapml-feature-focus-proxy'
+        ) ?? []
+      ).find((b) => b.getAttribute('aria-label') === 'Ottawa');
+      btn?.focus();
+    });
+
+    await page.keyboard.press(' ');
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+  });
+
+  test('Enter on a proxy for a feature with no <map-properties> is a no-op', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    // "Toronto → Ottawa → Montreal" polygon has no <map-properties>.
+    const focused = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const btn = Array.from(
+        viewer?.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+          '.mapml-feature-focus-proxy'
+        ) ?? []
+      ).find((b) =>
+        (b.getAttribute('aria-label') ?? '').startsWith('Toronto')
+      );
+      btn?.focus();
+      return btn !== undefined;
+    });
+    expect(focused).toBe(true);
+
+    await page.keyboard.press('Enter');
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    // Popup does not appear (no `<map-properties>`).
+    await expect(contentPopup).toHaveCount(0);
+  });
+
+  test('Escape on a proxy returns focus to the map canvas', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const btn = viewer?.shadowRoot?.querySelector<HTMLButtonElement>(
+        '.mapml-feature-focus-proxy[tabindex="0"]'
+      );
+      btn?.focus();
+    });
+    await page.keyboard.press('Escape');
+
+    const focusedClass = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const active = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+      return active?.className ?? '';
+    });
+    expect(focusedClass).toMatch(/maplibregl-canvas/);
+  });
+
+  test('unchecking the parent <map-layer> removes its focus proxies from the tab order', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    // Uncheck the GCRS features layer (label = "Features (GCRS)").
+    await page.evaluate(() => {
+      const layer = Array.from(
+        document.querySelectorAll('mapml-viewer > map-layer')
+      ).find(
+        (l) => l.getAttribute('label') === 'Features (GCRS)'
+      ) as HTMLElement | null;
+      layer?.removeAttribute('checked');
+    });
+
+    // Focus proxies for the unchecked layer should drop out.
+    await page.waitForFunction(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const proxies = viewer?.shadowRoot?.querySelectorAll(
+        '.mapml-feature-focus-proxy'
+      );
+      // Only the PCRS layer's single proxy remains.
+      return (proxies?.length ?? 0) === 1;
+    });
+  });
+
+  test('focusing a proxy reveals a visible focus-ring outline sized to the feature bbox', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    // Ring starts hidden.
+    const initialDisplay = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const ring = viewer?.shadowRoot?.querySelector<HTMLElement>(
+        '.mapml-feature-focus-ring'
+      );
+      return ring?.style.display ?? '';
+    });
+    expect(initialDisplay).toBe('none');
+
+    // Focus a Line feature (largest inbound bbox → ring is
+    // meaningfully bigger than a Point's minimum-size fallback).
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const btn = Array.from(
+        viewer?.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+          '.mapml-feature-focus-proxy'
+        ) ?? []
+      ).find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Ottawa \u2192'));
+      btn?.focus();
+    });
+
+    const ringGeom = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const ring = viewer?.shadowRoot?.querySelector<HTMLElement>(
+        '.mapml-feature-focus-ring'
+      );
+      if (!ring) return null;
+      return {
+        display: ring.style.display,
+        width: parseFloat(ring.style.width),
+        height: parseFloat(ring.style.height)
+      };
+    });
+    expect(ringGeom).not.toBeNull();
+    expect(ringGeom!.display).toBe('block');
+    // A linestring spanning ~2° longitude at zoom 4 must project to
+    // more than the 24px minimum-size floor the ring enforces.
+    expect(ringGeom!.width).toBeGreaterThan(24);
+  });
+
+  test('focus ring hides when focus leaves the feature layer', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const btn = viewer?.shadowRoot?.querySelector<HTMLButtonElement>(
+        '.mapml-feature-focus-proxy[tabindex="0"]'
+      );
+      btn?.focus();
+    });
+    // Escape returns focus to the canvas → ring hides.
+    await page.keyboard.press('Escape');
+    const display = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const ring = viewer?.shadowRoot?.querySelector<HTMLElement>(
+        '.mapml-feature-focus-ring'
+      );
+      return ring?.style.display ?? '';
+    });
+    expect(display).toBe('none');
+  });
+});
+
+/**
+ * Popup keyboard interaction (Tab/Shift+Tab boundary handling, Escape
+ * close, focus-return semantics). Mirrors MapML.js's `_attachSkipButtons`
+ * `focusFeature` handler.
+ */
+test.describe('<map-feature> popup keyboard', () => {
+  async function openPopupViaKeyboard(page: Page): Promise<void> {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const btn = Array.from(
+        viewer?.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+          '.mapml-feature-focus-proxy'
+        ) ?? []
+      ).find((b) => b.getAttribute('aria-label') === 'Ottawa');
+      btn?.focus();
+    });
+    await page.keyboard.press('Enter');
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+  }
+
+  test('opening the popup by keyboard focuses the popup content wrapper', async ({
+    page
+  }) => {
+    await openPopupViaKeyboard(page);
+    const focused = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const active = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+      return active?.className ?? '';
+    });
+    // Focus lands on the .mapml-popup-content wrapper (tabindex="-1"
+    // so it's programmatically focusable; screen readers announce
+    // the popup heading + role="document").
+    expect(focused).toMatch(/mapml-popup-content/);
+  });
+
+  test('Escape inside the popup closes it and returns focus to the source proxy', async ({
+    page
+  }) => {
+    await openPopupViaKeyboard(page);
+    await page.keyboard.press('Escape');
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toHaveCount(0);
+    const label = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const active = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+      return active?.getAttribute('aria-label') ?? '';
+    });
+    expect(label).toBe('Ottawa');
+  });
+
+  test('Shift+Tab from the popup content wrapper closes the popup and returns focus to the source proxy', async ({
+    page
+  }) => {
+    await openPopupViaKeyboard(page);
+    await page.keyboard.press('Shift+Tab');
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toHaveCount(0);
+    const label = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const active = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+      return active?.getAttribute('aria-label') ?? '';
+    });
+    expect(label).toBe('Ottawa');
+  });
+
+  test('Tab off the popup close button closes the popup and returns focus to the source proxy', async ({
+    page
+  }) => {
+    await openPopupViaKeyboard(page);
+    // Move focus to the close button explicitly — Tab from the
+    // content wrapper lands on the next focusable (the zoom link),
+    // not directly on close.
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      // Popups render inside the shadow root's viewer container.
+      const close = viewer?.shadowRoot?.querySelector<HTMLElement>(
+        '.mapml-feature-content-popup .maplibregl-popup-close-button'
+      );
+      close?.focus();
+    });
+    await page.keyboard.press('Tab');
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toHaveCount(0);
+    const label = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const active = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+      return active?.getAttribute('aria-label') ?? '';
+    });
+    expect(label).toBe('Ottawa');
+  });
+
+  test('mouse-opened popup: Escape returns focus to the map canvas (not to a proxy)', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-75.7, 45.4]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+
+    // Popup opened focused on its content wrapper. Escape should
+    // close and return to the canvas (mouse open = no source proxy).
+    await page.keyboard.press('Escape');
+    await expect(contentPopup).toHaveCount(0);
+    const focusedClass = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer');
+      const active = viewer?.shadowRoot?.activeElement as HTMLElement | null;
+      return active?.className ?? '';
+    });
+    expect(focusedClass).toMatch(/maplibregl-canvas/);
+  });
+});
+
