@@ -1362,9 +1362,650 @@ behaviour). Highlight disappears when the popup closes.
 
 ---
 
-## Other feature areas — TBD
+### Rm. `<map-layer src="…">` (remote MapML content)
 
-The Q.* section above is the seeded worked example. The pattern
+Reference implementations:
+- **MapML.js**: `src/layer.js` (`BaseLayerElement.attributeChangedCallback`
+  → `_onAdd()` → `copyRemoteContentToShadowRoot()` +
+  `selectAlternateOrChangeProjection()`), plus
+  `src/mapml/layers/MapLayer.js` (`_initialize` reads
+  `<map-title>` / `<map-link rel="license">` from the shadow root),
+  and `src/map-link.js` (`getBase()` resolves shadow-hosted `tref` /
+  `href` against `layer.src`).
+- **MapML-MapLibre**: **Slice A shipped.** Shadow-crossing helpers
+  and content-root plumbing are in
+  [src/core/shadow.ts](../src/core/shadow.ts); every parent-lookup
+  getter (`parentLayer` on `<map-extent>` / `<map-feature>` /
+  `<map-link>`; `parentExtent` on `<map-link>`) and every
+  layer-scoped child iteration (`<map-layer>.#extents()`,
+  `#rebuildFeatures`, viewer `#revalidateDisabled`,
+  `LayerContextMenu.#extentForExtentFieldset`,
+  `<map-link>.#extractAttribution`) now walks through
+  `contentRoot`, so activating shadow-DOM grafting in **Slice B**
+  will not require a second sweep of consumers. `<map-layer>` still
+  runs entirely on light DOM until Slice B lands — no `attachShadow`
+  yet.
+
+Upstream test files that seed this section:
+- `test/e2e/elements/map-layer/layer-src.test.js` — remote fetch,
+  parse, graft, label-from-`<map-title>`, extent aggregation.
+- `test/e2e/elements/map-layer/map-layer.html` +
+  `test/e2e/elements/map-layer/dummy-cbmtile-cbmt-layer-extent.mapml`
+  — canonical remote-tile fixture.
+- `test/e2e/core/zoomChangeProjection.html` +
+  `data/cbmt-changeProjection.mapml` — projection mismatch triggers
+  `rel="alternate"` re-fetch or whole-map projection swap.
+- `test/e2e/layers/queryFeatureCSFallback.test.js` — remote MapML
+  doc with multiple `<map-extent>`s carrying `<map-meta name="cs">`;
+  CS resolution walks the remote shadow-DOM.
+- `test/e2e/core/styleParsing.html` — remote layer with
+  `<map-style>` in the fetched `<map-head>`.
+
+---
+
+#### Rm.0 Shadow-crossing traversal (Slice A — shipped)
+
+**Priority**: MUST (foundation for every other Rm.* row)
+**Given**: any MapML descendant element (`<map-extent>`, `<map-link>`,
+`<map-feature>`, `<map-meta>`) whose ancestor chain traverses one or
+more shadow-root boundaries.
+**When**: consumer code walks *up* to find `parentLayer` /
+`parentExtent`, or *down* into `<map-layer>` to enumerate its
+`<map-extent>` / `<map-feature>` / `<map-link rel="license">`
+children.
+**Then**: the walk succeeds regardless of whether the ancestor /
+descendant relationship crosses a `ShadowRoot` boundary. All
+consumers route through
+[shadowCrossingClosest](../src/core/shadow.ts) (up-walk) and
+[contentRootOf](../src/core/shadow.ts) / `<map-layer>.contentRoot`
+(down-walk).
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | `closest()` calls flipped through `this.src ? shadowRoot : this` at each site; documented in the Slice A analysis. |
+| MapML-MapLibre   | covered (structural — no behavioural test yet) | Helpers land ahead of Slice B so the fetch work doesn't need a workspace-wide sweep. Tests will assert on remote content once Slice B ships. |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.1 `<map-layer src="…">` fetches on connect
+
+**Priority**: MUST — **Slice B target**
+**Given**: `<map-layer src="url-to-mapml.mapml" checked>` inserted
+into a `<mapml-viewer>`.
+**When**: the element's `connectedCallback` fires.
+**Then**: the layer performs `fetch(src, { headers: { Accept:
+'text/mapml' } })`, parses the response body with
+`new DOMParser().parseFromString(text, 'text/xml')`, and grafts
+every direct child of `<map-head>` / `<map-body>` into its own
+shadow root via `appendChild` (adoption; identity preserved).
+
+**Upstream reference (MapML.js)**:
+- Fetch: `src/layer.js:280-295` (`_onAdd()`).
+- Graft: `src/layer.js:439-449` (`copyRemoteContentToShadowRoot()`).
+- Shadow-root attach: `src/layer.js:179` (`attachShadow({ mode:
+  'open' })` in constructor — **always attached**, even for local
+  layers, so the shadow-vs-light dispatch is uniform).
+
+**MapML-MapLibre implementation** (planned):
+- Attach shadow root in `MapLayer` constructor
+  (`mode: 'open'`, no `slotAssignment`), left empty for inline
+  layers so `contentRoot` continues to return `this`.
+- Add `src` to `observedAttributes`. On both initial connect (when
+  `hasAttribute('src')`) and any attribute change, run a private
+  `#loadRemote()` flow:
+  1. Clear the shadow root.
+  2. `fetch(this.src, { headers: { Accept: 'text/mapml' } })`.
+     `credentials` stays at fetch default (`'same-origin'`); no
+     retries. Non-2xx → set `#fetchError = true`, dispatch an
+     `error` event, leave the shadow empty.
+  3. `parseFromString(text, 'text/xml')`; check for
+     `parsererror` and for a `<mapml->` root; on either failure,
+     same error branch.
+  4. `document.adoptNode` each direct child of `<map-head>` /
+     `<map-body>` and append into the shadow root.
+  5. After adoption, call `customElements.upgrade(fragmentOrRoot)`
+     so `<map-extent>`, `<map-feature>`, `<map-link>`, etc. run
+     their upgrade reactions (parser-produced XML elements from
+     `parseFromString(…, 'text/xml')` are not auto-upgraded — see
+     porting hazard #6 in the Slice A memo).
+  6. Notify the viewer via the existing `notifyLayersChanged`
+     coalescer so the layer control redraws with the new extents /
+     label.
+
+**Test targets**:
+- Port `test/e2e/elements/map-layer/layer-src.test.js`.
+- New Playwright fixture `demo/remote-layer.html` +
+  `demo/data/us_pop_density.mapml` (adapt the upstream fixture,
+  swap `projection="CBMTILE"` for `projection="OSMTILE"` if the
+  upstream doc doesn't have an OSMTILE alternate — we don't
+  support non-OSMTILE in v1).
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | layer-src.test.js |
+| MapML-MapLibre   | **pending — Slice B** | scaffolding in place from Slice A |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.2 Adopted children upgrade + `connectedCallback`s run
+
+**Priority**: MUST — **Slice B**
+**Given**: a remote MapML doc parsed via `parseFromString`; its
+elements start life in an inert XML document with no custom-elements
+registry.
+**When**: those elements are `document.adoptNode()`'d + appended into
+the host `<map-layer>`'s shadow root.
+**Then**: each element's `customElements.upgrade` reaction runs;
+their `connectedCallback` fires; they self-register with their new
+`parentLayer` / `parentExtent` (as resolved by the Slice A
+shadow-crossing walkers).
+
+**Upstream reference**:
+- Upstream doesn't call `customElements.upgrade` explicitly — the
+  `appendChild` path handles it. **Verify empirically** whether we
+  need the explicit call. If we do, `customElements.upgrade(root)`
+  walks the subtree and upgrades every tag that matches the
+  registry.
+
+**Test targets**:
+- Assert that after `layer.src` fetch completes:
+  - `layer.shadowRoot!.querySelectorAll('map-extent').length` matches
+    the number of `<map-extent>` in the doc.
+  - Each grafted `<map-extent>` is an `instanceof MapExtent`.
+  - `layer.extent` reflects the union of shadow-hosted extents'
+    PCRS bounds.
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered (implicit) | via layer-src.test.js side effects |
+| MapML-MapLibre   | **pending — Slice B** | |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.3 Label precedence: `<map-title>` > `label` attr > default
+
+**Priority**: MUST — **Slice B**
+**Given**: a remote MapML doc whose `<map-head>` contains a
+`<map-title>My Layer</map-title>`.
+**When**: the fetch completes and the layer control redraws.
+**Then**: the layer's label reads `"My Layer"`, overriding any
+`label` attribute on the host `<map-layer>` element. `label`
+attribute is used when the remote doc has no `<map-title>`; the
+localised default (`locale.dfLayer`) is used when neither is present.
+
+**Upstream reference**:
+- `src/mapml/layers/MapLayer.js:290-300` (`_initialize()`).
+- Upstream marks the label as `_titleIsReadOnly = true` when the
+  remote doc provided one, so LayerControl doesn't offer a rename.
+  We can ship without that read-only flag in v1 (LayerControl
+  doesn't offer rename yet).
+
+**MapML-MapLibre implementation** (planned):
+- Add a stub `<map-title>` custom element in `src/elements/map-title.ts`
+  — no behaviour beyond registering the tag and carrying its
+  `textContent`.
+- Extend `MapLayer.label` getter:
+  ```ts
+  get label(): string {
+    const titleEl = this.contentRoot.querySelector(
+      ':scope > map-title'
+    ) as HTMLElement | null;
+    if (titleEl?.textContent?.trim()) return titleEl.textContent.trim();
+    return this.getAttribute('label')
+      ?? this.viewer?.locale.dfLayer
+      ?? 'Layer';
+  }
+  ```
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | layer-src.test.js + `<map-title>` tests |
+| MapML-MapLibre   | **pending — Slice B** | |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.4 License link surfaces in the attribution popover
+
+**Priority**: MUST — **Slice B**
+**Given**: a remote MapML doc with
+`<map-link rel="license" href="…" title="…">` in its `<map-head>`.
+**When**: the fetch completes and the layer becomes visible on the
+map.
+**Then**: the license link renders in the viewer's attribution
+control alongside inline licenses from other layers.
+
+**Upstream reference**:
+- `src/mapml/layers/MapLayer.js:297-319` (`parseLicenseAndLegend`).
+- Upstream calls `setOptions(layer, { attribution: attText })` on
+  MapLayer init. We already accumulate attribution from
+  `<map-link rel="license">` children via
+  `MapLink.#extractAttribution`, which Slice A already routed
+  through `contentRootOf(layer)` — so this row **should just
+  work** once shadow content lands. Testing task only.
+
+**Test targets**:
+- New Playwright test: after remote fetch, viewer's
+  `.maplibregl-ctrl-attrib-inner` (or our
+  `mapml-attribution-control` equivalent) contains the license
+  link's text.
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | queryableMapExtent.test.js et al. |
+| MapML-MapLibre   | **wired via Slice A refactor; test pending — Slice B** | |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.5 Remote `<map-link rel="tile">` renders raster tiles
+
+**Priority**: MUST — **Slice B**
+**Given**: remote MapML doc with a `<map-extent units="OSMTILE"
+checked>` containing `<map-input>`s + `<map-link rel="tile"
+tref="{z}/{y}/{x}.png">`.
+**When**: fetch completes and the extent + layer are `checked`.
+**Then**: raster tiles render on the map exactly as they would if
+the same DOM had been authored inline. `moveend` re-issues tile
+requests only for tiles inside the viewport.
+
+**Test targets**:
+- Fixture: `demo/remote-tiles.html` pointing at a
+  `demo/data/toporama.mapml` doc served from disk.
+- Playwright: assert `.maplibregl-canvas` renders a non-empty
+  `getImageData` sample (or, more portably, that a `fetch` request
+  for a templated tile URL fires after connect).
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | map-layer.html + layerOpacityAttribute.test.js |
+| MapML-MapLibre   | **pending — Slice B** | |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.6 Remote `<map-feature>` renders static features
+
+**Priority**: MUST — **Slice B**
+**Given**: remote MapML doc containing inline `<map-feature>`
+children with `<map-geometry>` + `<map-properties>`.
+**When**: fetch completes and the layer is `checked`.
+**Then**: features render on the map, are hoverable /
+click-poppable, and participate in the focus-index a11y overlay
+exactly as inline features do.
+
+**Test targets**:
+- Adapt `test/e2e/data/tiles/cbmt/us_pop_density.mapml` to a
+  demo-served path; port `test/e2e/elements/map-feature/static-features.html`
+  as `tests/remote-features.spec.ts`.
+- Assert: feature count in the layer's aggregated GeoJSON source
+  equals the doc's `<map-feature>` count; hover shows caption;
+  click opens popup with `<map-properties>` HTML.
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | static-features.test.js |
+| MapML-MapLibre   | **pending — Slice B** | should Just Work once graft + upgrade are in place |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.7 Layer-level `<map-meta>` cascade from shadow
+
+**Priority**: MUST — **Slice B**
+**Given**: remote MapML doc with `<map-meta name="extent">` /
+`<map-meta name="zoom">` / `<map-meta name="cs">` /
+`<map-meta name="projection">` directly under `<map-head>`.
+**When**: fetch completes.
+**Then**: those meta values participate in the layer's `extent`
+derivation, tile source min/max zoom clamping, and CS fallback
+resolution for query responses — with the same precedence as
+inline meta (extent-scoped meta wins over layer-scoped, which wins
+over projection defaults).
+
+**Upstream reference**:
+- `src/layer.js:456-460` (`this.src ? this.shadowRoot : this`
+  content-root dispatch for meta lookups).
+
+**MapML-MapLibre implementation**:
+- Slice A already routed `<map-layer>.extentMeta` /
+  `.zoomMeta` through `contentRoot`. Remaining work is inside
+  `<map-extent>`'s `<map-meta name="cs">` fallback resolution
+  path — which today only walks the extent's own children (also
+  fine, since the extent moves into the shadow root wholesale).
+- **Verify** `parseExtentMeta(content, projection)` is called
+  with the correct projection when the layer has a remote
+  `<map-meta name="projection">` that differs from the viewer's.
+
+**Test targets**:
+- Port `test/e2e/layers/queryFeatureCSFallback.test.js` (deferred
+  in [tests-migration.md](../tests-migration.md#L178) pending
+  Slice B).
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | queryFeatureCSFallback.test.js |
+| MapML-MapLibre   | **wired via Slice A refactor; test pending — Slice B** | |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.8 Fetch failure surfaces without crashing the map
+
+**Priority**: MUST — **Slice B**
+**Given**: `<map-layer src="https://never.resolves/thing.mapml">`
+whose fetch either returns non-2xx, times out, or resolves to
+non-MapML content.
+**When**: `connectedCallback` fires and the fetch fails.
+**Then**: the map continues to render other layers normally; the
+`<map-layer>` dispatches an `error` event; the layer's shadow
+root remains empty; the layer control shows the layer as an empty
+fieldset (no extents).
+
+**Upstream reference**:
+- `src/layer.js:296-299` + `393-402`.
+
+**MapML-MapLibre implementation** (planned):
+- On non-2xx: `throw new Error('HTTP ' + response.status)`.
+- On network error / parse error / missing `<mapml->`: set
+  `#fetchError = true` and dispatch:
+  ```ts
+  this.dispatchEvent(new CustomEvent('error', {
+    detail: { src: this.src, cause: err }
+  }));
+  ```
+- LayerControl remains functional — the fieldset shows with the
+  layer's label (attr or default) and no extents inside it.
+
+**Test targets**:
+- Playwright: intercept the fetch with `page.route` returning 404,
+  assert error event fires and other layers keep rendering.
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered (behavioural) | |
+| MapML-MapLibre   | **pending — Slice B** | |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.9 Dynamic `src` change triggers re-fetch + re-graft
+
+**Priority**: SHOULD — **Slice B**
+**Given**: an already-connected `<map-layer src="a.mapml">` whose
+`src` attribute is subsequently mutated to `"b.mapml"` (via
+`setAttribute` or the `.src` property).
+**When**: `attributeChangedCallback` fires for `src`.
+**Then**: the layer clears its shadow root, tears down any
+registered renderer layers, fetches the new URL, and re-grafts.
+
+**Upstream reference**:
+- `src/layer.js:113-119` — `_onRemove()` + `_onAdd()` on `src`
+  change.
+
+**MapML-MapLibre implementation** (planned):
+- Reuse the `#loadRemote()` flow from Rm.1; add a
+  `#teardownRemote()` that clears shadow, removes any renderer
+  layers registered by shadow-hosted `<map-extent>` / `<map-link>`
+  children, and notifies the layer control.
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | via layer-src.test.js |
+| MapML-MapLibre   | **pending — Slice B** | |
+| OpenLayers-port  | pending | |
+
+---
+
+### Slice C — projection negotiation + query base-URL + follow-ons
+
+The rows below **all depend on Slice B being in place**. They form
+a coherent second commit and can be sequenced independently from
+the primary fetch work.
+
+---
+
+#### Rm.10 `rel="alternate" projection="…"` re-fetch on projection mismatch
+
+**Priority**: MUST — **Slice C target**
+**Given**: `<mapml-viewer projection="OSMTILE">` with
+`<map-layer src="cbmt.mapml">`; the fetched doc's
+`<map-meta name="projection">` (or its `<map-extent units>`) is
+`CBMTILE`; the doc also contains
+`<map-link rel="alternate" projection="OSMTILE" href="cbmt-osm.mapml">`.
+**When**: the initial fetch completes and Rm.7's meta cascade
+resolves the layer's native projection as CBMTILE.
+**Then**: the layer discovers the projection mismatch, follows the
+`alternate` link, and **re-issues** the fetch against
+`cbmt-osm.mapml` (URL resolved relative to the *original* remote
+doc's URL, not the host page).
+
+**Upstream reference**:
+- `src/layer.js:409-433` (`selectAlternateOrChangeProjection()`).
+- Upstream throws with `cause` = alternate URL, catches in
+  `_onAdd()`, re-sets `this.src`, which re-triggers
+  `attributeChangedCallback`. Elegant but state-transitiony —
+  guard against infinite loop when the alternate is itself in a
+  mismatched projection with no matching alternate.
+
+**MapML-MapLibre implementation** (planned):
+- After graft, run `#selectAlternate()` on the shadow root:
+  ```ts
+  const layerProj = readProjectionFromShadowMeta(this.contentRoot);
+  const mapProj = this.viewer?.projection;
+  if (layerProj !== mapProj) {
+    const alt = this.contentRoot.querySelector(
+      `map-link[rel~="alternate"][projection="${mapProj}"][href]`
+    ) as HTMLElement | null;
+    if (alt) {
+      const absUrl = new URL(alt.getAttribute('href')!, this.src!).href;
+      this.#altRedirects = (this.#altRedirects ?? 0) + 1;
+      if (this.#altRedirects > 3) {
+        console.warn('map-layer: alternate re-fetch loop, aborting');
+        return;
+      }
+      this.setAttribute('src', absUrl); // triggers re-fetch
+      return;
+    }
+    // No alternate: warn + render in native projection (v1
+    // policy). Upstream's "flip the whole map to layer's
+    // projection when the layer is the only one" behaviour is
+    // deferred until multi-projection support lands.
+    console.warn(
+      `<map-layer src>: projection mismatch (map=${mapProj}, layer=${layerProj}) with no matching <map-link rel="alternate">; rendering in native projection may produce garbage`
+    );
+  }
+  ```
+
+**Test targets**:
+- Port `test/e2e/core/zoomChangeProjection.html` +
+  `data/cbmt-changeProjection.mapml` (adapt to OSMTILE-only —
+  serve two fixtures where one is the "wrong" projection and the
+  other is a matching alternate).
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | zoomChangeProjection.test.js |
+| MapML-MapLibre   | **pending — Slice C** | |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.11 Query link `tref` resolves against the remote doc's URL
+
+**Priority**: MUST — **Slice C target**
+**Given**: a shadow-hosted `<map-link rel="query" tref="query?loc={i},{j}">`
+(relative URL) inside a `<map-layer src="https://example.test/mapml/foo.mapml">`.
+**When**: user clicks the map.
+**Then**: the outbound request is to
+`https://example.test/mapml/query?loc=…` — resolved against the
+remote MapML doc's URL, **not** the host HTML page's `baseURI`.
+
+**Upstream reference**:
+- `src/map-link.js:920-936` (`getBase()`): links whose
+  `getRootNode() instanceof ShadowRoot` use
+  `new URL(layer.src, layer.baseURI).href` as the base; light-DOM
+  links use `this.baseURI`.
+
+**MapML-MapLibre implementation** (planned):
+- Add `getBaseUrl()` to `MapLink`:
+  ```ts
+  #getBaseUrl(): string {
+    const root = this.getRootNode();
+    if (root instanceof ShadowRoot) {
+      const host = root.host as MapLayer;
+      const src = host.getAttribute('src');
+      if (src) return new URL(src, host.baseURI).href;
+    }
+    return this.baseURI;
+  }
+  ```
+- Route `#applyImage` (tref → image URL) and
+  `#applyQuery` / `performQueryFetch` (tref → query URL) through
+  this base. Tile URLs are resolved by MapLibre from the source
+  spec's `tiles: [...]` array, which requires absolute URLs — so
+  the tile-URL path also needs `new URL(tref, base).href` before
+  the source is added.
+
+**Test targets**:
+- Port `test/e2e/layers/queryFeatureCSFallback.test.js` (formerly
+  deferred; unblocked here).
+- New Playwright test: intercept a query fetch from a remote
+  doc's relative `tref` and assert the request URL is absolute
+  against the remote doc's base.
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | queryFeatureCSFallback.test.js |
+| MapML-MapLibre   | **pending — Slice C** | flips [Q.29](#q29-remote-queryable-layer-via-map-layer-src) to covered |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.12 Tile `tref` resolves against the remote doc's URL
+
+**Priority**: MUST — **Slice C target**
+**Given**: `<map-link rel="tile" tref="tiles/{z}/{y}/{x}.png">`
+(relative) in a remote MapML doc.
+**When**: MapLibre requests tiles.
+**Then**: each tile URL is absolute against the remote doc's URL,
+not the host page. Also applies to `rel="image"` `tref`s.
+
+**Same implementation surface as Rm.11.**
+
+**Test targets**:
+- New Playwright: intercept a tile fetch, assert URL prefix
+  matches the remote doc's origin + path.
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered (behavioural) | |
+| MapML-MapLibre   | **pending — Slice C** | |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.13 Whole-map projection swap when no alternate + layer is alone
+
+**Priority**: SHOULD — **Slice C** (only if multi-projection support lands)
+**Given**: `<mapml-viewer projection="OSMTILE">` with a **single**
+`<map-layer src="cbmt.mapml">` whose native projection is
+`CBMTILE` and which contains no matching `rel="alternate"`.
+**When**: the fetch completes and Rm.10's alternate search
+returns nothing.
+**Then**: the viewer swaps its own projection to `CBMTILE` and
+re-initialises. When more than one layer is on the map, this
+row does *not* apply (the layer instead renders in its native
+projection with a console warning — Rm.10's fallthrough).
+
+**Upstream reference**:
+- `src/layer.js:430-434` — throws a `changeprojection` error that
+  the map catches to swap `projection`.
+
+**MapML-MapLibre**:
+- **Out of scope for v1.** Only OSMTILE is supported by the port
+  today; blocked on proj4 wiring + CRS tables. Land the warn-only
+  fallthrough in Slice C; defer this row until a future
+  multi-projection slice.
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered | zoomChangeProjection.test.js |
+| MapML-MapLibre   | **deferred (blocked on multi-projection support)** | Slice C ships the warn-only path only |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.14 CORS + credentials
+
+**Priority**: MUST — **Slice B doc row / Slice C hardening**
+**Given**: `<map-layer src="https://cross-origin.test/…">`.
+**When**: the fetch runs.
+**Then**: standard-`fetch()` CORS applies — cross-origin fetches
+need CORS headers from the server (`Access-Control-Allow-Origin`).
+Credentials default to `'same-origin'` (cookies / auth **not** sent
+cross-origin). No special `mode`, no `credentials: 'include'`.
+
+**Upstream reference**:
+- `src/layer.js:280-283` — no fetch options beyond `Accept` header.
+
+**MapML-MapLibre**:
+- Match upstream. Document the behaviour in the demo README so
+  authors know to enable CORS on their MapML servers.
+
+**Status**:
+| Implementation | Coverage | Notes |
+|---|---|---|
+| MapML.js         | covered (behavioural) | |
+| MapML-MapLibre   | **pending — Slice B** | just default fetch, no explicit CORS handling |
+| OpenLayers-port  | pending | |
+
+---
+
+#### Rm.15 Not-yet-supported inside remote content (v1 explicit-defer)
+
+The following upstream behaviours are **deliberately out of scope**
+for the initial remote-content slices; the port will render
+without them and warn where applicable. Explicit deferrals so
+future readers know what's missing.
+
+1. **`<map-style>` in a remote `<map-head>`** — inline `<map-style>`
+   support isn't shipped yet ([tests-migration.md](../tests-migration.md#L129)),
+   and remote `<map-style>` inherits that dependency. Slice B
+   copies the element into the shadow root (grafting is
+   promiscuous), it just doesn't drive any paint properties.
+2. **`<map-a>` inside remote content** — the element isn't
+   implemented in the port
+   ([tests-migration.md L116](../tests-migration.md#L116)).
+3. **`<map-select>` inside remote content** — likewise, not
+   implemented.
+4. **`matchMedia` on `<map-layer media="…">`** — not implemented
+   ([tests-migration.md L118](../tests-migration.md#L118)).
+5. **PMTiles vector styles referenced from a remote doc** —
+   deferred alongside the inline PMTiles work.
+6. **Multi-projection swap on projection mismatch** — see Rm.13
+   above.
+
+---
+
+
 should be applied to the other feature families as we sweep through
 them for the "slice-completeness gate" methodology:
 
@@ -1386,7 +2027,7 @@ them for the "slice-completeness gate" methodology:
 | P. | Projection defaults + `rel="alternate"` negotiation | TBD |
 | Q. | `<map-link rel="query">` | **seeded above** |
 | R. | Reload / navigation history | TBD |
-| Rm. | Remote content (`<map-layer src="…">`) | not implemented |
+| Rm. | Remote content (`<map-layer src="…">`) | **seeded above** — Slice A shipped, Slices B & C pending |
 | S. | Scale control | TBD |
 | Sc. | Scroll / gesture handling | TBD |
 | T. | `<map-link rel="tile">` (templated raster tiles) | TBD |

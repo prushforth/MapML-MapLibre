@@ -17,6 +17,7 @@ import {
   type Mapml2GeojsonFeatureCollection,
   type Mapml2GeojsonOptions
 } from '../core/mapml2geojson';
+import { contentRootOf, type ContentRoot } from '../core/shadow';
 import { MapExtent } from './map-extent';
 import { MapFeature } from './map-feature';
 import type { MapMeta } from './map-meta';
@@ -94,6 +95,24 @@ export class MapLayer extends HTMLElement {
     return this.#owningViewer ?? (this.closest('mapml-viewer') as MapmlViewer | null);
   }
 
+  /**
+   * The DOM subtree hosting this layer's MapML children.
+   *
+   *   * When a shadow root is attached (Slice B onwards, once
+   *     `<map-layer src="…">` has fetched and grafted the remote
+   *     document), returns the shadow root.
+   *   * Otherwise returns the element itself — the light-DOM case
+   *     used by inline authoring.
+   *
+   * All child-walking code paths (extent iteration, own-`<map-meta>`
+   * lookup, layer-scoped `<map-link>` traversal, license attribution
+   * extraction, …) go through this getter so remote and inline
+   * content behave identically.
+   */
+  get contentRoot(): ContentRoot {
+    return contentRootOf(this);
+  }
+
   get checked(): boolean {
     return this.hasAttribute('checked');
   }
@@ -135,7 +154,7 @@ export class MapLayer extends HTMLElement {
    * safe `OSMTILE` default.
    */
   get extentMeta(): ExtentMeta | null {
-    const m = this.querySelector(
+    const m = this.contentRoot.querySelector(
       ':scope > map-meta[name="extent"]'
     ) as MapMeta | null;
     if (m === null) return null;
@@ -148,7 +167,7 @@ export class MapLayer extends HTMLElement {
    * to constrain the renderer source's `minzoom` / `maxzoom`.
    */
   get zoomMeta(): ZoomMeta | null {
-    const m = this.querySelector(
+    const m = this.contentRoot.querySelector(
       ':scope > map-meta[name="zoom"]'
     ) as MapMeta | null;
     if (m === null) return null;
@@ -340,8 +359,9 @@ export class MapLayer extends HTMLElement {
     const focusItems: FeatureFocusItem[] = [];
     // Walk direct children in DOM order so downstream event handlers
     // (once popups land) can rely on painter order matching source
-    // order.
-    for (const child of this.children) {
+    // order. `contentRoot` handles both the inline (light DOM) and
+    // remote (Slice B: shadow root) cases uniformly.
+    for (const child of this.contentRoot.children) {
       if (child instanceof MapFeature) {
         const emitted = child.toGeoJsonFeatures();
         if (emitted.length === 0) continue;
@@ -660,7 +680,11 @@ export class MapLayer extends HTMLElement {
   }
 
   *#extents(): IterableIterator<MapExtent & MapExtentWithCount> {
-    for (const child of this.children) {
+    // `contentRoot` transparently handles the remote-content case:
+    // for a `<map-layer src="…">` (Slice B onwards) the extents live
+    // in the shadow root; for inline authoring they live in the
+    // light DOM. Either way `.children` gives us the direct kids.
+    for (const child of this.contentRoot.children) {
       // Filter by `instanceof` rather than tagName so that we never
       // hand out a not-yet-upgraded child (which can happen briefly
       // during HTML-parser insertion when the parent's callbacks fire

@@ -18,7 +18,8 @@ import {
   type Mapml2GeojsonFeature,
   type Mapml2GeojsonOptions
 } from '../core/mapml2geojson';
-import type { MapLayer } from './map-layer';
+import { shadowCrossingClosest } from '../core/shadow';
+import { MapLayer } from './map-layer';
 import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
 
@@ -70,7 +71,17 @@ export class MapFeature extends HTMLElement {
   }
 
   get parentLayer(): MapLayer | null {
-    return this.#owningLayer ?? (this.closest('map-layer') as MapLayer | null);
+    // Use a shadow-crossing walker so remote-content features (Slice
+    // B: `<map-layer src="…">` grafts them into a shadow root) can
+    // still reach the owning layer — `Element.closest()` deliberately
+    // does not cross shadow boundaries.
+    return (
+      this.#owningLayer ??
+      shadowCrossingClosest(
+        this,
+        (el): el is MapLayer => el instanceof MapLayer
+      )
+    );
   }
 
   /**

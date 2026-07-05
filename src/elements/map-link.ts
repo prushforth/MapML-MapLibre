@@ -18,9 +18,10 @@ import {
   type ViewSnapshot
 } from '../core/template';
 import { parseQueryResponse } from '../core/queryResponse';
+import { contentRootOf, shadowCrossingClosest } from '../core/shadow';
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
-import type { MapExtent } from './map-extent';
-import type { MapLayer } from './map-layer';
+import { MapExtent } from './map-extent';
+import { MapLayer } from './map-layer';
 import type { MapmlViewer } from './mapml-viewer';
 
 let nextLinkId = 0;
@@ -99,11 +100,23 @@ export class MapLink extends HTMLElement {
   }
 
   get parentExtent(): MapExtent | null {
-    return this.#owningExtent ?? (this.closest('map-extent') as MapExtent | null);
+    // Shadow-crossing walker: Slice B lands remote content inside
+    // `<map-layer>`'s shadow root, and `closest()` does not cross
+    // shadow boundaries.
+    return (
+      this.#owningExtent ??
+      shadowCrossingClosest(
+        this,
+        (el): el is MapExtent => el instanceof MapExtent
+      )
+    );
   }
 
   get parentLayer(): MapLayer | null {
-    return this.closest('map-layer') as MapLayer | null;
+    return shadowCrossingClosest(
+      this,
+      (el): el is MapLayer => el instanceof MapLayer
+    );
   }
 
   /**
@@ -634,7 +647,12 @@ export class MapLink extends HTMLElement {
     const layer = this.parentLayer;
     if (!layer) return undefined;
     const parts: string[] = [];
-    for (const child of layer.children) {
+    // `layer.contentRoot` is the layer's shadow root when one is
+    // attached (Slice B: `<map-layer src="…">` remote content), else
+    // the layer element itself — so `<map-link rel="license">` copied
+    // from a remote MapML `<map-head>` surfaces here alongside inline
+    // licenses.
+    for (const child of contentRootOf(layer).children) {
       if (child.tagName.toLowerCase() !== 'map-link') continue;
       const rel = (child.getAttribute('rel') ?? '').toLowerCase();
       if (rel !== 'license') continue;

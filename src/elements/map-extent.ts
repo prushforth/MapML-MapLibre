@@ -13,8 +13,9 @@ import {
   type ZoomMeta
 } from '../core/mapMeta';
 import { isMapmlProjection, type MapmlProjection } from '../core/projection';
+import { shadowCrossingClosest } from '../core/shadow';
 import type { MapInput } from './map-input';
-import type { LayerExtent, MapLayer } from './map-layer';
+import { MapLayer, type LayerExtent } from './map-layer';
 import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
@@ -66,7 +67,17 @@ export class MapExtent extends HTMLElement {
   }
 
   get parentLayer(): MapLayer | null {
-    return this.#owningLayer ?? (this.closest('map-layer') as MapLayer | null);
+    // Use a shadow-crossing walker so remote-content extents (Slice B:
+    // `<map-layer src="…">` grafts them into a shadow root) can still
+    // reach the owning layer — `Element.closest()` deliberately does
+    // not cross shadow boundaries.
+    return (
+      this.#owningLayer ??
+      shadowCrossingClosest(
+        this,
+        (el): el is MapLayer => el instanceof MapLayer
+      )
+    );
   }
 
   get units(): MapmlProjection {
