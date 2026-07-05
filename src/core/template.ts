@@ -12,6 +12,12 @@ export interface MapInputDef {
   type: 'zoom' | 'location' | 'width' | 'height' | 'hidden' | 'bool';
   axis?: 'easting' | 'northing' | 'column' | 'row' | 'longitude' | 'latitude' | 'i' | 'j' | 'x' | 'y';
   units?: 'tilematrix' | 'pcrs' | 'gcrs' | 'tcrs' | 'map' | 'tile';
+  /**
+   * Author-supplied `position` attribute. MapML.js only inspects it
+   * loosely (`.*-left` / `.*-right` / `top-.*` / `bottom-.*`), so the
+   * type is deliberately `string` rather than a strict union.
+   */
+  position?: string;
   min?: number;
   max?: number;
   value?: string;
@@ -20,6 +26,105 @@ export interface MapInputDef {
 export type TemplateEvaluationResult =
   | { kind: 'maplibre-tile'; url: string }
   | { kind: 'error'; reason: string };
+
+/**
+ * Result of resolving a `rel="image"` template against the current
+ * map view. `url` is the fully-substituted request URL; `coordinates`
+ * is the four-corner `[lon, lat]` box (top-left, top-right, bottom-right,
+ * bottom-left) that MapLibre's `type: "image"` source expects.
+ *
+ * The coordinates are always in GCRS regardless of the units the
+ * `<map-input>` declarations use to express the bbox — MapLibre
+ * always wants geographic corners for the image source's `coordinates`
+ * key. The template's substituted values still respect the author's
+ * declared `units` (pcrs vs gcrs), because that's what the remote
+ * WMS server expects to receive.
+ */
+export type ImageTemplateEvaluationResult =
+  | {
+      kind: 'image';
+      url: string;
+      coordinates: [
+        [number, number],
+        [number, number],
+        [number, number],
+        [number, number]
+      ];
+    }
+  | { kind: 'error'; reason: string };
+
+/**
+ * Result of resolving a `rel="query"` template against a click at
+ * the current map view. `url` is the fully-substituted GetFeatureInfo
+ * / identify URL that the caller should fetch. No coordinates are
+ * returned because query responses aren't spatial primitives in
+ * MapLibre; the caller opens a popup at the click point on their own.
+ */
+export type QueryTemplateEvaluationResult =
+  | { kind: 'query'; url: string }
+  | { kind: 'error'; reason: string };
+
+/**
+ * A snapshot of the current map view, passed to
+ * {@link evaluateImageTemplate} so the URL builder can substitute
+ * viewport-dependent values (bbox corners, width, height, zoom).
+ *
+ * `pcrs` and `gcrs` bboxes describe the *same rectangle* — the
+ * viewer's current PCRS extent — expressed in each CS. Both are
+ * axis-aligned (north up, west on the left) and normalised so
+ * `west < east` and `south < north`. The renderer builds this
+ * snapshot once per `moveend` and hands it to every image link so
+ * they all resolve against a consistent view.
+ */
+export interface ViewSnapshot {
+  widthPx: number;
+  heightPx: number;
+  /** Integer zoom level, matching `<map-input type="zoom">` semantics. */
+  zoom: number;
+  pcrs: { west: number; south: number; east: number; north: number };
+  gcrs: { west: number; south: number; east: number; north: number };
+}
+
+/**
+ * A snapshot of the click that triggered a `rel="query"` request.
+ * Every axis/units combination MapML.js's `QueryHandler` recognises
+ * has a slot here so {@link evaluateQueryTemplate} can substitute
+ * without further computation.
+ *
+ * All values describe the same click event, expressed in the CRS the
+ * author's `<map-input>` declared:
+ *
+ *   - `iPx / jPx` \u2014 cursor in viewport CSS pixels (top-left origin,
+ *     x right, y down), rounded to integer at snapshot time so
+ *     WMS GetFeatureInfo (which requires integer I/J) accepts the
+ *     request regardless of whether the source was a mouse click
+ *     (integer already) or a Space/Enter-at-centre synthetic event
+ *     (which projects the map centre and typically produces
+ *     fractional pixels). What `<map-input type="location"
+ *     units="map" axis="i|j">` resolves to.
+ *   - `gcrs` \u2014 cursor position in geographic WGS84. `<map-input
+ *     type="location" units="gcrs" axis="longitude|latitude">` (without
+ *     `position`).
+ *   - `pcrs` \u2014 cursor position in the projection's native units
+ *     (meters for OSMTILE). `<map-input type="location" units="pcrs"
+ *     axis="easting|northing">` (without `position`).
+ *   - `tcrs` \u2014 cursor in tile-pixel space at the current zoom
+ *     (`pixel = tile * tileSize`). `<map-input type="location"
+ *     units="tcrs" axis="x|y">`.
+ *   - `tilematrix` \u2014 integer tile column/row containing the cursor.
+ *     `<map-input type="location" units="tilematrix" axis="column|row">`.
+ *   - `tile` \u2014 cursor pixel *within* its tile (0..tileSize-1).
+ *     `<map-input type="location" units="tile" axis="i|j">`.
+ */
+export interface ClickSnapshot {
+  iPx: number;
+  jPx: number;
+  gcrs: { lng: number; lat: number };
+  pcrs: { easting: number; northing: number };
+  tcrs: { x: number; y: number };
+  tilematrix: { column: number; row: number };
+  tile: { i: number; j: number };
+}
 
 const TOKEN_RE = /\{([A-Za-z_][\w-]*)\}/g;
 
@@ -99,11 +204,150 @@ export function evaluateTileTemplate(
   return { kind: 'maplibre-tile', url };
 }
 
+/**
+ * Evaluate a `<map-link rel="image">` tref against the current map view.
+ *
+ * Recognised `<map-input>` shapes (all others fall through to
+ * `input.value` when available, else fail):
+ *
+ *   - `type="zoom"` \u2192 current integer zoom.
+ *   - `type="width"` \u2192 viewport width in CSS pixels.
+ *   - `type="height"` \u2192 viewport height in CSS pixels.
+ *   - `type="location" units="pcrs|gcrs" position="…" axis="easting|northing|longitude|latitude"`
+ *     \u2192 the corresponding viewport corner coordinate in the declared CS.
+ *     Position/axis pairs map to the four cardinal edges (MapML.js parity):
+ *
+ *     |                 | axis=easting/longitude | axis=northing/latitude |
+ *     | position=top-*  |                        | north edge             |
+ *     | position=bottom-* |                      | south edge             |
+ *     | position=*-left  | west edge             |                        |
+ *     | position=*-right | east edge             |                        |
+ *
+ *     The specific pair (e.g. `top-left`) only selects one axis; the
+ *     other-axis reading is *ignored*, mirroring MapML.js's `switch(axis)`
+ *     in `TemplatedImageLayer._setUpExtentTemplateVars`.
+ *   - Any `<map-input>` with a `value` attribute and no recognised
+ *     type/axis pair \u2192 literal `input.value` substitution (matches
+ *     MapML.js's fallback branch that emits `input.getAttribute('value')`).
+ *
+ * v1 supports OSMTILE only. Non-OSMTILE extents return an error.
+ * Cursor-pixel inputs (`axis="i|j"`, `type="location" units="map|tile"`)
+ * are query-flavoured and will be handled by the follow-on
+ * `evaluateQueryTemplate` slice.
+ */
+export function evaluateImageTemplate(
+  tref: string,
+  inputs: readonly MapInputDef[],
+  extentUnits: MapmlProjection,
+  view: ViewSnapshot
+): ImageTemplateEvaluationResult {
+  if (extentUnits !== 'OSMTILE') {
+    return {
+      kind: 'error',
+      reason: `<map-extent units="${extentUnits}"> is not yet supported by the MapLibre renderer; provide a rel="alternate" link in OSMTILE.`
+    };
+  }
+
+  const inputByName = new Map<string, MapInputDef>();
+  for (const i of inputs) inputByName.set(i.name, i);
+
+  const tokens = [...tref.matchAll(TOKEN_RE)].map((m) => m[1]!);
+  if (tokens.length === 0) {
+    return { kind: 'error', reason: 'tref contains no `{name}` variables.' };
+  }
+
+  let url = tref;
+  for (const token of tokens) {
+    const input = inputByName.get(token);
+    if (!input) {
+      return {
+        kind: 'error',
+        reason: `tref references {${token}} but no <map-input name="${token}"> was found in the enclosing <map-extent>.`
+      };
+    }
+    const replacement = imageValueFor(input, view);
+    if (replacement === null) {
+      return {
+        kind: 'error',
+        reason: describeUnsupportedImageInput(input)
+      };
+    }
+    url = url.split(`{${token}}`).join(replacement);
+  }
+
+  const { west, north, east, south } = view.gcrs;
+  return {
+    kind: 'image',
+    url,
+    coordinates: [
+      [west, north],
+      [east, north],
+      [east, south],
+      [west, south]
+    ]
+  };
+}
+
 function maplibreTokenFor(input: MapInputDef): string | null {
   if (input.type === 'zoom') return '{z}';
   if (input.type === 'location' && input.units === 'tilematrix') {
     if (input.axis === 'column') return '{x}';
     if (input.axis === 'row') return '{y}';
+  }
+  return null;
+}
+
+/**
+ * Substitute a single `<map-input>` with its current-view value for
+ * `rel="image">` templating. Returns the string replacement (already
+ * stringified) or `null` when the input's shape isn't recognised. The
+ * caller wraps `null` into a descriptive warning via
+ * {@link describeUnsupportedImageInput}.
+ */
+function imageValueFor(input: MapInputDef, view: ViewSnapshot): string | null {
+  if (input.type === 'zoom') return String(view.zoom);
+  if (input.type === 'width') return String(view.widthPx);
+  if (input.type === 'height') return String(view.heightPx);
+  if (input.type === 'location') {
+    const edge = locationEdge(input);
+    if (edge === null) return null;
+    if (input.units === 'pcrs') {
+      return String(view.pcrs[edge]);
+    }
+    if (input.units === 'gcrs') {
+      return String(view.gcrs[edge]);
+    }
+    return null;
+  }
+  // MapML.js falls through to `input.getAttribute('value')` for any
+  // input the switch statement doesn't consume \u2014 typically
+  // `type="hidden"` variables baked into the request URL.
+  if (input.value !== undefined) return input.value;
+  return null;
+}
+
+/**
+ * Determine which viewport edge a `<map-input type="location">`
+ * refers to, based on its axis + position attributes. Returns
+ * `null` when the combination is unrecognised. Matches MapML.js's
+ * `switch(axis)` behaviour in
+ * `TemplatedImageLayer._setUpExtentTemplateVars` \u2014 the axis
+ * selects north/south (northing|latitude) vs east/west
+ * (easting|longitude), and the position's prefix picks which of the
+ * two the input corresponds to.
+ */
+function locationEdge(input: MapInputDef): 'west' | 'east' | 'north' | 'south' | null {
+  const axis = input.axis;
+  const position = input.position ?? '';
+  if (axis === 'easting' || axis === 'longitude') {
+    if (/-left/i.test(position)) return 'west';
+    if (/-right/i.test(position)) return 'east';
+    return null;
+  }
+  if (axis === 'northing' || axis === 'latitude') {
+    if (/^top-/i.test(position)) return 'north';
+    if (/^bottom-/i.test(position)) return 'south';
+    return null;
   }
   return null;
 }
@@ -119,3 +363,152 @@ function describeUnsupportedInput(input: MapInputDef): string {
     .join(' ');
   return `<map-input ${attrs}> is not yet supported. v1 of the MapLibre renderer only handles type="zoom" and type="location" with axis="column|row" units="tilematrix".`;
 }
+
+function describeUnsupportedImageInput(input: MapInputDef): string {
+  const attrs = [
+    `name="${input.name}"`,
+    `type="${input.type}"`,
+    input.axis ? `axis="${input.axis}"` : null,
+    input.units ? `units="${input.units}"` : null,
+    input.position ? `position="${input.position}"` : null
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return `<map-input ${attrs}> is not a recognised rel="image" template variable. Supported shapes are type="zoom" | type="width" | type="height" | type="location" with axis="easting|northing|longitude|latitude" + position="top-left|top-right|bottom-left|bottom-right" + units="pcrs|gcrs", or any input with a static \`value\` attribute.`;
+}
+
+/**
+ * Evaluate a `<map-link rel="query">` tref against a click at the
+ * current map view. Recognises every rel="image" template shape
+ * (viewport bbox, width/height/zoom, static `value`) *plus* the
+ * cursor-relative shapes MapML.js's `QueryHandler` supports:
+ *
+ *   - `type="location" units="map" axis="i|j"` \u2192 cursor pixel in the
+ *     viewport (CSS pixels, top-left origin).
+ *   - `type="location" units="tile" axis="i|j"` \u2192 cursor pixel within
+ *     the tile that contains it (0..tileSize-1).
+ *   - `type="location" units="tilematrix" axis="column|row"` (no
+ *     `position`) \u2192 integer tile column/row containing the cursor.
+ *   - `type="location" units="tcrs" axis="x|y"` (no `position`) \u2192
+ *     cursor in tile-pixel space at the current zoom.
+ *   - `type="location" units="pcrs" axis="easting|northing"` (no
+ *     `position`) \u2192 cursor position in projection meters.
+ *   - `type="location" units="gcrs" axis="longitude|latitude"` (no
+ *     `position`) \u2192 cursor position in degrees.
+ *
+ * The presence of a `position` attribute is what distinguishes the
+ * viewport-corner branch (`rel="image">` shape) from the cursor branch
+ * for `pcrs` / `gcrs` location inputs. TILEMATRIX / TCRS / MAP / TILE
+ * units don't accept `position` in v1 \u2014 those inputs always resolve
+ * to the cursor's value regardless.
+ *
+ * v1 supports OSMTILE only. Non-OSMTILE extents return an error.
+ */
+export function evaluateQueryTemplate(
+  tref: string,
+  inputs: readonly MapInputDef[],
+  extentUnits: MapmlProjection,
+  view: ViewSnapshot,
+  click: ClickSnapshot
+): QueryTemplateEvaluationResult {
+  if (extentUnits !== 'OSMTILE') {
+    return {
+      kind: 'error',
+      reason: `<map-extent units="${extentUnits}"> is not yet supported by the MapLibre renderer; provide a rel="alternate" link in OSMTILE.`
+    };
+  }
+
+  const inputByName = new Map<string, MapInputDef>();
+  for (const i of inputs) inputByName.set(i.name, i);
+
+  const tokens = [...tref.matchAll(TOKEN_RE)].map((m) => m[1]!);
+  if (tokens.length === 0) {
+    return { kind: 'error', reason: 'tref contains no `{name}` variables.' };
+  }
+
+  let url = tref;
+  for (const token of tokens) {
+    const input = inputByName.get(token);
+    if (!input) {
+      return {
+        kind: 'error',
+        reason: `tref references {${token}} but no <map-input name="${token}"> was found in the enclosing <map-extent>.`
+      };
+    }
+    const replacement = queryValueFor(input, view, click);
+    if (replacement === null) {
+      return {
+        kind: 'error',
+        reason: describeUnsupportedQueryInput(input)
+      };
+    }
+    url = url.split(`{${token}}`).join(replacement);
+  }
+
+  return { kind: 'query', url };
+}
+
+/**
+ * Substitute a single `<map-input>` with its click-relative value
+ * for `rel="query">` templating. Falls through to the rel="image"
+ * substitution helper for the shared shapes (width/height/zoom,
+ * viewport-corner locations, static values); adds the cursor-relative
+ * shapes on top.
+ */
+function queryValueFor(
+  input: MapInputDef,
+  view: ViewSnapshot,
+  click: ClickSnapshot
+): string | null {
+  // Cursor-relative shapes first: any `<map-input type="location">`
+  // whose axis/units combination is inherently cursor-valued.
+  if (input.type === 'location') {
+    // MAP-space cursor pixel (i/j in CSS viewport pixels).
+    if (input.units === 'map' && (input.axis === 'i' || input.axis === 'j')) {
+      return String(input.axis === 'i' ? click.iPx : click.jPx);
+    }
+    // TILE-local cursor pixel (i/j within the tile the cursor is in).
+    if (input.units === 'tile' && (input.axis === 'i' || input.axis === 'j')) {
+      return String(input.axis === 'i' ? click.tile.i : click.tile.j);
+    }
+    // Cursor coordinates in a spatial CS: these are cursor-valued only
+    // when `position` is absent. When `position` is present the caller
+    // is asking for a viewport corner instead, which the image
+    // substituter handles.
+    if (input.position === undefined) {
+      if (input.units === 'tilematrix') {
+        if (input.axis === 'column') return String(click.tilematrix.column);
+        if (input.axis === 'row') return String(click.tilematrix.row);
+      }
+      if (input.units === 'tcrs') {
+        if (input.axis === 'x') return String(click.tcrs.x);
+        if (input.axis === 'y') return String(click.tcrs.y);
+      }
+      if (input.units === 'pcrs') {
+        if (input.axis === 'easting') return String(click.pcrs.easting);
+        if (input.axis === 'northing') return String(click.pcrs.northing);
+      }
+      if (input.units === 'gcrs') {
+        if (input.axis === 'longitude') return String(click.gcrs.lng);
+        if (input.axis === 'latitude') return String(click.gcrs.lat);
+      }
+    }
+  }
+  // Fall through to the rel="image" recogniser for width/height/zoom
+  // and viewport-corner (`position`-driven) location inputs.
+  return imageValueFor(input, view);
+}
+
+function describeUnsupportedQueryInput(input: MapInputDef): string {
+  const attrs = [
+    `name="${input.name}"`,
+    `type="${input.type}"`,
+    input.axis ? `axis="${input.axis}"` : null,
+    input.units ? `units="${input.units}"` : null,
+    input.position ? `position="${input.position}"` : null
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return `<map-input ${attrs}> is not a recognised rel="query" template variable. Supported shapes are the rel="image" set (type="zoom" | type="width" | type="height" | type="location" position="top-left|top-right|bottom-left|bottom-right" axis="easting|northing|longitude|latitude" units="pcrs|gcrs") plus the cursor-relative set (type="location" units="map|tile" axis="i|j", or type="location" without position with units="tilematrix|tcrs|pcrs|gcrs"). Static \`value\` inputs are also passed through.`;
+}
+

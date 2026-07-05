@@ -2,6 +2,8 @@ import maplibregl, { type Map as MapLibreMap, type IControl, type ControlPositio
 
 import type {
   FeatureCollectionLayerOptions,
+  ImageLayerOptions,
+  ImageLayerUpdate,
   MapRenderer,
   RasterTileLayerOptions,
   RendererInitOptions
@@ -69,6 +71,23 @@ export class MapLibreRenderer implements MapRenderer {
   #popupSourceItem: FeatureFocusItem | null = null;
 
   /**
+   * The full array of feature-property bags currently displayed by
+   * the content popup. Length \u2265 2 when a `<map-link rel="query">`
+   * response yielded multiple features and the nav bar's prev/next
+   * buttons cycle through them. Length 1 for the ordinary static
+   * `<map-feature>` click path. Empty between popups.
+   */
+  #popupFeatures: ReadonlyArray<Record<string, unknown>> = [];
+
+  /**
+   * Index into {@link #popupFeatures} currently shown in the popup.
+   * The nav bar's `<` / `>` buttons decrement / increment this
+   * (clamped at the array boundaries \u2014 no wrap-around, matching
+   * MapML.js's disabled-at-endpoints prev/next behaviour).
+   */
+  #popupIndex = 0;
+
+  /**
    * MapML {@link Locale} bundle. Consumed by the click-popup pipeline
    * for the "Zoom to here" link label and the fallback heading when
    * a `<map-feature>` has no `<map-featurecaption>`. Set once in
@@ -96,6 +115,16 @@ export class MapLibreRenderer implements MapRenderer {
     if (locale) opts.locale = locale;
     const map = new maplibregl.Map(opts);
 
+    // Disable MapLibre's stock keyboard handler so we can install a
+    // MapML.js-parity replacement in the viewer. MapLibre's default
+    // binds Shift+Arrow to pitch/bearing (rotate + tilt) and does
+    // nothing on Ctrl+Arrow; MapML.js uses Shift+Arrow as a 3× pan
+    // and Ctrl+Arrow as a 1/5 pan. The viewer's `#onCanvasKeyDown`
+    // reimplements arrow-pan + `+`/`-` zoom on top of the stock
+    // Space/Enter query trigger so all keyboard bindings live in
+    // one place.
+    map.keyboard.disable();
+
     if (projection === 'GLOBE') {
       map.setProjection({ type: 'globe' });
     }
@@ -118,7 +147,7 @@ export class MapLibreRenderer implements MapRenderer {
       map,
       this.#mapmlLocale,
       (item, sourceProxy, lngLat) => {
-        this.#openFeatureContentPopupAt(lngLat, item.properties, {
+        this.#openFeatureContentPopupAt(lngLat, [item.properties], 0, {
           sourceProxy,
           sourceItem: item
         });
@@ -155,6 +184,8 @@ export class MapLibreRenderer implements MapRenderer {
     this.#featureFocusIndex = undefined;
     this.#popupSourceProxy = null;
     this.#popupSourceItem = null;
+    this.#popupFeatures = [];
+    this.#popupIndex = 0;
     this.#map?.remove();
     this.#map = undefined;
     this.#ready = undefined;
@@ -201,6 +232,69 @@ export class MapLibreRenderer implements MapRenderer {
       type: 'raster',
       source: id,
       layout: { visibility: visible ? 'visible' : 'none' }
+    });
+  }
+
+  addImageLayer(options: ImageLayerOptions): void {
+    const map = this.#requireMap();
+    const { id, url, coordinates, visible = true, attribution } = options;
+
+    if (map.getLayer(id)) {
+      // Already registered; the caller should use `updateImageLayer` for
+      // per-moveend refreshes.
+      return;
+    }
+
+    // MapLibre's `ImageSourceSpecification` doesn't declare an
+    // `attribution` field (unlike raster / vector / geojson sources),
+    // so passing it here would fail style validation with
+    // "unknown property attribution". Route the attribution through
+    // the *layer* metadata instead \u2014 `LayerSpecification.metadata`
+    // is typed as `unknown` and accepts arbitrary values. Our
+    // `MapmlAttributionControl` walks raster layers looking for a
+    // `mapml:attribution` metadata key and surfaces those alongside
+    // the tile-source attributions. Removing the layer discards the
+    // metadata automatically.
+    const source: maplibregl.ImageSourceSpecification = {
+      type: 'image',
+      url,
+      coordinates
+    };
+
+    if (!map.getSource(id)) {
+      map.addSource(id, source);
+    }
+
+    // `raster-fade-duration: 0` avoids a cross-fade flash on
+    // subsequent `updateImage()` calls \u2014 the previous frame is
+    // replaced instantly rather than crossfaded, matching the
+    // MapML.js `TemplatedImageLayer` behaviour where the new `<img>`
+    // simply replaces the old one on `load`.
+    const layerSpec: maplibregl.RasterLayerSpecification = {
+      id,
+      type: 'raster',
+      source: id,
+      layout: { visibility: visible ? 'visible' : 'none' },
+      paint: { 'raster-fade-duration': 0 }
+    };
+    if (attribution !== undefined) {
+      layerSpec.metadata = { 'mapml:attribution': attribution };
+    }
+    map.addLayer(layerSpec);
+  }
+
+  updateImageLayer(id: string, update: ImageLayerUpdate): void {
+    const map = this.#map;
+    if (!map) return;
+    const source = map.getSource(id);
+    if (!source) return;
+    const imageSource = source as maplibregl.ImageSource;
+    // `updateImage` accepts either `{ url }`, `{ coordinates }`, or
+    // both. Passing both in a single call skips the intermediate
+    // fetch-with-stale-coords state.
+    imageSource.updateImage({
+      url: update.url,
+      coordinates: update.coordinates
     });
   }
 
@@ -386,6 +480,25 @@ export class MapLibreRenderer implements MapRenderer {
     this.#featureFocusIndex?.setFeatureFocusItems(sourceId, items);
   }
 
+  openContentPopup({
+    lngLat,
+    features,
+    index = 0
+  }: {
+    lngLat: [number, number];
+    features: ReadonlyArray<Record<string, unknown>>;
+    index?: number;
+  }): void {
+    if (features.length === 0) return;
+    const clamped = Math.min(Math.max(index, 0), features.length - 1);
+    // Route through the same private opener the feature-click
+    // handler uses. `source = null` gives it the "mouse-opened"
+    // treatment \u2014 Escape / Tab-out returns focus to the map
+    // canvas, not to a feature-focus proxy (there is no source
+    // proxy for a query response).
+    this.#openFeatureContentPopupAt(lngLat, features, clamped, null);
+  }
+
   /**
    * Return the concrete MapLibre layer ids backing a caller-supplied
    * composite `id`. For a raster layer this is `[id]`; for a feature
@@ -500,16 +613,22 @@ export class MapLibreRenderer implements MapRenderer {
     if (!map) return;
     const feature = this.#pickTopFeature(e, 'propertiesHtml');
     if (feature === null) return;
-    this.#openFeatureContentPopupAt(e.lngLat, feature.properties ?? {}, null);
+    this.#openFeatureContentPopupAt(
+      e.lngLat,
+      [feature.properties ?? {}],
+      0,
+      null
+    );
   };
 
   /**
-   * Open a single-entry content-popup for the clicked feature. Nav
-   * bar renders with a `1/1` counter and disabled prev/next — matches
-   * MapML.js's static-feature behaviour. The `<map-link rel="identify">`
-   * server-response path (which returns N features per click and
-   * enables the prev/next cycle) is a future addition and will land
-   * its own multi-entry popup opener alongside the identify handler.
+   * Open the content-popup at `lngLat`, displaying entry `index`
+   * from `features`. When `features.length > 1` the nav bar's
+   * prev/next buttons cycle through the array; single-entry arrays
+   * render as `1/1` with prev/next disabled \u2014 matches
+   * MapML.js's static-feature behaviour for the ordinary
+   * `<map-feature>` click path and its multi-feature behaviour for
+   * `<map-link rel="query">` server responses.
    *
    * `source` is `null` for mouse-opens (Escape returns focus to the
    * canvas) or a `{ sourceProxy, sourceItem }` pair for keyboard-opens
@@ -520,21 +639,86 @@ export class MapLibreRenderer implements MapRenderer {
    */
   #openFeatureContentPopupAt(
     lngLat: maplibregl.LngLatLike,
-    properties: Record<string, unknown>,
+    features: ReadonlyArray<Record<string, unknown>>,
+    index: number,
     source: { sourceProxy: HTMLElement; sourceItem: FeatureFocusItem } | null
   ): void {
     const map = this.#map;
     if (!map) return;
+    if (features.length === 0) return;
     // Retract the hover popup so it doesn't sit on top of the
     // content popup for the same feature.
     this.#featurePopup?.remove();
     this.#popupSourceProxy = source?.sourceProxy ?? null;
     this.#popupSourceItem = source?.sourceItem ?? null;
-    const content = this.#buildFeatureContentDom(properties, 0, 1);
+    this.#popupFeatures = features;
+    this.#popupIndex = Math.min(Math.max(index, 0), features.length - 1);
+    const content = this.#buildFeatureContentDom(
+      features[this.#popupIndex]!,
+      this.#popupIndex,
+      features.length
+    );
     this.#ensureFeatureContentPopup()
       .setLngLat(lngLat)
       .setDOMContent(content)
       .addTo(map);
+  }
+
+  /**
+   * Advance the popup to a new entry within {@link #popupFeatures}
+   * by `delta` (typically \u00b11). Rebuilds the popup content in
+   * place; the same popup instance stays anchored to the click point
+   * across navigation. Clamped to the array boundaries so the
+   * disabled state of the prev/next buttons is meaningful
+   * (`<` disabled at index 0, `>` disabled at the last entry).
+   *
+   * Called from the nav bar's `<` / `>` button click handlers built
+   * by {@link #buildFeatureNavBar}. Focus returns to the
+   * `.mapml-popup-content` wrapper after each navigation so a screen
+   * reader re-announces the new heading + properties.
+   */
+  #navigateFeaturePopup(delta: number): void {
+    const total = this.#popupFeatures.length;
+    if (total < 2) return;
+    const next = this.#popupIndex + delta;
+    if (next < 0 || next >= total) return;
+    this.#popupIndex = next;
+    const popup = this.#featureContentPopup;
+    if (!popup || !popup.isOpen()) return;
+    const content = this.#buildFeatureContentDom(
+      this.#popupFeatures[next]!,
+      next,
+      total
+    );
+    popup.setDOMContent(content);
+    // Re-focus the same-direction nav button so keyboard users can
+    // rapidly advance / retreat through the aggregated set without
+    // having to Tab back to the nav bar each time. If that button
+    // becomes disabled at the endpoint, fall through to the
+    // opposite-direction button so focus stays inside the nav bar.
+    const el = popup.getElement();
+    el?.setAttribute('role', 'dialog');
+    this.#focusPopupNavButton(el, delta > 0 ? 'next' : 'prev');
+  }
+
+  /**
+   * Focus the same-direction nav button (`prev` or `next`) inside
+   * the popup after {@link #navigateFeaturePopup} rebuilds the DOM.
+   * MapML.js parity: the Prev/Next buttons are always enabled, so
+   * focus can stay on the same button across successive Enter
+   * presses; even at the endpoint the button remains focusable (the
+   * click just no-ops via {@link #navigateFeaturePopup}'s bounds
+   * check). No fallback needed since neither button ever becomes
+   * disabled.
+   */
+  #focusPopupNavButton(
+    el: HTMLElement | null | undefined,
+    role: 'prev' | 'next'
+  ): void {
+    if (!el) return;
+    el.querySelector<HTMLButtonElement>(
+      `nav.mapml-focus-buttons button.mapml-popup-button[data-nav-role="${role}"]`
+    )?.focus();
   }
 
   /**
@@ -622,6 +806,18 @@ export class MapLibreRenderer implements MapRenderer {
       const jump = (ev: Event): void => {
         ev.preventDefault();
         map.jumpTo({ center: [centerLng, centerLat], zoom });
+        // Clear the source-proxy focus target so the popup's `close`
+        // handler falls through to `map.getCanvas().focus()` instead
+        // of returning focus to the feature that opened the popup.
+        // After a jump the user's context is the new view, not the
+        // original feature — and (for keyboard flow) the canvas
+        // focus reveals the crosshair via the viewer's canvas
+        // `focus` listener, matching the request in BEHAVIOURS.md
+        // Q.23 that "when the user activates the zoom to here link
+        // with the keyboard, the focus should remain on the map
+        // with the crosshair displayed".
+        this.#popupSourceProxy = null;
+        this.#popupSourceItem = null;
         this.#featureContentPopup?.remove();
       };
       zoomLink.addEventListener('click', jump);
@@ -663,11 +859,11 @@ export class MapLibreRenderer implements MapRenderer {
     nav.className = 'mapml-focus-buttons';
     const safeTotal = total < 1 ? 1 : total;
     const current = Math.min(Math.max(index + 1, 1), safeTotal);
-    const canCycle = safeTotal >= 2;
 
     const makeButton = (
       label: string,
       title: string,
+      role: 'focus-map' | 'prev' | 'next' | 'focus-controls',
       onClick: () => void,
       disabled = false
     ): HTMLButtonElement => {
@@ -676,6 +872,11 @@ export class MapLibreRenderer implements MapRenderer {
       btn.className = 'mapml-popup-button';
       btn.title = title;
       btn.setAttribute('aria-label', title);
+      // `data-nav-role` is a portable hook for the popup 'open' focus
+      // handler and {@link #navigateFeaturePopup} to re-focus the
+      // correct nav button across DOM rebuilds without depending on
+      // localised titles or DOM ordinal.
+      btn.dataset.navRole = role;
       btn.disabled = disabled;
       const inner = document.createElement('span');
       inner.setAttribute('aria-hidden', 'true');
@@ -689,7 +890,7 @@ export class MapLibreRenderer implements MapRenderer {
     };
 
     nav.appendChild(
-      makeButton('|&#10094;', this.#mapmlLocale.kbdFocusMap, () => {
+      makeButton('|&#10094;', this.#mapmlLocale.kbdFocusMap, 'focus-map', () => {
         // Opt out of the popup-close focus-restore (so the source
         // proxy isn't re-focused underneath us) and put focus on
         // the canvas.
@@ -703,19 +904,20 @@ export class MapLibreRenderer implements MapRenderer {
       })
     );
 
-    // Prev / next click handlers are unwired for static features
-    // today — MapML.js's `_previousFeature` / `_nextFeature` are only
-    // meaningful when the popup was opened by a `rel="identify"`
-    // response. Disabling the buttons matches that behaviour and
-    // keeps them from being a no-op keyboard trap.
+    // Prev / next click handlers cycle through {@link #popupFeatures}.
+    // MapML.js parity: the buttons are never `disabled`, at either
+    // endpoint or when there's only one feature to view — the
+    // clamping in {@link #navigateFeaturePopup} handles out-of-range
+    // deltas as a no-op. Keeping the buttons focusable means a
+    // keyboard user can hold Enter to walk to the endpoint and
+    // focus stays on the same button when subsequent presses
+    // become no-ops. See BEHAVIOURS.md Q.26.
     nav.appendChild(
       makeButton(
         '&#10094;',
         this.#mapmlLocale.kbdPrevFeature,
-        () => {
-          /* wired by the future rel="identify" opener */
-        },
-        !canCycle
+        'prev',
+        () => this.#navigateFeaturePopup(-1)
       )
     );
 
@@ -728,15 +930,13 @@ export class MapLibreRenderer implements MapRenderer {
       makeButton(
         '&#10095;',
         this.#mapmlLocale.kbdNextFeature,
-        () => {
-          /* wired by the future rel="identify" opener */
-        },
-        !canCycle
+        'next',
+        () => this.#navigateFeaturePopup(1)
       )
     );
 
     nav.appendChild(
-      makeButton('&#10095;|', this.#mapmlLocale.kbdFocusControls, () => {
+      makeButton('&#10095;|', this.#mapmlLocale.kbdFocusControls, 'focus-controls', () => {
         // Opt out of the popup-close focus-restore so the source
         // proxy isn't re-focused underneath us.
         this.#popupSourceProxy = null;
@@ -772,6 +972,15 @@ export class MapLibreRenderer implements MapRenderer {
         // Nudge the anchor up so a Point popup doesn't sit directly
         // on the cursor.
         offset: 12,
+        // Cap popup width so a wide `<map-properties>` table (or a
+        // WMS GetFeatureInfo iframe) can't push the popup past the
+        // map bounds. MapLibre's stock default is 240px which is
+        // too narrow to be readable; 340px matches MapML.js's
+        // `map.getSize().x * 0.7` heuristic on a typical viewport.
+        // The vertical bound is handled in featurePopup.css.ts so
+        // the popup body scrolls internally, keeping the zoom-link
+        // + nav bar always visible at the bottom.
+        maxWidth: '340px',
         // Focus the popup on open so keyboard users don't have to
         // pan through the tab order to reach it. MapLibre focuses
         // the popup content wrapper (or the close button if that's
@@ -790,10 +999,14 @@ export class MapLibreRenderer implements MapRenderer {
         // descendant, which — with `closeButton: true` — is the close
         // button. MapML.js instead focuses the popup *content
         // wrapper* (a tabindex="-1" `<div>`) so screen readers
-        // announce the heading first and the close button is
-        // reachable via Shift+Tab. Override that here to match.
-        const content = el.querySelector<HTMLElement>('.mapml-popup-content');
-        content?.focus();
+        // announce the heading first and the user can then Tab
+        // forward to the properties table / zoom-link / nav bar.
+        // Match MapML.js: initial focus always lands on the wrapper,
+        // even for multi-feature aggregated popups — the user then
+        // Tabs to the nav bar and Enters on Next / Prev to cycle,
+        // at which point {@link #navigateFeaturePopup} keeps focus
+        // on the same-direction button for fast repeat traversal.
+        el.querySelector<HTMLElement>('.mapml-popup-content')?.focus();
         // Attach popup-scoped keyboard handling. Escape / Shift+Tab
         // out of the content wrapper / Tab out of the close button
         // all dismiss the popup and return focus to whoever opened
@@ -812,6 +1025,8 @@ export class MapLibreRenderer implements MapRenderer {
         this.#returnPopupFocus();
         this.#popupSourceProxy = null;
         this.#popupSourceItem = null;
+        this.#popupFeatures = [];
+        this.#popupIndex = 0;
       });
     }
     return this.#featureContentPopup;

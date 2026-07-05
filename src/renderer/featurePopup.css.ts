@@ -26,12 +26,45 @@
  *     with a small gap. Without this rule the counter's `<p>` is a
  *     block element and the buttons wrap to three lines
  *     (button-button / counter / button-button).
+ *   - `.mapml-popup-content` is a flex column whose *body* (the
+ *     properties wrapper or the query-response iframe wrapper)
+ *     shrinks + scrolls internally when it would exceed the popup's
+ *     `max-height`. The zoom-link, divider, and nav bar stay
+ *     pinned to the bottom of the popup regardless of how long the
+ *     properties body is — matches MapML.js's Leaflet popup which
+ *     applies `maxHeight` to the popup container and lets Leaflet
+ *     scroll the whole popup, we go one better and keep the nav
+ *     controls always in view.
  */
 export const featurePopupCss = /* css */ `
 .maplibregl-popup.mapml-feature-content-popup .maplibregl-popup-content {
   /* Keep MapLibre's default padding, but ensure our block elements
      don't collapse each other's margins into a jumbled stack. */
   padding: 10px 12px;
+  /* Cap the popup's growth in the vertical direction. Combined with
+     the popup's constructor-level maxWidth, this gives us a hard
+     bounding box; the body scrolls internally. 60vh keeps the popup
+     readable on both mobile and desktop viewports. */
+  max-height: 60vh;
+  /* Explicit box-sizing prevents the padding from double-counting
+     when the flex layout below computes its column heights. */
+  box-sizing: border-box;
+}
+
+/*
+ * The immediate child of the maplibregl popup-content div is our own
+ * \`.mapml-popup-content\` wrapper. Lay it out as a flex column so the
+ * middle sections (properties body / query-response iframe) can
+ * shrink and scroll while the header, zoom-link, divider, and nav
+ * bar stay at their natural size.
+ */
+.mapml-popup-content {
+  display: flex;
+  flex-direction: column;
+  /* Fill the popup-content padding-box so the flex column has a
+     concrete height to distribute. */
+  max-height: 100%;
+  min-height: 0;
 }
 
 .mapml-popup-content > * + * {
@@ -50,15 +83,31 @@ export const featurePopupCss = /* css */ `
 .mapml-popup-content h3 {
   margin: 0 0 0.25rem;
   font-size: 1rem;
+  /* Header never scrolls or shrinks; if the caption is long, wrap
+     it onto multiple lines rather than clipping. */
+  flex: 0 0 auto;
+  word-break: break-word;
 }
 
 .mapml-popup-content .mapml-popup-properties {
   margin: 0 0 0.25rem;
   font-size: 0.9rem;
+  /* The properties body is the flex column's scrollable region.
+     \`min-height: 0\` is the critical rule that lets a flex item
+     shrink *below* its content size — without it, browsers refuse
+     to shrink and the popup grows to fit the whole table. */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
 }
 
 .mapml-popup-content .mapml-popup-properties table {
   border-collapse: collapse;
+  /* Long-tail defence: a wide table gets a horizontal scrollbar
+     inside the properties wrapper rather than bursting the popup.
+     \`max-width: 100%\` keeps a narrow table from overflowing;
+     the parent's \`overflow: auto\` handles a wider one. */
+  max-width: 100%;
 }
 
 .mapml-popup-content .mapml-popup-properties th,
@@ -66,11 +115,66 @@ export const featurePopupCss = /* css */ `
   border: 1px solid #ccc;
   padding: 2px 6px;
   text-align: left;
+  /* Break long single-word values (URLs, IDs) so they don't force
+     horizontal scroll on the parent. */
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Query-response popup body (produced by \`<map-link rel="query">\`
+ * via \`parseQueryResponse\`). The body is either an \`<iframe>\` (for
+ * HTML / MapML / GeoJSON-per-feature responses) or a \`<pre>\` (for
+ * plain-text responses). Both need bounded dimensions so the popup
+ * as a whole stays predictable.
+ */
+.mapml-popup-content .mapml-query-response,
+.mapml-popup-content .mapml-query-response-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  /* iframe handles its own scroll; text branch has scroll on the
+     \`<pre>\` below. Outer wrappers just clip. */
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.mapml-popup-content .mapml-query-response iframe {
+  /* Fill the wrapper's width; give the iframe a reasonable initial
+     height so a short response doesn't leave a wall of whitespace
+     and a long response has room to grow (its own scrollbar takes
+     over from there). */
+  width: 100%;
+  height: 260px;
+  min-height: 120px;
+  border: 0;
+  display: block;
+  /* Let the iframe shrink when the popup itself is height-bounded
+     on small viewports. */
+  flex: 1 1 auto;
+}
+
+.mapml-popup-content .mapml-query-response-text pre {
+  margin: 0;
+  padding: 0;
+  /* Wrap long lines rather than horizontal-scroll; matches how
+     browsers render plain-text server responses inline. */
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  font-size: 0.85rem;
+  line-height: 1.35;
 }
 
 .mapml-popup-content .mapml-zoom-link {
   display: inline-block;
   margin-top: 0.25rem;
+  /* Pinned to the natural row below the scrollable body; never
+     shrinks, never grows. */
+  flex: 0 0 auto;
 }
 
 .mapml-popup-content .mapml-popup-divider {
@@ -78,6 +182,7 @@ export const featurePopupCss = /* css */ `
   border-top: 1px solid #ccc;
   margin: 0.5rem 0 0.25rem;
   width: 100%;
+  flex: 0 0 auto;
 }
 
 .mapml-popup-content nav.mapml-focus-buttons {
@@ -88,6 +193,9 @@ export const featurePopupCss = /* css */ `
   /* Cancel the sibling-spacing rule above — the divider already sits
      immediately before the nav, so we don't need extra top margin. */
   margin-top: 0;
+  /* Nav bar always visible at the bottom of the popup regardless of
+     how long the properties body is. */
+  flex: 0 0 auto;
 }
 
 .mapml-popup-content nav.mapml-focus-buttons .mapml-popup-button {

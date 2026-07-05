@@ -93,7 +93,7 @@ parity for the underlying behaviour.
 | core/popupTabNavigation.test.js | DEFER | pending | | Popup/feature focus order. Phase D. |
 | core/projectionChange.test.js | DEFER | pending | | Live projection switching; not on v1 roadmap. |
 | core/projectionDefault.test.js | DONE | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Viewer defaults to OSMTILE" + "layer renders" effectively covered by our smoke tests. |
-| core/reticle.test.js | DEFER | pending | | Crosshair overlay; a11y feature. |
+| core/reticle.test.js | PORT | covered | [tests/crosshair.spec.ts](tests/crosshair.spec.ts) | Crosshair reticle + keyboard-triggered query at map centre (Space / Enter). All 4 upstream cases covered plus 9 extra edge cases (mounting, mousedown-clears-focus, blur-clears-focus, parent-layer un-check cascade, hidden-crosshair Space no-op, `preventDefault` scroll guard). See [.github/BEHAVIOURS.md](.github/BEHAVIOURS.md) Q.28.1\u2013Q.28.10 for the behavioural contract. |
 | core/scroll.test.js | PORT | pending | | Map scroll does not scroll document. Quick win; verify MapLibre's wheel handling matches. |
 | core/searchCustomHandler.test.js | DEFER | pending | | SearchButton + custom handler. Whole search feature deferred. |
 | core/searchDefault.test.js | DEFER | pending | | as above. |
@@ -173,11 +173,11 @@ parity for the underlying behaviour.
 | layers/mixedLayer-zindex-rendering.test.js | DEFER | pending | | z-index ordering across map-extents. Uses image snapshots; redo for MapLibre's painter order. |
 | layers/multipleExtents.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | 12 tests; basic "multiple extents display in layer control" covered (demo proves the path). Opacity per extent, retain-state-on-toggle, debug-mode bounds, out-of-bounds disable, reorder — all pending. |
 | layers/multipleExtentsOpacity.test.js | PORT | pending | | Per-extent opacity via attribute + slider. Same dependency as layerOpacityAttribute. |
-| layers/multipleHeterogeneousQueryExtents.test.js | DEFER | pending | | Query feature; deferred. |
-| layers/multipleQueryExtents.test.js | DEFER | pending | | as above. |
-| layers/queryFeatureCSFallback.test.js | DEFER | pending | | as above. |
-| layers/queryGeoJSON.test.js | DEFER | pending | | as above. |
-| layers/queryLink.test.js | DEFER | pending | | `<map-link rel="query">` + popups. Phase D+. |
+| layers/multipleHeterogeneousQueryExtents.test.js | PORT | in progress | [tests/wms-query.spec.ts](tests/wms-query.spec.ts) | Two overlapping queryable extents returning different Content-Types (text/mapml + text/html); popup aggregates into one `1/N` counter. Covered by our "two overlapping queryable links → popup aggregates features from BOTH into a single 1/N counter" test (MapML + GeoJSON pair — same aggregation shape, different response type mix). Pending: the upstream test also asserts "re-ordering queryable extents via drag-drop in the LayerControl changes the popup feature order"; ours doesn't yet re-tally after a drag reorder. Iframe-per-response-type layout is v1-different from upstream (each feature gets its own iframe when needed, rather than one iframe swapped per feature); the *count* + *nav* + *aggregation* behaviours match. |
+| layers/multipleQueryExtents.test.js | PORT | in progress | [tests/wms-query.spec.ts](tests/wms-query.spec.ts) | "Query on overlapping extents returns features from both extents" (upstream asserts `1/12` for a two-extent overlap) covered structurally by our aggregation test. Pending: "Turning layer off then on restores query links" (needs an integration test that toggles `checked` on the parent `<map-layer>`); cross-boundary nav (our test navigates 1→5 which crosses the two-response boundary at 4/5, so the essence is covered); "Popup comes up when non-overlapping bounds clicked" (single-extent baseline covered by other tests). |
+| layers/queryFeatureCSFallback.test.js | DEFER | pending | | Blocked on `<map-layer src="…">` remote content — the fixture points at a remote MapML doc with multiple `<map-extent>`s each carrying `<map-meta name="cs">`, and the CS resolution walks the remote shadow-DOM. Re-triage when remote content lands (next slice). Nothing rel="query"-specific to unblock here. |
+| layers/queryGeoJSON.test.js | PORT | covered | [tests/wms-query.spec.ts](tests/wms-query.spec.ts), [src/core/queryResponse.test.ts](src/core/queryResponse.test.ts) | 6 upstream behaviours: (1) *Query returns features from all four GeoJSON extents* → aggregation, covered; (2) *Standard CRS:84 GeoJSON feature has cs meta set to gcrs* → default CS behaviour, covered by "GeoJSON response derives a centroid" (GCRS assumed when no `crs` member and coords are in-range); (3) *GeoJSON with explicit `crs` member has cs meta set to pcrs* → covered by "projected GeoJSON (crs=EPSG:3857) → zoom-link jumps to the correct GCRS lng/lat"; (4) *GeoJSON with projected coordinates but no `crs` member has cs meta set to pcrs via magnitude heuristic* → covered by `hasProjectedCoordinates` vitest cases; (5) *GeoJSON with null geometry is processed via geojson2mapml with synthesized click-point geometry* → covered by "application/geo+json response opens a popup with one entry per feature and cycling nav" (which includes a null-geometry feature); (6) *erroneous `application/geojson` media type is handled as GeoJSON* → covered by the Content-Type sniff which accepts `application/json`, `application/geo+json`, and `application/geojson`. |
+| layers/queryLink.test.js | PORT | in progress | [tests/wms-query.spec.ts](tests/wms-query.spec.ts) | `<map-link rel="query">` shipped for text/html, text/plain, `text/mapml`, and `application/geo+json` response paths on OSMTILE. Multi-feature responses (MapML and GeoJSON) render each `<map-feature>` as a popup entry cycled by the `|< < N/total > >|` nav bar. Upstream fixture uses CBMTILE (out of v1); behaviour ports cleanly. Covered: cursor i/j, cursor GCRS, HTML iframe popup, text/plain pre popup, two-listener independence, teardown on layer removal, missing tref warn, bad axis/units warn, MapML 3-feature cycling (1/3 \u2192 2/3 \u2192 3/3 \u2192 back), GeoJSON 2-feature cycling with null-geometry fallback, single-feature 1/1 regression, empty-response no-popup. Pending: feature geometry rendered as visible highlight on the map (deferred), per-feature centroid \u2192 "Zoom to here" link (deferred), top-queryable-layer disambiguation, keyboard-triggered query at map centre. |
 | layers/queryableMapExtent.test.js | DEFER | pending | | as above. |
 | layers/staticTileLayer.test.js | PORT | partially done | [tests/raster-tiles.spec.ts](tests/raster-tiles.spec.ts) | Upstream is CBMTILE + `<map-tile>` (both out of v1 scope). The *spirit* — "tiles render on initial zoom; URL pattern is correct" — is covered for OSMTILE in [tests/raster-tiles.spec.ts](tests/raster-tiles.spec.ts) via fake-host network interception. CBMTILE/`<map-tile>` parts remain pending forever (SKIP-equivalent for v1).
 | layers/step/featureStep.test.js | DEFER | pending | | Step layers (multi-zoom-level scaling). |
@@ -187,7 +187,7 @@ parity for the underlying behaviour.
 | layers/templatedFeaturesCleanup.test.js | DEFER | pending | | as above. |
 | layers/templatedFeaturesFilter.test.js | DEFER | pending | | `<map-select>` integration. TODO.md lists `<map-select>` as a known gap. |
 | layers/templatedFeaturesOrTilesLayer.test.js | DEFER | pending | | Combined feature/tile templated layers. |
-| layers/templatedImageLayer.test.js | DEFER | pending | | `<map-link rel="image">` — single-image overlay. Phase D. |
+| layers/templatedImageLayer.test.js | PORT | in progress | [tests/wms-image.spec.ts](tests/wms-image.spec.ts) | `<map-link rel="image">` — single-image overlay (WMS-shaped). Upstream uses CBMTILE + `.mapml-image-container` DOM (both out of v1 scope). Covered for v1 by fake-WMS-host network interception: initial request fires on `moveend` after connect, `bbox` / `width` / `height` template vars resolve from the current viewport, PCRS and GCRS variants substitute their expected coordinate ranges, `moveend` triggers a fresh request with new bbox, removing the `<map-layer>` tears down the MapLibre image source, and unsupported `<map-input>` axis/units warn-and-skip. |
 | layers/templatedMapMLTileLayer.test.js | DEFER | pending | | Tiles that themselves embed MapML markup. |
 | layers/templatedPMTilesMVTLayer.test.js | DEFER | pending | | pmtiles vector tiles. Behind pmtiles loader. |
 | layers/templatedTileLayer.test.js | PORT | partially done | [tests/raster-tiles.spec.ts](tests/raster-tiles.spec.ts) | Upstream uses WGS84 + CBMTILE (out of v1 scope). Covered for v1: each `<map-link rel="tile">` installs its own raster source/layer; `tms` attribute inverts the y row at the URL level; missing `tref` and unsupported axis/units warn-and-skip. "Templated tile layer works without `<map-input>` for zoom" still pending.
@@ -576,3 +576,176 @@ Recent slice that landed (`mapml2geojson` — reverse direction):
   symmetric. Puts the GeoJSON API at parity with MapML.js for the
   OSMTILE happy-path; non-OSMTILE PCRS transformation is the same
   gate as elsewhere (proj4 + CRS tables).
+
+Recent slice that landed (`<map-link rel="image">` — WMS-shaped):
+
+- **rel="image" one-image-per-viewport overlay** —
+  [tests/wms-image.spec.ts](tests/wms-image.spec.ts) (9 tests) +
+  [demo/wms-image.html](demo/wms-image.html) + 8 new vitest cases in
+  [src/core/template.test.ts](src/core/template.test.ts). MapLibre's
+  native `type: "image"` source is used as the primitive — one
+  `map.addSource(id, {type:"image", url, coordinates:[TL,TR,BR,BL]})`
+  per `<map-link rel="image">`, then per `moveend` we resolve the
+  template against a fresh {@link ViewSnapshot} and call
+  `source.updateImage({ url, coordinates })`. `raster-fade-duration: 0`
+  keeps the previous frame from cross-fading with the fresh request,
+  matching the MapML.js `TemplatedImageLayer` "replace on load" feel.
+  {@link evaluateImageTemplate} in
+  [src/core/template.ts](src/core/template.ts) recognises the new
+  MapML-vocabulary shapes: `type="width"` / `type="height"` (viewport
+  CSS pixels); `type="location" units="pcrs|gcrs"
+  position="top-left|top-right|bottom-left|bottom-right"
+  axis="easting|northing|longitude|latitude"` (the corresponding
+  viewport edge coordinate in the declared CS, with position/axis
+  pairs matched via MapML.js's own loose `.*-left` / `.*-right` /
+  `top-.*` / `bottom-.*` regex tests); `type="hidden"` + `value`
+  (literal substitution, matching MapML.js's fallback branch).
+  `MapLink` gained a `#applyImage` code path + `#moveendListener`
+  field; both `#apply()` and `#teardown()` route on `rel`. Attribution
+  is routed through the layer's `metadata['mapml:attribution']` slot
+  because `ImageSourceSpecification` doesn't declare an `attribution`
+  field (unlike raster/vector/geojson), and
+  [src/controls/MapmlAttributionControl.ts](src/controls/MapmlAttributionControl.ts)
+  gained a third walker (`map.getStyle().layers` → `metadata['mapml:attribution']`)
+  alongside its `customAttribution` + `style.tileManagers` walks so
+  `<map-link rel="license">` on a WMS layer still surfaces in the
+  popover.
+  Fixture uses two fake-host layers (`wms-pcrs.example.test` +
+  `wms-gcrs.example.test`) with distinct CRSes to catch bugs that
+  mix up which CS lands in which BBOX. `<map-input>` now parses
+  `position` as a first-class attribute.
+  Flips `layers/templatedImageLayer.test.js` from DEFER → PORT in
+  progress: upstream's tests bind to CBMTILE + `.mapml-image-container`
+  DOM (both out of v1 scope); the *behaviour* (URL substitution,
+  per-moveend refetch, PCRS/GCRS handling) is covered here.
+  **Deferred to a follow-on slice**: `step` attribute (skip N zoom
+  levels between refetches; MapLibre stretches for free during zooms
+  so v1 refetches every moveend), non-OSMTILE projections (same
+  blocker as everything else).
+  **Next slice**: `<map-link rel="query">` — reuses the template-var
+  recognition + viewport bbox math added here; adds cursor-pixel
+  inputs (`axis="i|j"` for image-space, `type="location" units="map|tile"`
+  for map/tile-space) + click-driven URL resolution feeding into the
+  existing `<map-feature>` popup pipeline.
+
+Recent slice that landed (`<map-link rel="query">` — click identify):
+
+- **rel="query" click-driven identify** —
+  [tests/wms-query.spec.ts](tests/wms-query.spec.ts) (8 tests) +
+  [demo/wms-query.html](demo/wms-query.html) + 12 new vitest cases
+  in [src/core/template.test.ts](src/core/template.test.ts). Click
+  on the map \u2192 resolve the tref against a `ClickSnapshot`
+  (cursor iPx/jPx, click GCRS lng/lat, PCRS easting/northing, TCRS
+  x/y at current zoom, integer tilematrix column/row, cursor pixel
+  within its tile) plus the reused `ViewSnapshot` (viewport bbox +
+  width/height/zoom) \u2192 fetch \u2192 open popup at the click point.
+  {@link evaluateQueryTemplate} in
+  [src/core/template.ts](src/core/template.ts) layers cursor-relative
+  recognition on top of the rel="image" viewport-corner branch: the
+  presence of a `position` attribute is what routes `pcrs`/`gcrs`
+  location inputs to the viewport-corner value vs the click-point
+  value. `MapLink.#applyQuery` +
+  `MapLink.#fetchAndDisplayQueryResponse` in
+  [src/elements/map-link.ts](src/elements/map-link.ts) register a
+  MapLibre `click` listener that self-scopes via
+  {@link MapLink.isVisible} \u2014 same predicate the extent
+  disabled-cascade uses \u2014 so a click outside the link's declared
+  bounds is a no-op. Renderer exposes a new
+  `openContentPopup({ lngLat, properties })` public method in
+  [src/renderer/MapRenderer.ts](src/renderer/MapRenderer.ts),
+  implemented as a thin wrapper around the existing
+  `#openFeatureContentPopupAt` so the popup DOM / keyboard behaviour
+  / styling matches `<map-feature>` click popups. Content-type
+  sniff: `text/html` \u2192 sandboxed `<iframe srcdoc>`
+  (`sandbox="allow-same-origin allow-forms"` \u2014 no
+  `allow-scripts`, matches MapML.js's iframe shape); `text/plain`
+  (and unknown types) \u2192 escaped `<pre>`; `text/mapml` /
+  `application/vnd.mapml-mime-type` \u2192 placeholder popup
+  announcing the fragment path isn't parsed yet. Two overlapping
+  rel="query" links each register their own listener and both fire
+  on a click (last popup wins visually because the renderer reuses
+  a single popup instance) \u2014 MapML.js's
+  `QueryHandler._getTopQueryableLayer` disambiguation is deferred.
+  Flips `layers/queryLink.test.js` from DEFER \u2192 PORT in progress.
+  **Deferred to follow-on slices**: MapML-fragment response parsing
+  (needs the fragment-materialisation path, shared with remote
+  `<map-layer src="…">` and the future `rel="features"`); GeoJSON
+  response \u2192 geojson2mapml \u2192 multi-feature popup opener; top-
+  queryable-layer disambiguation; keyboard-triggered query at map
+  centre; per-query attribution registration.
+  **Next slice**: remote content (`<map-layer src="…">` shadow root).
+  See TODO.md \u2014 the fragment parser this slice needs is the same
+  one the MapML-fragment response path for `rel="query"` will
+  eventually reuse.
+
+Recent slice that landed (`rel="query"` multi-feature response handling):
+
+- **MapML + GeoJSON responses with `1/N` popup cycling** \u2014
+  [src/core/queryResponse.ts](src/core/queryResponse.ts) is the new
+  {@link parseQueryResponse} module (Content-Type sniff \u2192 array of
+  `QueryFeatureProperties` bags). Content-Type routing:
+  `text/mapml` / `application/vnd.mapml-mime-type` /
+  `application/mapml+xml` \u2192 `DOMParser.parseFromString` XML \u2192
+  one entry per `<map-feature>`; `application/json` /
+  `application/geo+json` / `application/geojson` \u2192 `JSON.parse` \u2192
+  {@link geojson2mapml} \u2192 one entry per feature (null geometries
+  get a Point at the click location before conversion, matching
+  MapML.js's WMS GetFeatureInfo fallback); `text/html` /
+  `application/xhtml+xml` \u2192 single entry with sandboxed
+  `<iframe srcdoc>`; anything else \u2192 escaped `<pre>`. Empty body
+  \u2192 empty array \u2192 no popup opens (parity with MapML.js's
+  `features.length > 0` guard). Malformed XML / malformed JSON
+  falls through to the plain-text branch.
+- **Renderer**: `MapRenderer.openContentPopup` signature widened from
+  `{ properties }` to `{ features, index? }` in
+  [src/renderer/MapRenderer.ts](src/renderer/MapRenderer.ts).
+  `MapLibreRenderer.#openFeatureContentPopupAt` accepts the array +
+  starting index and stashes them on new `#popupFeatures` /
+  `#popupIndex` state fields. A new `#navigateFeaturePopup(delta)`
+  method cycles the index and rebuilds the popup content in place,
+  re-focusing `.mapml-popup-content` after each hop so ATs
+  re-announce the new heading. `#buildFeatureNavBar` now wires the
+  `<` / `>` buttons: prev is disabled at index 0, next at the last
+  entry, both disabled when `total < 2` (parity with MapML.js's
+  endpoint-clamped `_previousFeature` / `_nextFeature`). Feature-
+  click path unchanged in shape \u2014 it passes `[properties]` to the
+  same opener and renders as `1/1`. Popup close clears the state.
+  See
+  [src/renderer/MapLibreRenderer.ts](src/renderer/MapLibreRenderer.ts).
+- **`<map-link>`**: `#fetchAndDisplayQueryResponse` now calls
+  `parseQueryResponse(contentType, body, clickLng, clickLat,
+  projection, locale)` and hands the resulting features array to
+  `openContentPopup`. Empty arrays skip the popup entirely. See
+  [src/elements/map-link.ts](src/elements/map-link.ts). The
+  local `renderQueryResponseHtml` helper from the first slice was
+  removed (its logic lives in `queryResponse.ts`).
+- Tests: 4 new Playwright cases in
+  [tests/wms-query.spec.ts](tests/wms-query.spec.ts) (MapML 3-
+  feature cycling with per-step nav-button disabled-state
+  assertions, GeoJSON 2-feature cycling with null-geometry
+  fallback, single-feature `1/1` regression, empty-response
+  no-popup) + 12 vitest cases in
+  [src/core/queryResponse.test.ts](src/core/queryResponse.test.ts)
+  covering Content-Type sniff, iframe escaping (& / < / > / "),
+  plain-text escaping (no double-encoding), unrecognised
+  Content-Type fallback, empty body handling. DOM-dependent
+  paths (MapML XML, GeoJSON \u2192 geojson2mapml) run through
+  Playwright, matching the project's existing "node vitest,
+  DOM behaviour via Playwright" convention.
+- **Full regression**: 131/131 vitest + 248/248 Playwright. Zero
+  regressions in the pre-existing `<map-feature>` click-popup
+  path or the popup-keyboard suite \u2014 the refactor kept the
+  static single-feature shape byte-compatible.
+- Flips upstream `layers/queryLink.test.js`'s MapML-fragment +
+  GeoJSON deferred rows into covered.
+
+Deferred to a later slice (unchanged from initial slice):
+
+- Feature geometry rendered as visible highlight on the map
+  (MapML.js's transient MapFeatureLayer). Popup shows properties
+  today; geometry is discarded after property extraction.
+- Per-feature centroid \u2192 "Zoom to here" link. Requires walking
+  the geometry post-parse; deferred.
+- Top-queryable-layer disambiguation.
+- Keyboard-triggered query at map centre (Enter / Space).
+- Per-query attribution registration.

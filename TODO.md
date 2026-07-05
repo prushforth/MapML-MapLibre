@@ -585,6 +585,238 @@ Sources of truth:
   work doesn't accidentally add scope creep.
 
 
+## `<map-link rel="image">` — WMS-style per-viewport overlay  *(in progress)*
+
+`<map-link rel="image">` is the WMS-shaped `<map-link>` variant: one
+request per viewport, URL rebuilt from a `bbox` / `width` / `height`
+template on every `moveend`. Its infrastructure — moveend-driven
+template rebuild, viewport → PCRS/GCRS corner math, `<map-input
+type="width|height|location position=…">` recognition — is the
+same scaffolding `rel="query"` (click-driven bbox/i/j request) and
+`rel="features"` (moveend-driven MapML-fragment fetch) will lean on.
+Building it first forges that shared surface once.
+
+Sources of truth (in progress; some files land with this slice):
+
+- Template engine: {@link evaluateImageTemplate} in
+  [src/core/template.ts](src/core/template.ts) — recognises
+  `type=width` / `type=height` / `type=location position=… axis=…
+  units=(pcrs|gcrs)` inputs and substitutes viewport values resolved
+  from `<mapml-viewer>.extent`.
+- Renderer: `addImageLayer` / `updateImageLayer` on
+  {@link MapRenderer} + implementation in
+  [src/renderer/MapLibreRenderer.ts](src/renderer/MapLibreRenderer.ts)
+  (MapLibre-native `type: "image"` source + `updateImage()`).
+- Element wiring: `rel === 'image'` branch of `MapLink.#apply()` in
+  [src/elements/map-link.ts](src/elements/map-link.ts) — registers a
+  moveend listener that resolves the template + calls
+  `updateImageLayer`.
+- Fixture: [demo/wms-image.html](demo/wms-image.html) (fake WMS host,
+  both PCRS and GCRS variants).
+- Reference: `../MapML.js/src/mapml/layers/TemplatedImageLayer.js`
+  (Leaflet-managed `<img>` overlay pair; MapLibre gives us
+  `type: "image"` as a first-class primitive so we skip most of the
+  hand-rolled DOM shuffling).
+
+### Remaining after first slice
+
+- **`step` attribute** — MapML.js's `TemplatedImageLayer` honours a
+  `step` attribute on `<map-link>` that keeps the same image URL
+  across N zoom levels (rescaling the DOM element). MapLibre's
+  `type: "image"` raster source stretches for free during pan/zoom
+  animations, so a first cut can defer `step` entirely and simply
+  refetch on every `moveend`. Revisit if bandwidth-conscious authors
+  ask for it.
+- **`rel="query"`** — the follow-on slice. Shares the template-var
+  recognition (bbox + i/j pixel coords) and viewport-corner math with
+  `rel="image"`; response goes into the existing `<map-feature>`
+  popup pipeline instead of a raster image source. Tracks
+  MapML.js's `TemplatedFeaturesOrTilesLayer` query path +
+  `src/mapml/handlers/QueryHandler.js`.
+
+## `<map-link rel="query">` — click-driven identify  *(done; gaps below)*
+
+Click on the map \u2192 resolve the tref against the click point + current
+view \u2192 fetch the response \u2192 open a popup at the click location.
+Ports MapML.js's `<map-link rel="query">` \u2192
+`TemplatedFeaturesOrTilesLayer` \u2192 `QueryHandler._query` pipeline
+onto MapLibre.
+
+Recognised template variables (superset of `rel="image">`):
+
+- **Cursor-relative** (`rel="query"`-specific):
+  - `type="location" units="map" axis="i|j"` \u2192 cursor pixel in the
+    viewport (CSS pixels, top-left origin).
+  - `type="location" units="tile" axis="i|j"` \u2192 cursor pixel within
+    the tile that contains it (0..tileSize-1).
+  - `type="location" units="tilematrix" axis="column|row"` (no
+    `position`) \u2192 integer tile column/row containing the cursor.
+  - `type="location" units="tcrs" axis="x|y"` (no `position`) \u2192
+    cursor in tile-pixel space at the current zoom.
+  - `type="location" units="pcrs" axis="easting|northing"` (no
+    `position`) \u2192 cursor position in projection meters.
+  - `type="location" units="gcrs" axis="longitude|latitude"` (no
+    `position`) \u2192 cursor position in degrees.
+- **Viewport-relative** (shared with `rel="image">`):
+  - `type="width"`, `type="height"` \u2192 CSS pixel viewport size.
+  - `type="zoom"` \u2192 integer zoom.
+  - `type="location" units="pcrs|gcrs" position="top-left|top-right|
+    bottom-left|bottom-right" axis="…"` \u2192 viewport corner.
+  - `type="hidden"` + `value` \u2192 literal.
+
+The presence of a `position` attribute is what distinguishes the
+viewport-corner branch from the cursor branch for `pcrs`/`gcrs`
+location inputs.
+
+Response handling (v1):
+
+- `text/html` / `application/xhtml+xml` \u2192 sandboxed
+  `<iframe srcdoc>` in the popup (MapML.js-parity;
+  `sandbox="allow-same-origin allow-forms"` \u2014 no `allow-scripts`).
+- `text/plain` (and anything else) \u2192 escaped `<pre>` in the popup.
+- `text/mapml` / `application/vnd.mapml-mime-type` \u2192 placeholder
+  popup announcing the fragment path isn't parsed yet (deferred to
+  a follow-on slice that materialises the returned `<map-feature>`s).
+
+Sources of truth:
+
+- Template engine: {@link evaluateQueryTemplate} +
+  {@link ClickSnapshot} in [src/core/template.ts](src/core/template.ts).
+  Layered on top of {@link imageValueFor} so viewport-corner shapes
+  fall through without duplication.
+- Element wiring: `MapLink.#applyQuery` +
+  `MapLink.#fetchAndDisplayQueryResponse` in
+  [src/elements/map-link.ts](src/elements/map-link.ts). Registers a
+  `click` listener that self-scopes via
+  {@link MapLink.isVisible} (same check the extent's disabled-cascade
+  uses). {@link buildClickSnapshot} computes every CRS the template
+  might reference. {@link renderQueryResponseHtml} sniffs
+  Content-Type.
+- Renderer surface: new `openContentPopup({ lngLat, properties })`
+  on {@link MapRenderer}, implemented in
+  [src/renderer/MapLibreRenderer.ts](src/renderer/MapLibreRenderer.ts)
+  as a thin wrapper around the existing
+  `#openFeatureContentPopupAt` \u2014 same popup DOM, same keyboard
+  behaviour, same styling as `<map-feature>` click popups.
+- Fixture: [demo/wms-query.html](demo/wms-query.html) (fake WMS
+  GetFeatureInfo shape + bare cursor-GCRS shape).
+- Response parser: {@link parseQueryResponse} in
+  [src/core/queryResponse.ts](src/core/queryResponse.ts). Sniffs
+  Content-Type; returns an array of `QueryFeatureProperties` bags
+  ready for the popup builder. Server-supplied HTML always routes
+  through a sandboxed `<iframe srcdoc>` (`allow-same-origin
+  allow-forms`, no `allow-scripts`) \u2014 same isolation boundary
+  MapML.js applies.
+- Tests: [tests/wms-query.spec.ts](tests/wms-query.spec.ts) (12
+  Playwright: 8 baseline + 4 multi-feature) +
+  [src/core/queryResponse.test.ts](src/core/queryResponse.test.ts)
+  (12 new vitest cases) +
+  [src/core/template.test.ts](src/core/template.test.ts) (12 new
+  cases from the initial slice).
+- Reference: `../MapML.js/src/mapml/handlers/QueryHandler.js` +
+  `../MapML.js/src/mapml/layers/TemplatedFeaturesOrTilesLayer.js`.
+
+### Supported response types
+
+- **`text/mapml` / `application/vnd.mapml-mime-type` /
+  `application/mapml+xml`** \u2014 parse XML, one popup entry per
+  `<map-feature>`. Popup counter shows `1/N`, `<` / `>` nav
+  wired.
+- **`application/json` / `application/geo+json` /
+  `application/geojson`** \u2014 JSON.parse \u2192
+  {@link geojson2mapml} \u2192 same per-feature popup entries. Null
+  geometries get a Point at the click location before conversion
+  (matches MapML.js's WMS GetFeatureInfo fallback).
+- **`text/html` / `application/xhtml+xml`** \u2014 single popup entry
+  with the body in a sandboxed iframe (`sandbox="allow-same-origin
+  allow-forms"`).
+- **`text/plain` / anything unrecognised** \u2014 single popup entry
+  with the body wrapped in HTML-escaped `<pre>`.
+- **Empty response** \u2014 no popup opens (matches MapML.js's
+  `features.length > 0` guard).
+
+### Remaining gaps
+
+- **Feature geometry rendering** \u2014 returned features are shown
+  in a popup but not rendered as visible highlights on the map.
+  MapML.js's `QueryHandler` builds a transient `MapFeatureLayer`
+  attached to the query link's owning layer, so the features
+  visibly appear (and disappear on popup close). Our GeoJSON path
+  goes through `geojson2mapml` which produces the DOM but we
+  discard the geometry after extracting properties. Ports
+  alongside the fragment-materialisation work.
+- **Per-feature centroid \u2192 "Zoom to here" link** \u2014 query popups
+  omit the zoom-link today because we don't compute a per-feature
+  centroid (only the click point is known). MapML.js zooms to
+  the feature's own bbox. Ports when we start walking the
+  geometry.
+- **Top-queryable-layer disambiguation** \u2014 every rel="query" link
+  registers its own click listener today; two overlapping
+  queryable layers both fire and both open popups (the last one
+  wins visually because the renderer reuses a single popup
+  instance). MapML.js's `QueryHandler._getTopQueryableLayer`
+  picks the DOM-top layer via `layers[l].queryable()` and
+  fires only its templates. Central click coordinator + per-
+  layer `queryable()` predicate would port that behaviour.
+- **Keyboard-triggered query** \u2014 MapML.js's
+  `_queryTopLayerAtMapCenter` maps Enter / Space to a synthetic
+  click at the map centre when the map is focused. Not wired
+  here; would go alongside the top-queryable-layer coordinator.
+- **Query-link attribution** \u2014 `<map-link rel="license">` on a
+  layer whose only children are `rel="query"` links doesn't
+  surface in the attribution popover today. Query links don't
+  add a renderer *layer*, so they don't have a source-attribution
+  or layer-metadata slot to hang the license on. Sibling
+  `rel="tile"` / `rel="image"` links pick it up, so the common
+  "queryable tile + license" shape works; a query-only layer
+  needs a separate mechanism (probably a renderer-side set of
+  invisible attribution entries kept on the AttributionControl).
+- **`_leafletLayer` / feature `_linkEl` back-references** \u2014
+  MapML.js stores back-pointers from returned `<map-feature>`s to
+  the originating `<map-link>` for later inspection. Ports along
+  with the fragment-materialisation path.
+
+## Remote content (`<map-layer src="…">`)  *(next slice)*
+
+MapML has always distinguished **inline** content (child elements
+authored directly under `<map-layer>`) from **remote** content
+(fetched from `<map-layer src="…">`). Inline layers already work;
+remote content is next up. Reference design:
+[GCDS Map \u2014 Remote vs inline layer content](https://nrcan.github.io/gcds-map/en/components/map/layer/design/#remote-vs-inline-layer-content).
+
+Key architectural piece: `<map-layer src="…">` needs an attached
+**shadow root** that we populate with the parsed MapML document,
+so the same custom-element machinery that handles inline
+`<map-extent>` / `<map-link>` / `<map-input>` also handles remote
+content once fetched + parsed. Every existing DOM walker
+(`getInputs()`, `#anyTemplateVisible()`, `pcrsBounds`, `extentMeta`,
+etc.) already needs to look at either the light DOM *or* the shadow
+DOM depending on whether `src` is set. MapML.js does exactly this
+in [`src/layer.js`](../MapML.js/src/layer.js) (`this.shadowRoot`
+vs `this` throughout `queryable()`, `getBounds()`, etc.).
+
+Slice scope for v1 remote content:
+
+- `<map-layer src="…">`: fetch the URL, parse the response as
+  `text/mapml` (XHTML-shaped MapML document), populate the layer's
+  shadow root with the top-level `<map-body>` / `<map-head>`
+  children.
+- Every DOM walker on `<map-layer>` / helpers in
+  `src/elements/` needs a "read from shadow root when `src` is
+  set" branch. Centralise via a `getContentRoot(layer)` helper.
+- Layer-relative URL resolution: `<map-link>` under a remote
+  `<map-layer>` should resolve `tref` / `href` relative to the
+  layer's `src`, not the host page.
+- Reload / retry on network error; author-visible states via a
+  `<map-layer>` `error` / `loading` reflect.
+- The remote-content parser reuses the fragment-materialisation
+  path that `rel="query"` (MapML response) + `rel="features"`
+  will also share.
+
+Reference: MapML.js's `src/layer.js` shadow-root branches,
+`src/mapml/layers/MapLayer.js` `_extractInternal(…)`, and the
+`static` attribute handling (MapML fragments cached server-side).
+
 ## Out-of-scope reminders (already noted in the porting plan)
 
 These are *not* immediate but worth keeping in view:
@@ -593,7 +825,9 @@ These are *not* immediate but worth keeping in view:
 - `rel="alternate"` projection negotiation.
 - Non-OSMTILE `<map-input>` axis/unit combinations (needs `proj4` + the
   CRS axis tables in `../MapML.js/src/mapml/GlobalM.js`).
-- `<map-link rel="features|image|query|style|stylesheet">`.
+- `<map-link rel="features|style|stylesheet">` (features is planned
+  alongside the image / query pair above but not covered by the same
+  slice; style + stylesheet remain deferred).
 - `FeatureIndexOverlay` (visual "1..7" numbered nav overlay + number-key
   shortcuts + Home/End/PgUp/PgDn). Keyboard focus + arrow-key inter-
   feature navigation itself shipped alongside `<map-feature>` — see

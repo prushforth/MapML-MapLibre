@@ -687,7 +687,14 @@ test.describe('<map-feature>', () => {
     const zoomLinkDisplay = await contentPopup
       .locator('a.mapml-zoom-link')
       .evaluate((el) => getComputedStyle(el).display);
-    expect(zoomLinkDisplay).toBe('inline-block');
+    // The link's declared style is `display: inline-block`, but the
+    // popup content wrapper is now `display: flex` (so the properties
+    // body can scroll independently of the zoom-link + nav bar).
+    // Per the CSS Flexbox spec, flex items are "blockified" \u2014 an
+    // `inline-block` flex child computes to `block`. Both values are
+    // valid; either indicates the link renders on its own row above
+    // the divider (never inline with adjacent text).
+    expect(['inline-block', 'block']).toContain(zoomLinkDisplay);
   });
 
   test('hover-caption tooltip is suppressed while the content popup is open', async ({
@@ -944,11 +951,14 @@ test.describe('<map-feature>', () => {
     // single click may return multiple features from the server).
     const counter = nav.locator('p.mapml-feature-count');
     await expect(counter).toHaveText('1/1');
-    // Prev / next are disabled for static features so keyboard
-    // users don't tab into no-op buttons.
-    await expect(buttons.nth(1)).toBeDisabled();
-    await expect(buttons.nth(2)).toBeDisabled();
-    // |< / >| stay enabled — they're always meaningful.
+    // MapML.js parity: prev / next are *not* disabled \u2014 they're
+    // always enabled; the navigate handler clamps out-of-range
+    // deltas as a no-op. Keeping them focusable means keyboard
+    // users can press Next/Prev with focus retained on the same
+    // button across successive presses.
+    await expect(buttons.nth(1)).toBeEnabled();
+    await expect(buttons.nth(2)).toBeEnabled();
+    // |< / >| stay enabled \u2014 they're always meaningful.
     await expect(buttons.nth(0)).toBeEnabled();
     await expect(buttons.nth(3)).toBeEnabled();
 

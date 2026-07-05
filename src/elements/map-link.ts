@@ -1,12 +1,24 @@
 import {
   formatPcrsExtent,
+  osmtileGcrsToPcrs,
+  osmtilePcrsToTcrs,
+  OSMTILE_TILE_SIZE,
   pcrsBoundsOverlap,
   projectionMaxZoom,
   projectionPcrsBounds,
   type MapmlExtent
 } from '../core/crs';
 import { inputsToPcrsBounds, inputsToZoomRange } from '../core/inputBounds';
-import { evaluateTileTemplate, trefTokens } from '../core/template';
+import {
+  evaluateImageTemplate,
+  evaluateQueryTemplate,
+  evaluateTileTemplate,
+  trefTokens,
+  type ClickSnapshot,
+  type ViewSnapshot
+} from '../core/template';
+import { parseQueryResponse } from '../core/queryResponse';
+import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 import type { MapExtent } from './map-extent';
 import type { MapLayer } from './map-layer';
 import type { MapmlViewer } from './mapml-viewer';
@@ -36,6 +48,21 @@ export class MapLink extends HTMLElement {
 
   #registeredId: string | undefined;
   #connected = false;
+  /**
+   * Bound `moveend` listener for `rel="image"` links. Retained so
+   * {@link #teardown} can remove the exact function reference we
+   * registered — MapLibre keys listeners by identity, so a fresh
+   * closure would leak the old one.
+   */
+  #moveendListener: (() => void) | undefined;
+  /**
+   * `true` while this link is registered with the viewer's
+   * query-click coordinator (see {@link MapmlViewer.registerQueryLink}).
+   * Set in `#applyQuery`, cleared in `#teardown`. Guards against
+   * double-registrations and against unregistering a link that
+   * never registered.
+   */
+  #registeredAsQueryLink = false;
   /**
    * Captured at connect-time. By the time `disconnectedCallback` runs the
    * link is already detached from its ancestor chain, so `closest()` would
@@ -270,11 +297,23 @@ export class MapLink extends HTMLElement {
     const viewer = this.viewer;
     if (!viewer) return;
 
-    if (this.rel !== 'tile') {
-      // Other rel values are not yet supported by this renderer skeleton.
+    const rel = this.rel;
+    if (rel === 'tile') {
+      await this.#applyTile(viewer);
       return;
     }
+    if (rel === 'image') {
+      await this.#applyImage(viewer);
+      return;
+    }
+    if (rel === 'query') {
+      await this.#applyQuery(viewer);
+      return;
+    }
+    // Other rel values are not yet supported by this renderer skeleton.
+  }
 
+  async #applyTile(viewer: MapmlViewer): Promise<void> {
     if (!IMAGE_TYPE.test(this.type)) {
       console.warn(
         `<map-link rel="tile">: unsupported type ${JSON.stringify(this.type)}; ` +
@@ -334,13 +373,249 @@ export class MapLink extends HTMLElement {
     extent.validateDisabled();
   }
 
-  #teardown(): void {
-    if (!this.#registeredId) return;
-    const id = this.#registeredId;
-    this.#registeredId = undefined;
-    this.viewer?.renderer.removeLayer(id);
+  /**
+   * Set up a `rel="image"` template as a MapLibre `type: "image"`
+   * source, then register a `moveend` listener that recomputes the
+   * URL + corner coordinates every time the viewport changes.
+   *
+   * The initial resolve happens once the map has fired `load` so
+   * `map.getBounds()` returns the real viewport (not the constructor
+   * defaults). Every subsequent `moveend` re-resolves the template
+   * against the new view — matches MapML.js's
+   * `TemplatedImageLayer._onMoveEnd`.
+   */
+  async #applyImage(viewer: MapmlViewer): Promise<void> {
+    const tref = this.tref;
+    if (!tref) {
+      console.warn('<map-link rel="image"> missing `tref` attribute; ignoring.');
+      return;
+    }
+
     const extent = this.parentExtent;
-    extent?.unregisterChildLayer(id);
+    if (!extent) {
+      console.warn(
+        '<map-link rel="image"> must be inside a <map-extent> with matching <map-input> children. Ignoring.'
+      );
+      return;
+    }
+
+    await viewer.whenReady();
+    if (!this.#connected) return;
+    const map = viewer.renderer.map;
+    if (!map) return;
+
+    const inputs = extent.getInputs();
+    const units = extent.units;
+
+    // Resolve once against the current view. If the resolution fails
+    // (missing input, unsupported axis, non-OSMTILE), warn and bail out
+    // — we don't want to register a listener that will fail on every
+    // moveend.
+    const first = evaluateImageTemplate(tref, inputs, units, buildViewSnapshot(map));
+    if (first.kind === 'error') {
+      console.warn(`<map-link rel="image">: ${first.reason}`);
+      return;
+    }
+
+    const id = `map-link-${++nextLinkId}`;
+    const attribution = this.#extractAttribution();
+    viewer.renderer.addImageLayer({
+      id,
+      url: first.url,
+      coordinates: first.coordinates,
+      visible: extent.renders,
+      ...(attribution !== undefined ? { attribution } : {})
+    });
+
+    this.#registeredId = id;
+    extent.registerChildLayer(id);
+
+    // Re-resolve on every viewport change. The listener holds `this`
+    // via a bound arrow; the reference is stored on `#moveendListener`
+    // so teardown can pass the same function to `map.off`.
+    const listener = (): void => {
+      // The link may have been detached between the fire and the
+      // callback invocation; short-circuit if so.
+      if (this.#registeredId !== id) return;
+      const currentMap = viewer.renderer.map;
+      if (!currentMap) return;
+      const view = buildViewSnapshot(currentMap);
+      const next = evaluateImageTemplate(tref, extent.getInputs(), extent.units, view);
+      if (next.kind === 'error') {
+        // Author changed inputs live and the template no longer
+        // resolves. Warn but keep the previous frame — a single
+        // moveend blip shouldn't tear down the whole layer.
+        console.warn(`<map-link rel="image">: ${next.reason}`);
+        return;
+      }
+      viewer.renderer.updateImageLayer(id, {
+        url: next.url,
+        coordinates: next.coordinates
+      });
+    };
+    this.#moveendListener = listener;
+    map.on('moveend', listener);
+
+    extent.validateDisabled();
+  }
+
+  /**
+   * Set up a `rel="query"` link. No renderer layer is added \u2014 a
+   * query is a *click handler* that fetches a server response and
+   * opens a popup at the click location. We don't register our own
+   * `map.on('click', ...)` here \u2014 instead we register with the
+   * viewer's query-click coordinator, which iterates every
+   * registered query link on each click and opens a *single*
+   * popup with the aggregated features from every visible link.
+   * This gives the expected "1/N total across all queried links"
+   * counter that MapML.js provides via `QueryHandler._query` (which
+   * fires every template in the top queryable layer in parallel and
+   * concatenates the returned features).
+   */
+  async #applyQuery(viewer: MapmlViewer): Promise<void> {
+    const tref = this.tref;
+    if (!tref) {
+      console.warn('<map-link rel="query"> missing `tref` attribute; ignoring.');
+      return;
+    }
+
+    const extent = this.parentExtent;
+    if (!extent) {
+      console.warn(
+        '<map-link rel="query"> must be inside a <map-extent> with matching <map-input> children. Ignoring.'
+      );
+      return;
+    }
+
+    await viewer.whenReady();
+    if (!this.#connected) return;
+
+    // Join the viewer's query-click coordinator. It maintains a
+    // single map-level `click` handler that walks every registered
+    // query link in DOM order, filters by {@link isVisible}, fires
+    // each visible link's `performQueryFetch` in parallel via
+    // `Promise.allSettled`, concatenates the resulting features
+    // arrays, and opens one popup with the aggregate.
+    viewer.registerQueryLink(this);
+    this.#registeredAsQueryLink = true;
+
+    // A query link participates in the extent's disabled-cascade
+    // via `isVisible()`; a bare `<map-link rel="query">` with a
+    // `tref` will now flip the extent to enabled if it was
+    // otherwise-empty.
+    extent.validateDisabled();
+  }
+
+  /**
+   * Resolve this link's `tref` against the given click event,
+   * fetch the URL, parse the response, and return the array of
+   * feature-shaped popup entries. Called by
+   * {@link MapmlViewer#handleQueryClick} \u2014 the viewer's central
+   * coordinator \u2014 for every registered + visible query link on
+   * each map click, and aggregates the results into a single
+   * popup.
+   *
+   * Never throws: network errors, non-OK responses, malformed
+   * responses, disabled-links, and links that can't resolve their
+   * template all short-circuit to an empty array so the coordinator
+   * treats them as "this link contributed nothing to the group".
+   *
+   * @internal Called only by MapmlViewer's coordinator.
+   */
+  async performQueryFetch(
+    e: MapMouseEvent
+  ): Promise<QueryFeatureProperties[]> {
+    if (this.disabled) return [];
+    const viewer = this.viewer;
+    if (!viewer) return [];
+    const map = viewer.renderer.map;
+    if (!map) return [];
+    const tref = this.tref;
+    const extent = this.parentExtent ?? this.#owningExtent;
+    if (tref === '' || extent === null) return [];
+
+    const view = buildViewSnapshot(map);
+    const click = buildClickSnapshot(map, e);
+    const resolved = evaluateQueryTemplate(
+      tref,
+      extent.getInputs(),
+      extent.units,
+      view,
+      click
+    );
+    if (resolved.kind === 'error') {
+      console.warn(`<map-link rel="query">: ${resolved.reason}`);
+      return [];
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(resolved.url, { redirect: 'follow' });
+    } catch (err) {
+      console.warn(
+        `<map-link rel="query"> fetch failed for ${resolved.url}: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+      return [];
+    }
+    if (!this.#connected) return [];
+    if (!response.ok) {
+      console.warn(
+        `<map-link rel="query"> non-OK response for ${resolved.url}: HTTP ${response.status}`
+      );
+      return [];
+    }
+    const contentType = (response.headers.get('Content-Type') ?? '').toLowerCase();
+    const text = await response.text();
+    if (!this.#connected) return [];
+
+    // Snapshot the map's zoom at fetch-completion time so query
+    // responses that don't declare a `<map-feature zoom="N">`
+    // attribute get a sensible default for their "Zoom to here"
+    // link. `Math.round` matches MapML `<map-input type="zoom">`
+    // integer semantics.
+    const currentZoom = Math.round(map.getZoom());
+    return parseQueryResponse(
+      contentType,
+      text,
+      e.lngLat.lng,
+      e.lngLat.lat,
+      extent.units,
+      viewer.locale,
+      currentZoom
+    );
+  }
+
+  #teardown(): void {
+    const viewer = this.viewer ?? this.#owningViewer;
+    const map = viewer?.renderer.map;
+
+    // Detach the moveend listener (image links only) regardless of
+    // whether a renderer layer was ever installed \u2014 query links
+    // don't have this listener but the field is safely undefined.
+    if (map && this.#moveendListener) {
+      map.off('moveend', this.#moveendListener);
+    }
+    this.#moveendListener = undefined;
+
+    // Query links live in the viewer's query-click coordinator
+    // rather than owning a map-level click listener directly.
+    // Unregister so the coordinator uninstalls its own click
+    // handler if we were the last participant.
+    if (this.#registeredAsQueryLink) {
+      viewer?.unregisterQueryLink(this);
+      this.#registeredAsQueryLink = false;
+    }
+
+    const extent = this.parentExtent ?? this.#owningExtent;
+
+    if (this.#registeredId) {
+      const id = this.#registeredId;
+      this.#registeredId = undefined;
+      viewer?.renderer.removeLayer(id);
+      extent?.unregisterChildLayer(id);
+    }
     // Mirror of the `#apply()` revalidation \u2014 removing the last
     // visible template on an extent should flip it (and its owning
     // layer) back to disabled without waiting for the next `moveend`.
@@ -385,4 +660,87 @@ function escapeHtml(s: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/**
+ * Snapshot the current viewport for `rel="image"` template resolution.
+ * Both PCRS and GCRS bboxes describe the same rectangle so authors can
+ * declare their `<map-input>` variables in either CS.
+ *
+ * `widthPx` / `heightPx` come from the map container's CSS pixel
+ * dimensions \u2014 what a WMS server expects to render at
+ * (deviceScale is a client-side rendering concern, not part of the
+ * request). `zoom` is rounded to the nearest integer to match MapML
+ * semantics (`<map-input type="zoom">` values are integers).
+ */
+function buildViewSnapshot(map: MapLibreMap): ViewSnapshot {
+  const b = map.getBounds();
+  const container = map.getContainer();
+  const gcrs = {
+    west: b.getWest(),
+    south: b.getSouth(),
+    east: b.getEast(),
+    north: b.getNorth()
+  };
+  const [pWest, pSouth] = osmtileGcrsToPcrs(gcrs.west, gcrs.south);
+  const [pEast, pNorth] = osmtileGcrsToPcrs(gcrs.east, gcrs.north);
+  return {
+    widthPx: container.clientWidth,
+    heightPx: container.clientHeight,
+    zoom: Math.round(map.getZoom()),
+    gcrs,
+    pcrs: {
+      west: pWest,
+      south: pSouth,
+      east: pEast,
+      north: pNorth
+    }
+  };
+}
+
+/**
+ * Snapshot a click event for `rel="query"` template resolution. The
+ * cursor position is expressed in every CRS a `<map-input>` might
+ * declare so {@link evaluateQueryTemplate} can do a straight lookup
+ * per token.
+ *
+ * OSMTILE only. Non-OSMTILE projections would need proj4 to
+ * transform the GCRS click position into their PCRS \u2014 same block
+ * as everywhere else in v1.
+ */
+function buildClickSnapshot(
+  map: MapLibreMap,
+  e: MapMouseEvent
+): ClickSnapshot {
+  const zoom = Math.round(map.getZoom());
+  const lng = e.lngLat.lng;
+  const lat = e.lngLat.lat;
+  const [pcrsX, pcrsY] = osmtileGcrsToPcrs(lng, lat);
+  const tcrs = osmtilePcrsToTcrs(pcrsX, pcrsY, zoom);
+  const col = Math.floor(tcrs.horizontal / OSMTILE_TILE_SIZE);
+  const row = Math.floor(tcrs.vertical / OSMTILE_TILE_SIZE);
+  // `iPx` / `jPx` and the tile-local `i` / `j` are cursor pixel
+  // positions and MUST be integer CSS pixels — WMS GetFeatureInfo
+  // (and MapML.js parity, which uses `.toFixed()` on the tcrs
+  // components) rejects fractional I/J with `ServiceException
+  // InvalidPoint`. Mouse events already report integer client
+  // coordinates so `e.point.x` / `e.point.y` are integer in
+  // practice; keyboard-triggered synthetic events (Space / Enter
+  // at the crosshair, via `map.project(getCenter())`) return
+  // fractional values, so both paths need the same round here.
+  // Matches MapML.js's `QueryHandler._query` which writes
+  // `map.getSize().divideBy(2).x.toFixed()` and
+  // `tcrsClickLoc.x.toFixed() - tileMatrixClickLoc.x * tileSize`.
+  return {
+    iPx: Math.round(e.point.x),
+    jPx: Math.round(e.point.y),
+    gcrs: { lng, lat },
+    pcrs: { easting: pcrsX, northing: pcrsY },
+    tcrs: { x: tcrs.horizontal, y: tcrs.vertical },
+    tilematrix: { column: col, row: row },
+    tile: {
+      i: Math.round(tcrs.horizontal) - col * OSMTILE_TILE_SIZE,
+      j: Math.round(tcrs.vertical) - row * OSMTILE_TILE_SIZE
+    }
+  };
 }

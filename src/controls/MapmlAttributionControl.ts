@@ -69,6 +69,33 @@ export class MapmlAttributionControl extends maplibregl.AttributionControl {
       seen.add(trimmed);
     }
 
+    // 3) Image-layer attributions, keyed by the layer's `metadata`
+    //    slot. MapLibre's `ImageSourceSpecification` doesn't declare
+    //    an `attribution` field (unlike raster/vector/geojson), so
+    //    `<map-link rel="image">` stashes its attribution on the
+    //    layer's `metadata['mapml:attribution']` instead. Iteration
+    //    order matches `<map-layer>` DOM order because layers are
+    //    added in that order and `map.getStyle().layers` preserves
+    //    that ordering. We call `getStyle()` (which serializes the
+    //    live layer set) rather than reaching into `style.stylesheet`,
+    //    because `stylesheet.layers` is only populated when the map
+    //    was initialised from a URL / JSON string \u2014 our viewer
+    //    boots from an empty inline style spec, so that path stays
+    //    empty regardless of `addLayer` calls.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const publicStyle = (this._map as any)?.getStyle?.();
+    const publicLayers: Array<{ metadata?: unknown }> = publicStyle?.layers ?? [];
+    for (const layer of publicLayers) {
+      const meta = layer.metadata;
+      if (meta === null || typeof meta !== 'object') continue;
+      const attr = (meta as Record<string, unknown>)['mapml:attribution'];
+      if (typeof attr !== 'string') continue;
+      const trimmed = attr.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      parts.push(attr);
+      seen.add(trimmed);
+    }
+
     const html = parts.join(' | ');
     if (html === this._attribHTML) return;
     this._attribHTML = html;

@@ -78,6 +78,51 @@ export interface FeatureCollectionLayerOptions {
 }
 
 /**
+ * Options for a WMS-style single-image overlay driven by a
+ * `<map-link rel="image">` template.
+ *
+ * MapLibre's `type: "image"` source takes a URL + four corner
+ * coordinates and stretches the image to fit. The corners are
+ * `[lon, lat]` pairs in top-left, top-right, bottom-right, bottom-left
+ * order — matches MapLibre's `ImageSourceSpecification.coordinates`
+ * shape verbatim. Callers regenerate `url` and `coordinates` for the
+ * current viewport on each `moveend` and pass them through
+ * {@link MapRenderer.updateImageLayer}.
+ */
+export interface ImageLayerOptions {
+  /** Stable id assigned by the caller; used by `updateImageLayer` / `removeLayer`. */
+  id: string;
+  /** Fully-substituted request URL. */
+  url: string;
+  /** Corner coordinates: `[top-left, top-right, bottom-right, bottom-left]` in `[lon, lat]`. */
+  coordinates: [
+    [number, number],
+    [number, number],
+    [number, number],
+    [number, number]
+  ];
+  /** When false, the layer is added with `visibility: none`. */
+  visible?: boolean;
+  /** Optional attribution HTML. */
+  attribution?: string;
+}
+
+/**
+ * Just the mutable slice of {@link ImageLayerOptions} — everything a
+ * per-`moveend` refresh cycle changes. Called from the `<map-link>`
+ * moveend listener each time the viewport shifts.
+ */
+export interface ImageLayerUpdate {
+  url: string;
+  coordinates: [
+    [number, number],
+    [number, number],
+    [number, number],
+    [number, number]
+  ];
+}
+
+/**
  * Renderer-agnostic contract that the MapML custom elements depend on.
  *
  * The MapLibre implementation lives in `./MapLibreRenderer.ts`. A future
@@ -103,6 +148,21 @@ export interface MapRenderer {
    * mutations don't blink the map.
    */
   addOrUpdateFeatureCollection(options: FeatureCollectionLayerOptions): void;
+  /**
+   * Register a WMS-style single-image overlay. Backed by MapLibre's
+   * native `type: "image"` source; the raster layer produced by this
+   * call is torn down (source and all) by {@link removeLayer}. Passing
+   * an existing `id` is a no-op — callers use {@link updateImageLayer}
+   * to swap the URL + coordinates on subsequent `moveend`s.
+   */
+  addImageLayer(options: ImageLayerOptions): void;
+  /**
+   * Refresh the URL + corner coordinates of an image layer previously
+   * registered via {@link addImageLayer}. No-op when the id isn't
+   * registered. Called from the `<map-link rel="image">` moveend
+   * listener.
+   */
+  updateImageLayer(id: string, update: ImageLayerUpdate): void;
   removeLayer(id: string): void;
   /**
    * Move the layer with `id` so it renders above the layer with
@@ -135,4 +195,31 @@ export interface MapRenderer {
    * geometry backing may safely no-op this method.
    */
   setFeatureFocusItems(sourceId: string, items: readonly FeatureFocusItem[]): void;
+
+  /**
+   * Open a content popup at `lngLat` with a sequence of feature-shaped
+   * property bags. Same shape used by `<map-feature>` click popups:
+   * `caption` + `propertiesHtml` + optional `centerLng` / `centerLat` /
+   * `zoom` for the "Zoom to here" link. Consumed by
+   * `<map-link rel="query">` to surface server-returned identify
+   * responses without the caller having to know MapLibre's popup API.
+   *
+   * When `features.length > 1` the popup's nav bar renders the
+   * `1/N` counter with enabled prev/next buttons that cycle through
+   * the array. Single-entry arrays render as `1/1` with prev/next
+   * disabled (matching the static feature-click popup shape).
+   *
+   * `index` (defaults to 0) is the entry displayed on open. Callers
+   * typically pass 0; MapML.js's `rel="query"` opener starts at 0
+   * too. Values are clamped to `[0, features.length - 1]`.
+   *
+   * Passing an empty `features` array is a no-op \u2014 the caller
+   * should suppress the popup when the server returned nothing
+   * interpretable.
+   */
+  openContentPopup(options: {
+    lngLat: [number, number];
+    features: ReadonlyArray<Record<string, unknown>>;
+    index?: number;
+  }): void;
 }

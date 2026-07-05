@@ -1,0 +1,262 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  hasProjectedCoordinates,
+  parseQueryResponse,
+  type QueryFeatureProperties
+} from './queryResponse';
+import { defaultLocale } from '../i18n/locale';
+
+/**
+ * Unit coverage for the `<map-link rel="query">` response parser.
+ *
+ * Vitest runs under the Node environment (no `DOMParser` / no
+ * `document.createElement`), so the MapML-XML and GeoJSON paths
+ * \u2014 both of which need real DOM APIs \u2014 are exercised via
+ * Playwright tests in `tests/wms-query.spec.ts`. This file covers
+ * the pure-function bits: content-type sniffing, empty responses,
+ * HTML iframe wrapping, plain-text `<pre>` wrapping.
+ */
+
+const PROJECTION = 'OSMTILE' as const;
+const clickLng = -75;
+const clickLat = 45;
+const currentZoom = 4;
+const locale = defaultLocale;
+
+function parse(ct: string, body: string): QueryFeatureProperties[] {
+  return parseQueryResponse(
+    ct,
+    body,
+    clickLng,
+    clickLat,
+    PROJECTION,
+    locale,
+    currentZoom
+  );
+}
+
+describe('parseQueryResponse — content-type sniff', () => {
+  it('returns an empty array for an empty body regardless of Content-Type', () => {
+    expect(parse('text/html', '')).toEqual([]);
+    expect(parse('application/json', '')).toEqual([]);
+    expect(parse('text/mapml', '   \n  ')).toEqual([]);
+  });
+
+  it('text/html body \u2192 single feature with a sandboxed iframe carrying the body verbatim', () => {
+    const html = '<h1>Feature</h1><p>species: X</p>';
+    const [f] = parse('text/html', html);
+    expect(f.caption).toBe('');
+    expect(f.propertiesHtml).toContain('<iframe');
+    expect(f.propertiesHtml).toContain('sandbox="allow-same-origin allow-forms"');
+    expect(f.propertiesHtml).not.toContain('allow-scripts');
+    // srcdoc carries the body with HTML-attribute escaping.
+    expect(f.propertiesHtml).toContain('srcdoc="&lt;h1&gt;Feature&lt;/h1&gt;');
+  });
+
+  it('application/xhtml+xml body \u2192 same iframe path as text/html', () => {
+    const [f] = parse('application/xhtml+xml', '<p>xhtml</p>');
+    expect(f.propertiesHtml).toContain('<iframe');
+  });
+
+  it('respects a Content-Type with parameters (charset=utf-8) by ignoring the suffix', () => {
+    const [f] = parse('text/html; charset=utf-8', '<p>body</p>');
+    expect(f.propertiesHtml).toContain('<iframe');
+  });
+
+  it('text/plain body \u2192 single feature with an HTML-escaped <pre>', () => {
+    const [f] = parse('text/plain', 'A < B & "foo"');
+    expect(f.propertiesHtml).toContain('<pre>');
+    expect(f.propertiesHtml).toContain('A &lt; B &amp; "foo"');
+    expect(f.propertiesHtml).not.toContain('<iframe');
+  });
+
+  it('unrecognised Content-Type falls through to the plain-text branch', () => {
+    const [f] = parse('application/octet-stream', 'raw bytes');
+    expect(f.propertiesHtml).toContain('<pre>');
+    expect(f.propertiesHtml).toContain('raw bytes');
+  });
+
+  it('empty Content-Type defaults to plain-text', () => {
+    const [f] = parse('', 'some text');
+    expect(f.propertiesHtml).toContain('<pre>');
+  });
+});
+
+describe('parseQueryResponse — HTML iframe escaping', () => {
+  it('escapes double-quotes inside the response body for safe srcdoc placement', () => {
+    // A body with a `"` would prematurely close the srcdoc attribute
+    // if not escaped. Verify the escaped form is present.
+    const [f] = parse('text/html', '<a href="x">click</a>');
+    expect(f.propertiesHtml).toContain('href=&quot;x&quot;');
+  });
+
+  it('escapes & so the outer HTML remains well-formed', () => {
+    const [f] = parse('text/html', 'A & B');
+    expect(f.propertiesHtml).toContain('A &amp; B');
+  });
+
+  it('escapes < and > so the outer parser does not read them as tags', () => {
+    const [f] = parse('text/html', '<script>alert(1)</script>');
+    expect(f.propertiesHtml).toContain('&lt;script&gt;');
+    expect(f.propertiesHtml).not.toContain('<script>');
+  });
+
+  it('sandbox never grants allow-scripts', () => {
+    // Belt-and-braces: even for a body that would be safe HTML,
+    // the sandbox stays script-disabled.
+    const [f] = parse('text/html', '<p>plain</p>');
+    expect(f.propertiesHtml).toMatch(/sandbox="allow-same-origin allow-forms"/);
+  });
+});
+
+describe('parseQueryResponse — plain-text escaping', () => {
+  it('does not double-escape entities', () => {
+    // A single & should become &amp;, not &amp;amp;.
+    const [f] = parse('text/plain', 'a & b');
+    // exactly one `&amp;` and no `&amp;amp;`
+    expect(f.propertiesHtml.match(/&amp;/g)?.length).toBe(1);
+    expect(f.propertiesHtml).not.toContain('&amp;amp;');
+  });
+});
+
+describe('parseQueryResponse \u2014 recognised-but-empty responses suppress the popup', () => {
+  it('empty GeoJSON FeatureCollection \u2192 [] (no popup) rather than raw-JSON plain-text', () => {
+    // Real-world case: WMS GetFeatureInfo returning an empty FC on a
+    // click that misses every feature. The whole body would otherwise
+    // dump as a `<pre>` in the popup, which is unhelpful noise.
+    const empty = JSON.stringify({
+      type: 'FeatureCollection',
+      name: 'CURRENT_CONDITIONS',
+      crs: {
+        type: 'name',
+        properties: { name: 'urn:ogc:def:crs:EPSG::3857' }
+      },
+      features: []
+    });
+    expect(parse('application/geo+json', empty)).toEqual([]);
+    expect(parse('application/json', empty)).toEqual([]);
+    expect(parse('application/geojson', empty)).toEqual([]);
+  });
+
+  it('valid JSON that is not GeoJSON still falls through to plain-text', () => {
+    // Non-GeoJSON JSON (arbitrary object) should still display as
+    // text so the author sees what the server sent. The recognised-
+    // empty short-circuit must not swallow it.
+    const nonGeojson = JSON.stringify({ foo: 'bar', baz: 42 });
+    const [f] = parse('application/json', nonGeojson);
+    expect(f.propertiesHtml).toContain('<pre>');
+    expect(f.propertiesHtml).toContain('foo');
+  });
+
+  it('malformed JSON falls through to plain-text', () => {
+    const [f] = parse('application/json', '{ not valid json');
+    expect(f.propertiesHtml).toContain('<pre>');
+    expect(f.propertiesHtml).toContain('not valid json');
+  });
+});
+
+describe('hasProjectedCoordinates \u2014 GeoJSON CRS detection', () => {
+  it('returns true when the top-level `crs` member is present (RFC-deprecated but WMS-emitted)', () => {
+    // Real-world case from `demo/wms-live.html`: Env Canada GeoMet
+    // GetFeatureInfo returns this shape with EPSG:3857 coords.
+    const json = {
+      type: 'FeatureCollection',
+      crs: {
+        type: 'name',
+        properties: { name: 'urn:ogc:def:crs:EPSG::3857' }
+      },
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [-8348961.8, 5621521.5] },
+          properties: {}
+        }
+      ]
+    };
+    expect(hasProjectedCoordinates(json)).toBe(true);
+  });
+
+  it('returns true when the first coordinate exceeds WGS84 lng range even without a `crs` member', () => {
+    const json = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [-8348961.8, 5621521.5] },
+          properties: {}
+        }
+      ]
+    };
+    expect(hasProjectedCoordinates(json)).toBe(true);
+  });
+
+  it('returns true when the first coordinate exceeds WGS84 lat range', () => {
+    const json = {
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [10, 91] },
+      properties: {}
+    };
+    expect(hasProjectedCoordinates(json)).toBe(true);
+  });
+
+  it('returns false for canonical WGS84 GeoJSON with no `crs` member', () => {
+    const json = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [-75, 45] },
+          properties: {}
+        }
+      ]
+    };
+    expect(hasProjectedCoordinates(json)).toBe(false);
+  });
+
+  it('handles bare geometries (drills through `coordinates` nesting)', () => {
+    // LineString: coordinates is an array of pairs
+    const line = {
+      type: 'LineString',
+      coordinates: [
+        [-75, 45],
+        [-74, 46]
+      ]
+    };
+    expect(hasProjectedCoordinates(line)).toBe(false);
+    // Polygon: coordinates is an array of rings; drill twice.
+    const poly = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [200000, 100000],
+          [200001, 100001],
+          [200000, 100000]
+        ]
+      ]
+    };
+    expect(hasProjectedCoordinates(poly)).toBe(true);
+  });
+
+  it('handles GeometryCollection by walking the first geometry', () => {
+    const gc = {
+      type: 'GeometryCollection',
+      geometries: [
+        { type: 'Point', coordinates: [-8348961.8, 5621521.5] }
+      ]
+    };
+    expect(hasProjectedCoordinates(gc)).toBe(true);
+  });
+
+  it('returns false for null, non-object, or coordinate-less input', () => {
+    expect(hasProjectedCoordinates(null)).toBe(false);
+    expect(hasProjectedCoordinates(undefined)).toBe(false);
+    expect(hasProjectedCoordinates('string')).toBe(false);
+    expect(hasProjectedCoordinates(42)).toBe(false);
+    expect(hasProjectedCoordinates({})).toBe(false);
+    expect(
+      hasProjectedCoordinates({ type: 'FeatureCollection', features: [] })
+    ).toBe(false);
+  });
+});
+

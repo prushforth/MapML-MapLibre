@@ -29,11 +29,14 @@ import { ControlsTokenList, CONTROLSLIST_TOKENS } from '../core/controlsList';
 import { MapmlAttributionControl } from '../controls/MapmlAttributionControl';
 import { MapmlGeolocateControl } from '../controls/MapmlGeolocateControl';
 import { MapmlScaleControl } from '../controls/MapmlScaleControl';
+import { crosshairCss, crosshairSvg } from '../controls/crosshair.css';
 import { featurePopupCss } from '../renderer/featurePopup.css';
 import { featureFocusCss } from '../renderer/FeatureFocusIndex';
 import { type Locale, getViewerLocale } from '../i18n/locale';
+import type { QueryFeatureProperties } from '../core/queryResponse';
 import type { MapLayer } from './map-layer';
 import type { MapExtent } from './map-extent';
+import type { MapLink } from './map-link';
 import type { MapMeta } from './map-meta';
 import type { MapCaption } from './map-caption';
 
@@ -152,6 +155,80 @@ export class MapmlViewer extends HTMLElement {
   #layersChangedScheduled = false;
 
   /**
+   * Set of `<map-link rel="query">` descendants that have registered
+   * themselves via {@link registerQueryLink}. Size is the *only*
+   * thing consulted \u2014 the actual click-dispatch iteration walks the
+   * DOM at click time (via `querySelectorAll`) to guarantee DOM
+   * order across layers / extents / templates. The set is here
+   * because we install and uninstall the single map-level click
+   * listener lazily: no registered query links \u2192 no listener; adding
+   * the first one installs it, removing the last one uninstalls it.
+   */
+  #queryLinks: Set<MapLink> = new Set();
+
+  /**
+   * Bound `click` listener for the query-response coordinator. Stored
+   * so {@link #uninstallQueryClickListener} can hand the same
+   * function reference to `map.off` \u2014 MapLibre keys listeners by
+   * identity.
+   */
+  #queryClickListener: ((e: maplibregl.MapMouseEvent) => void) | undefined;
+
+  /**
+   * The `.mapml-crosshair` reticle DOM element. Mounted inside the
+   * MapLibre map container (sibling of the canvas) once the renderer
+   * is ready; visibility is toggled via the `hidden` attribute in
+   * {@link #updateCrosshairVisibility}. Undefined until installed,
+   * cleared to undefined on {@link disconnectedCallback}.
+   *
+   * The crosshair implements Q.28.* of BEHAVIOURS.md \u2014 the keyboard-
+   * accessible centre-of-map indicator that lets a keyboard user
+   * fire a query at the map centre via Space or Enter. Ports
+   * MapML.js's `src/mapml/layers/Crosshair.js`.
+   */
+  #crosshair: HTMLDivElement | undefined;
+
+  /**
+   * `true` while the map canvas is in a keyboard-navigation focus
+   * state — flipped on `focus` (Tab-in, or programmatic `.focus()`
+   * from a keyboard-driven flow such as popup Escape or the popup's
+   * zoom-to-here link) and on `keydown` events on the canvas.
+   * Mouse users don't see the crosshair since they can just click
+   * where they want; the flag is cleared on `mousedown` on the
+   * canvas and on `blur`. The `focus`-event path is distinguished
+   * from mouse-click focus via {@link #recentPointerDown}, which
+   * suppresses the focus handler when a `mousedown` has just fired
+   * on the same canvas (browsers dispatch `mousedown` before
+   * `focus`). This makes the crosshair appear immediately when a
+   * keyboard user Tabs into the map, rather than waiting for the
+   * first arrow-key press.
+   */
+  #mapKeyboardFocused = false;
+
+  /**
+   * Set for one microtask by {@link #onCanvasMouseDown}. Consulted
+   * by {@link #onCanvasFocus} to suppress the "focus reveals the
+   * crosshair" flip when the focus was triggered by a mouse click
+   * (the browser fires `mousedown` then `focus` for a click on a
+   * tabbable element). Cleared on a `setTimeout(0)` tick so that
+   * subsequent programmatic `.focus()` calls (e.g. popup close
+   * restoring focus to the canvas) are treated as keyboard-driven.
+   */
+  #recentPointerDown = false;
+
+  /**
+   * Attribute-mutation observer for the `checked` / `disabled` /
+   * `hidden` attributes anywhere in the viewer subtree. These
+   * attributes on `<map-layer>` / `<map-extent>` / `<map-link>`
+   * flip whether a query link is "actively queryable" \u2014 which
+   * gates crosshair visibility. Distinct from `mapml:layerschanged`
+   * because the checked-attribute flow deliberately skips that
+   * event (to avoid LayerControl rebuild loops); the observer is
+   * a targeted subscription for the crosshair specifically.
+   */
+  #queryableAttrObserver: MutationObserver | null = null;
+
+  /**
    * Watches this element's subtree for `<map-caption>` additions,
    * removals, and text edits, and mirrors the first caption's
    * `textContent` onto our `aria-label`. Installed once in
@@ -201,6 +278,7 @@ export class MapmlViewer extends HTMLElement {
 ${layerControlCss}
 ${reloadButtonCss}
 ${contextMenuCss}
+${crosshairCss}
 ${featurePopupCss}
 ${featureFocusCss}`;
     root.appendChild(style);
@@ -290,6 +368,12 @@ ${featureFocusCss}`;
     // it even when controls are off.
     this.#installCaptionObserver();
 
+    // Mount the keyboard-query centre indicator. Also sacred \u2014
+    // authors can't opt out of accessibility affordances by omitting
+    // `controls`; a `<map-link rel="query">` needs a keyboard entry
+    // point regardless.
+    this.#installCrosshair();
+
     if (this.hasAttribute('controls')) {
       void this.#installControls();
     }
@@ -297,6 +381,9 @@ ${featureFocusCss}`;
 
   disconnectedCallback(): void {
     this.#uninstallControls();
+    this.#uninstallQueryClickListener();
+    this.#queryLinks.clear();
+    this.#uninstallCrosshair();
     this.#contextMenu?.destroy();
     this.#contextMenu = null;
     this.#captionObserver?.disconnect();
@@ -661,6 +748,408 @@ ${featureFocusCss}`;
       this.#layersChangedScheduled = false;
       this.dispatchEvent(new CustomEvent('mapml:layerschanged'));
     });
+  }
+
+  /**
+   * Register a `<map-link rel="query">` with the viewer's query-click
+   * coordinator. Called from {@link MapLink}'s `#applyQuery` in place
+   * of the previous per-link `map.on('click', ...)`.
+   *
+   * The coordinator maintains a single map-level `click` listener
+   * that, on each click, walks *all* registered query links in DOM
+   * order, filters by {@link MapLink.isVisible}, fires every
+   * matching link's fetch in parallel, and opens a *single* popup
+   * with the concatenated features. This aggregation is the
+   * behaviour authors expect when multiple queryable extents cover
+   * the same click point \u2014 matches MapML.js's
+   * `QueryHandler._query` which does the same across all templates
+   * in the top queryable layer.
+   *
+   * Registration is idempotent; teardown flows through
+   * {@link unregisterQueryLink}. The map click listener installs
+   * lazily on the first registration and uninstalls on the last
+   * un-registration so viewers with no query links don't pay the
+   * cost of a global click listener.
+   *
+   * @internal Not part of the public custom-element API surface;
+   * called by MapLink only.
+   */
+  registerQueryLink(link: MapLink): void {
+    if (this.#queryLinks.has(link)) return;
+    const wasEmpty = this.#queryLinks.size === 0;
+    this.#queryLinks.add(link);
+    if (wasEmpty) this.#installQueryClickListener();
+    // A newly-registered link may flip the "any queryable link is
+    // active" predicate from false to true and reveal the reticle
+    // (if the canvas is already keyboard-focused).
+    this.#updateCrosshairVisibility();
+  }
+
+  /**
+   * Unregister a `<map-link rel="query">` from the coordinator.
+   * Uninstalls the map click listener when the last link
+   * unregisters. Called from {@link MapLink}'s `#teardown`.
+   *
+   * @internal Not part of the public custom-element API surface.
+   */
+  unregisterQueryLink(link: MapLink): void {
+    if (!this.#queryLinks.delete(link)) return;
+    if (this.#queryLinks.size === 0) this.#uninstallQueryClickListener();
+    // Reticle may need to hide when the last queryable link is
+    // removed (or the last visible one).
+    this.#updateCrosshairVisibility();
+  }
+
+  #installQueryClickListener(): void {
+    // Defer until the renderer is ready \u2014 registrations that arrive
+    // during the connect race would otherwise try to reach a null
+    // map. Once the map exists this is idempotent (the guard checks
+    // `#queryClickListener` first).
+    void this.#renderer.whenReady().then(() => {
+      if (this.#queryClickListener !== undefined) return;
+      if (this.#queryLinks.size === 0) return;
+      const map = this.#renderer.map;
+      if (!map) return;
+      const listener = (e: maplibregl.MapMouseEvent): void => {
+        void this.#handleQueryClick(e);
+      };
+      this.#queryClickListener = listener;
+      map.on('click', listener);
+    });
+  }
+
+  #uninstallQueryClickListener(): void {
+    const listener = this.#queryClickListener;
+    if (!listener) return;
+    this.#queryClickListener = undefined;
+    this.#renderer.map?.off('click', listener);
+  }
+
+  /**
+   * Dispatch a map-canvas click across every registered query link
+   * and open a single aggregated popup with the merged results.
+   *
+   * Iteration walks the light-DOM `<map-link rel="query">`
+   * descendants in document order (rather than the register-time
+   * `#queryLinks` set, which doesn't preserve DOM order after
+   * append/remove churn). Only links that are registered *and*
+   * currently visible participate. Failed fetches or empty
+   * responses contribute zero features but don't abort the group;
+   * `Promise.allSettled` matches MapML.js's `_query` semantics.
+   *
+   * The popup opens once with `features = [...link1, ...link2, ...]`
+   * so the nav bar's `<` / `>` cycle through them all as `1/N`
+   * where N is the sum across links.
+   */
+  async #handleQueryClick(e: maplibregl.MapMouseEvent): Promise<void> {
+    const map = this.#renderer.map;
+    if (!map) return;
+    // Snapshot registered links + the click / view state up front so
+    // async churn between now and popup-open time doesn't shift the
+    // ground under us.
+    const registered = this.#queryLinks;
+    if (registered.size === 0) return;
+    const clickLng = e.lngLat.lng;
+    const clickLat = e.lngLat.lat;
+
+    // DOM order: walk `<map-link>` descendants and filter to the
+    // subset that (a) registered themselves with the coordinator,
+    // (b) satisfy {@link MapLink.isVisible} (tref present, not
+    // disabled, current zoom in-range, bounds overlap the viewport)
+    // and (c) whose owning `<map-extent>.renders` is true
+    // (`checked` on both the extent and the parent `<map-layer>`).
+    // An unchecked extent must not fire its query links even though
+    // MapLibre's `click` event still fires on the canvas \u2014 matches
+    // MapML.js's `queryable()`, which gates on
+    // `layer.checked && !layer.hidden && rel="query"` before
+    // enrolling a template in the click dispatch.
+    const domLinks: MapLink[] = [];
+    for (const el of this.querySelectorAll<MapLink>('map-link')) {
+      if (!registered.has(el)) continue;
+      if (!el.isVisible()) continue;
+      if (el.parentExtent?.renders !== true) continue;
+      domLinks.push(el);
+    }
+    if (domLinks.length === 0) return;
+
+    // Fire every link's fetch concurrently. Each link handles its
+    // own URL resolution, fetch, parse, and error logging \u2014 we just
+    // aggregate their eventual features arrays.
+    const settled = await Promise.allSettled(
+      domLinks.map((link) => link.performQueryFetch(e))
+    );
+
+    const merged: QueryFeatureProperties[] = [];
+    for (const r of settled) {
+      if (r.status === 'fulfilled' && r.value.length > 0) {
+        merged.push(...r.value);
+      }
+    }
+    if (merged.length === 0) return;
+
+    this.#renderer.openContentPopup({
+      lngLat: [clickLng, clickLat],
+      features: merged
+    });
+  }
+
+  /**
+   * Mount the `.mapml-crosshair` reticle inside the MapLibre map
+   * container (sibling of the canvas) once the renderer is ready.
+   * Wires the keyboard-focus tracker and layers-changed observer
+   * that together drive {@link #updateCrosshairVisibility}.
+   *
+   * Called from {@link connectedCallback}; idempotent \u2014 subsequent
+   * calls short-circuit when the reticle already exists.
+   */
+  #installCrosshair(): void {
+    void this.#renderer.whenReady().then(() => {
+      if (this.#crosshair !== undefined) return;
+      if (!this.#connected) return;
+      const map = this.#renderer.map;
+      if (!map) return;
+      const container = map.getContainer();
+      const el = document.createElement('div');
+      el.className = 'mapml-crosshair';
+      el.setAttribute('hidden', '');
+      // `aria-hidden` so screen readers don't announce the decorative
+      // reticle. Keyboard users get their affordance from the
+      // Space/Enter handler and the resulting popup's live content.
+      el.setAttribute('aria-hidden', 'true');
+      el.innerHTML = crosshairSvg;
+      container.appendChild(el);
+      this.#crosshair = el;
+
+      // Canvas focus / mouse-vs-keyboard tracking. A keyboard-driven
+      // focus event (Tab-in, or programmatic `.focus()` after a
+      // keyboard-triggered popup dismissal) reveals the reticle
+      // immediately; a mouse click sets `#recentPointerDown` in the
+      // preceding `mousedown` handler, which suppresses the same
+      // `focus` handler so mouse users don't get a spurious reticle.
+      // `keydown` remains a secondary trigger for the reticle so
+      // any subsequent arrow-key nav re-asserts the state after a
+      // spurious clear.
+      const canvas = map.getCanvas();
+      canvas.addEventListener('focus', this.#onCanvasFocus);
+      canvas.addEventListener('keydown', this.#onCanvasKeyDown);
+      canvas.addEventListener('mousedown', this.#onCanvasMouseDown);
+      canvas.addEventListener('blur', this.#onCanvasBlur);
+
+      // Re-tally crosshair visibility when `<map-layer>` `checked`
+      // or `disabled` state flips, so a user un-checking the
+      // queryable layer sees the reticle disappear (matches
+      // MapML.js's `Crosshair._toggleEvents` semantics via
+      // `map.on('layeradd layerremove overlayremove', \u2026)`).
+      this.addEventListener('mapml:layerschanged', this.#updateCrosshairVisibility);
+
+      // `mapml:layerschanged` fires for most layer-state changes but
+      // deliberately skips the `<map-extent[checked]>` toggle path
+      // (to avoid a LayerControl rebuild feedback loop). Watch the
+      // relevant attributes directly so the reticle reacts to author
+      // (or user) toggling `checked` / `disabled` / `hidden` on
+      // `<map-layer>` / `<map-extent>` / `<map-link>` regardless of
+      // which internal signal path the change flowed through.
+      this.#queryableAttrObserver = new MutationObserver(() => {
+        this.#updateCrosshairVisibility();
+      });
+      this.#queryableAttrObserver.observe(this, {
+        attributes: true,
+        attributeFilter: ['checked', 'disabled', 'hidden'],
+        subtree: true
+      });
+    });
+  }
+
+  /**
+   * Uninstall the crosshair reticle and its event listeners. Called
+   * from {@link disconnectedCallback}.
+   */
+  #uninstallCrosshair(): void {
+    const map = this.#renderer.map;
+    const canvas = map?.getCanvas();
+    canvas?.removeEventListener('focus', this.#onCanvasFocus);
+    canvas?.removeEventListener('keydown', this.#onCanvasKeyDown);
+    canvas?.removeEventListener('mousedown', this.#onCanvasMouseDown);
+    canvas?.removeEventListener('blur', this.#onCanvasBlur);
+    this.removeEventListener('mapml:layerschanged', this.#updateCrosshairVisibility);
+    this.#queryableAttrObserver?.disconnect();
+    this.#queryableAttrObserver = null;
+    this.#crosshair?.remove();
+    this.#crosshair = undefined;
+    this.#mapKeyboardFocused = false;
+    this.#recentPointerDown = false;
+  }
+
+  /**
+   * `focus` handler on the canvas. Reveals the crosshair as soon as
+   * the map takes keyboard focus, so a Tab-in — or a programmatic
+   * focus restore following a keyboard-driven popup dismissal or a
+   * zoom-to-here link activation — immediately shows the reticle.
+   * Suppressed when a `mousedown` on the same canvas just fired
+   * (browsers dispatch `mousedown` before `focus` for a click on a
+   * tabbable element, so mouse-triggered focus is filtered here).
+   */
+  #onCanvasFocus = (): void => {
+    if (this.#recentPointerDown) return;
+    if (!this.#mapKeyboardFocused) {
+      this.#mapKeyboardFocused = true;
+      this.#updateCrosshairVisibility();
+    }
+  };
+
+  #onCanvasKeyDown = (e: KeyboardEvent): void => {
+    // Belt-and-braces: `focus` should have already flipped us into
+    // keyboard-nav mode, but arrow-key nav after a mouse blip
+    // re-asserts here too.
+    if (!this.#mapKeyboardFocused) {
+      this.#mapKeyboardFocused = true;
+      this.#updateCrosshairVisibility();
+    }
+    // Space (' ') or Enter fires a synthetic click at the map centre
+    // \u2014 the keyboard equivalent of clicking the reticle. Guards on
+    // the crosshair being visible so we don't query when there's no
+    // queryable layer to query (matches MapML.js's
+    // `_queryTopLayerAtMapCenter` which returns early when
+    // `map.isFocused` is false or no queryable layer is present).
+    if (e.key === ' ' || e.key === 'Enter') {
+      if (this.#crosshair?.hasAttribute('hidden')) return;
+      // Space would otherwise scroll the page, and Enter might
+      // submit an ancestor form; suppress both.
+      e.preventDefault();
+      this.#triggerKeyboardQuery(e);
+      return;
+    }
+    // Arrow-key pan + `+`/`-` zoom. MapLibre's default keyboard
+    // handler is disabled in the renderer's `init` so we can provide
+    // MapML.js parity here: base pan step 80 CSS px, Shift multiplies
+    // by 3 (bigger pan), Ctrl divides by 5 (smaller pan). Zoom
+    // shortcuts are `=`/`+` (in) and `-`/`_` (out); Shift multiplies
+    // the zoom delta by 3. Matches Leaflet's
+    // `L.Map.Keyboard.keyCodes` + MapML.js's `handlers/keyboard.js`
+    // override.
+    if (e.altKey || e.metaKey) return;
+    const map = this.#renderer.map;
+    if (!map) return;
+    if (
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'ArrowDown'
+    ) {
+      const basePan = 80;
+      const factor = e.shiftKey ? 3 : e.ctrlKey ? 1 / 5 : 1;
+      const step = basePan * factor;
+      let dx = 0;
+      let dy = 0;
+      if (e.key === 'ArrowLeft') dx = -step;
+      else if (e.key === 'ArrowRight') dx = step;
+      else if (e.key === 'ArrowUp') dy = -step;
+      else if (e.key === 'ArrowDown') dy = step;
+      e.preventDefault();
+      map.panBy([dx, dy], { duration: 0 });
+      return;
+    }
+    if (
+      e.key === '=' ||
+      e.key === '+' ||
+      e.key === '-' ||
+      e.key === '_'
+    ) {
+      const delta = e.key === '=' || e.key === '+' ? 1 : -1;
+      const magnitude = e.shiftKey ? 3 : 1;
+      e.preventDefault();
+      map.setZoom(map.getZoom() + delta * magnitude);
+      return;
+    }
+  };
+
+  #onCanvasMouseDown = (): void => {
+    // Mouse click clears the keyboard-focus indicator \u2014 mouse
+    // users don't need the reticle since they can click where they
+    // want. Matches MapML.js's Crosshair which flips `isFocused`
+    // to false on `mousedown`. Also flags the following `focus`
+    // event as mouse-triggered so {@link #onCanvasFocus} doesn't
+    // re-reveal the reticle on the same click.
+    this.#recentPointerDown = true;
+    setTimeout(() => {
+      this.#recentPointerDown = false;
+    }, 0);
+    if (this.#mapKeyboardFocused) {
+      this.#mapKeyboardFocused = false;
+      this.#updateCrosshairVisibility();
+    }
+  };
+
+  #onCanvasBlur = (): void => {
+    if (this.#mapKeyboardFocused) {
+      this.#mapKeyboardFocused = false;
+      this.#updateCrosshairVisibility();
+    }
+  };
+
+  /**
+   * Toggle the reticle's `hidden` attribute based on the current
+   * (keyboard-focus AND at-least-one-actively-queryable-link) state.
+   *
+   * The "queryable" check mirrors MapML.js's `layer.queryable()`:
+   * a link contributes iff it's registered with the coordinator
+   * (i.e. was ever successfully `#applyQuery`-ed), passes
+   * {@link MapLink.isVisible} (has a tref, not disabled, its zoom /
+   * bounds cover the current view), AND its owning `<map-extent>`
+   * currently `renders` (both the extent and parent `<map-layer>`
+   * are `checked` and the extent isn't `disabled`). This is the
+   * same gate {@link #handleQueryClick} uses to decide which links
+   * fire, so the reticle is exactly present when a keyboard query
+   * would actually do something.
+   */
+  #updateCrosshairVisibility = (): void => {
+    if (!this.#crosshair) return;
+    const shouldShow =
+      this.#mapKeyboardFocused && this.#anyQueryLinkActive();
+    if (shouldShow) this.#crosshair.removeAttribute('hidden');
+    else this.#crosshair.setAttribute('hidden', '');
+  };
+
+  #anyQueryLinkActive(): boolean {
+    for (const link of this.#queryLinks) {
+      if (!link.isVisible()) continue;
+      if (link.parentExtent?.renders !== true) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Fire a synthetic click at the map's current centre through the
+   * viewer's query-click coordinator. Reuses the entire click \u2192
+   * fetch \u2192 popup pipeline so a Space/Enter keyboard trigger is
+   * indistinguishable (from the popup's perspective) from a mouse
+   * click at the centre. Ports MapML.js's
+   * `QueryHandler._queryTopLayerAtMapCenter`.
+   */
+  #triggerKeyboardQuery(originalEvent: KeyboardEvent): void {
+    const map = this.#renderer.map;
+    if (!map) return;
+    const centre = map.getCenter();
+    const point = map.project(centre);
+    // Build the minimum `MapMouseEvent`-shaped object the
+    // coordinator + downstream `performQueryFetch` read: `lngLat`
+    // (for click-point substitution + popup anchor) and `point`
+    // (for cursor pixel i/j templates). The other MapLibre fields
+    // are un-consulted downstream but included for defensive
+    // hygiene.
+    const mockEvent = {
+      lngLat: centre,
+      point,
+      originalEvent: originalEvent as unknown as MouseEvent,
+      target: map,
+      type: 'click',
+      defaultPrevented: false,
+      preventDefault: () => {
+        /* no-op */
+      }
+    } as unknown as maplibregl.MapMouseEvent;
+    void this.#handleQueryClick(mockEvent);
   }
 
   /**

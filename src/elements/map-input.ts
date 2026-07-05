@@ -18,6 +18,7 @@ export class MapInput extends HTMLElement {
     'type',
     'axis',
     'units',
+    'position',
     'min',
     'max',
     'value'
@@ -40,6 +41,8 @@ export class MapInput extends HTMLElement {
     if (axis !== null) def.axis = axis as NonNullable<MapInputDef['axis']>;
     const units = this.getAttribute('units');
     if (units !== null) def.units = units as NonNullable<MapInputDef['units']>;
+    const position = this.getAttribute('position');
+    if (position !== null) def.position = position;
     const min = numAttr(this, 'min');
     if (min !== undefined) def.min = min;
     const max = numAttr(this, 'max');
