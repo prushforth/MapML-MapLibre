@@ -17,9 +17,10 @@ import {
   type Mapml2GeojsonFeatureCollection,
   type Mapml2GeojsonOptions
 } from '../core/mapml2geojson';
-import { contentRootOf, type ContentRoot } from '../core/shadow';
+import { shadowCrossingClosestByTag, type ContentRoot } from '../core/shadow';
 import { MapExtent } from './map-extent';
 import { MapFeature } from './map-feature';
+import { MapTitle } from './map-title';
 import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
@@ -52,7 +53,7 @@ let nextFeatureLayerId = 0;
  * and the `checked` state, and toggles `checked` when the user clicks.
  */
 export class MapLayer extends HTMLElement {
-  static readonly observedAttributes = ['checked', 'label', 'hidden', 'opacity', 'disabled'] as const;
+  static readonly observedAttributes = ['checked', 'label', 'hidden', 'opacity', 'disabled', 'src'] as const;
 
   /** Child ids registered without going through a `<map-extent>` (rare; legacy path). */
   #directChildIds = new Set<string>();
@@ -91,26 +92,100 @@ export class MapLayer extends HTMLElement {
   /** Microtask coalescing flag for {@link notifyFeaturesChanged}. */
   #featuresChangeScheduled = false;
 
+  /**
+   * Monotonic token for the current in-flight remote fetch. Every new
+   * `#loadRemote` bumps this and captures the value; when the fetch
+   * resolves, we bail out if the layer has since started a newer
+   * load. Prevents stale grafts when `src` is thrashed in quick
+   * succession.
+   */
+  #remoteLoadToken = 0;
+
+  /**
+   * `true` when the last `#loadRemote` failed (network error, non-2xx,
+   * parse error, or missing `<mapml->` root). Exposed only so tests
+   * and callers can detect the error state without listening for the
+   * `error` event.
+   */
+  #fetchError = false;
+
+  /**
+   * Attach the shadow root lazily on the first `src` load rather
+   * than eagerly in the constructor. `<map-layer>` without `src`
+   * keeps its light-DOM authoring model unchanged — no shadow root
+   * means no compositional surprises for surrounding controls (an
+   * always-attached empty shadow root subtly disturbs some
+   * MapLibre-native re-render paths). Once `src` is set,
+   * {@link #loadRemote} attaches the shadow root before grafting
+   * and never detaches it (attachShadow is one-shot); subsequent
+   * `src` removals just clear the shadow content.
+   *
+   * `mode: 'open'` so external JS / tests can inspect the grafted
+   * content via `layer.shadowRoot`.
+   */
+  #ensureShadowRoot(): ShadowRoot {
+    return this.shadowRoot ?? this.attachShadow({ mode: 'open' });
+  }
+
   get viewer(): MapmlViewer | null {
-    return this.#owningViewer ?? (this.closest('mapml-viewer') as MapmlViewer | null);
+    return (
+      this.#owningViewer ??
+      (shadowCrossingClosestByTag(this, 'mapml-viewer') as MapmlViewer | null)
+    );
   }
 
   /**
    * The DOM subtree hosting this layer's MapML children.
    *
-   *   * When a shadow root is attached (Slice B onwards, once
-   *     `<map-layer src="…">` has fetched and grafted the remote
-   *     document), returns the shadow root.
+   *   * When the layer carries a `src` attribute (remote-content
+   *     mode), returns the shadow root — which is where a fetched
+   *     MapML doc's `<map-head>` / `<map-body>` children are
+   *     grafted (see {@link src}). The shadow root is attached
+   *     lazily on the first fetch (see {@link #ensureShadowRoot});
+   *     during the pre-fetch window this getter returns the
+   *     element itself (which has no children yet).
    *   * Otherwise returns the element itself — the light-DOM case
    *     used by inline authoring.
    *
-   * All child-walking code paths (extent iteration, own-`<map-meta>`
-   * lookup, layer-scoped `<map-link>` traversal, license attribution
-   * extraction, …) go through this getter so remote and inline
-   * content behave identically.
+   * Matches MapML.js's `this.src ? this.shadowRoot : this` idiom in
+   * `src/layer.js`. All child-walking code paths (extent iteration,
+   * own-`<map-meta>` lookup, layer-scoped `<map-link>` traversal,
+   * license attribution extraction, …) go through this getter so
+   * remote and inline content behave identically.
    */
   get contentRoot(): ContentRoot {
-    return contentRootOf(this);
+    if (this.hasAttribute('src') && this.shadowRoot) return this.shadowRoot;
+    return this;
+  }
+
+  /**
+   * `src` URL of the remote MapML document, or `null` when the layer
+   * carries inline `<map-extent>` / `<map-feature>` children.
+   *
+   * Setting `src` clears any grafted content, then fetches the given
+   * URL with `Accept: text/mapml`, parses the response as XML, and
+   * adopts every direct child of `<map-head>` / `<map-body>` into the
+   * layer's shadow root. Errors (non-2xx, network, parse, missing
+   * `<mapml->` root) suppress the graft and dispatch an `error` event
+   * on the layer; other layers keep rendering.
+   *
+   * Setting `src` to `null` removes the attribute and tears down any
+   * previously grafted content.
+   */
+  get src(): string | null {
+    return this.getAttribute('src');
+  }
+  set src(value: string | null) {
+    if (value === null) this.removeAttribute('src');
+    else this.setAttribute('src', value);
+  }
+
+  /**
+   * Read-only reflection: `true` when the last remote fetch failed.
+   * Cleared to `false` on the next successful load. Test-only surface.
+   */
+  get fetchError(): boolean {
+    return this.#fetchError;
   }
 
   get checked(): boolean {
@@ -135,6 +210,29 @@ export class MapLayer extends HTMLElement {
   }
 
   get label(): string {
+    // `<map-title>` inside the layer's content root wins over the
+    // author's `label` attribute — matches MapML.js's precedence:
+    // remote-doc `<map-title>` → `label` attr → locale default.
+    // Applies uniformly to inline authoring (unusual) and to remote
+    // content (typical).
+    //
+    // Walk children directly instead of using `:scope > map-title`;
+    // `ShadowRoot.querySelector(':scope > …')` isn't universally
+    // supported (the spec's `:scope` reference-node semantics for
+    // shadow roots are underspecified in some engines) whereas
+    // `.children` iteration is safe.
+    for (const child of this.contentRoot.children) {
+      if (child.tagName.toLowerCase() !== 'map-title') continue;
+      if (child instanceof MapTitle) {
+        const v = child.value;
+        if (v !== null) return v;
+      }
+      // Fallback for the pre-upgrade window: read `textContent`
+      // directly. Rare (customElement upgrade normally beats the
+      // first `label` read) but the guard is cheap.
+      const raw = child.textContent?.trim();
+      if (raw !== undefined && raw.length > 0) return raw;
+    }
     // Fall back to the localized default (`dfLayer`) so authors who omit
     // `label` see the same string MapML.js would show. `viewer` is null
     // between construction and connectedCallback, in which case we
@@ -558,12 +656,30 @@ export class MapLayer extends HTMLElement {
     // pass now that we're fully wired so a layer with no extents
     // (yet) still lands in a defined state.
     this.validateDisabled();
+    // Kick off the remote fetch if `src` is already set. The
+    // attribute-observer path also fires for the initial `src` — but
+    // only when the attribute is set *after* upgrade. HTML-parser
+    // insertion of `<map-layer src="…">` upgrades the element with
+    // the attribute already present, in which case
+    // `attributeChangedCallback` fires *before* `connectedCallback`
+    // and its `this.isConnected` check has to gate the fetch there.
+    // Handling it here (post-connect) covers both paths.
+    if (this.hasAttribute('src')) {
+      void this.#loadRemote();
+    }
   }
 
   disconnectedCallback(): void {
     // See connectedCallback: skip unregister when the layer is only
     // being re-parented as part of a drag-to-reorder DOM shuffle.
     if (this.hasAttribute('data-moving')) return;
+    // Bump the in-flight token so any pending remote fetch aborts
+    // its graft when it resolves.
+    this.#remoteLoadToken++;
+    // Clear the shadow root so a subsequent reconnect starts from
+    // a clean slate. Matches MapML.js's `_onRemove` at
+    // `src/layer.js:225` which likewise clears the shadowRoot.
+    if (this.shadowRoot) this.shadowRoot.replaceChildren();
     // Tear down the aggregated feature layer. Individual
     // `<map-feature>` disconnects call `unregisterFeature` first,
     // which schedules a rebuild that will now see an empty layer
@@ -586,6 +702,24 @@ export class MapLayer extends HTMLElement {
     _oldValue: string | null,
     newValue: string | null
   ): void {
+    if (name === 'src') {
+      // Attribute observer fires both for the initial parse-time
+      // attribute (before `connectedCallback`) and for later
+      // mutations. Gate on `isConnected` so the pre-connect burst is
+      // a no-op — `connectedCallback` runs the initial load.
+      if (!this.isConnected) return;
+      if (newValue === null) {
+        // `src` removed: tear down remote content and revert to
+        // light-DOM authoring (the shadow root remains attached,
+        // just empty; `contentRoot` now returns `this`).
+        this.#teardownRemote();
+      } else {
+        // `src` set / changed: re-fetch. `#loadRemote` bumps the
+        // token so any in-flight prior load's graft is skipped.
+        void this.#loadRemote();
+      }
+      return;
+    }
     if (name === 'checked') {
       const renderer = this.viewer?.renderer;
       if (renderer) {
@@ -865,6 +999,168 @@ export class MapLayer extends HTMLElement {
     }
 
     return fieldset;
+  }
+
+  /**
+   * Fetch the remote MapML document at `this.src`, parse it, and
+   * graft its `<map-head>` / `<map-body>` children into this layer's
+   * shadow root. Errors (non-2xx, network, parse, missing `<mapml->`
+   * root, non-XML body) dispatch an `error` event on the layer and
+   * leave the shadow root empty; other layers keep rendering.
+   *
+   * Concurrency: every call bumps `#remoteLoadToken`; when the
+   * fetch resolves we bail out if the token has moved (another
+   * `src` change kicked off a newer load). Adopted content only
+   * gets committed to the shadow root on the winning token.
+   *
+   * Custom-element upgrade is a **contract of the MapML document
+   * format**: the `<mapml-` root MUST declare
+   * `xmlns="http://www.w3.org/1999/xhtml"` (all upstream fixtures
+   * and this port's demo fixtures do). That makes parsed elements
+   * HTML-namespaced, so the DOM's implicit "adopting steps" +
+   * "insertion steps" upgrade any `<map-*>` tag that's in the
+   * customElements registry as soon as it lands in the shadow
+   * root — exactly the same "it just happens" path MapML.js relies
+   * on. XML documents in *other* namespaces (or with no `xmlns`)
+   * won't upgrade; that's an author error surfaced by the
+   * behaviour being wrong rather than a diagnostic here.
+   */
+  async #loadRemote(): Promise<void> {
+    const url = this.getAttribute('src');
+    if (!url) {
+      this.#teardownRemote();
+      return;
+    }
+    // Attach a shadow root on first fetch so we have a stable
+    // grafting target. Idempotent — subsequent calls reuse the
+    // existing root.
+    const shadow = this.#ensureShadowRoot();
+    // Clear any previously grafted content up-front so the layer is
+    // observably empty during the in-flight fetch. Matches upstream's
+    // `_onRemove` + `_onAdd` flow.
+    shadow.replaceChildren();
+    // Feature-layer teardown mirrors `disconnectedCallback` for the
+    // pieces that don't require the element to actually detach —
+    // shadow content that included `<map-feature>` won't clean up
+    // via its own `disconnectedCallback` because we've already
+    // replaced the shadow children (mutation observer batches this).
+    if (this.#featureLayerId !== null) {
+      this.#owningViewer?.renderer.removeLayer(this.#featureLayerId);
+      this.#directChildIds.delete(this.#featureLayerId);
+      this.#featureLayerId = null;
+    }
+    this.#features.clear();
+    // Rebuild the layer control (the fieldset now shows no extents).
+    this.viewer?.notifyLayersChanged();
+
+    const token = ++this.#remoteLoadToken;
+    this.#fetchError = false;
+
+    let text: string;
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: 'text/mapml' }
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} fetching ${url}`);
+      }
+      text = await response.text();
+    } catch (err) {
+      // Bail if a newer load has since started (or the layer was
+      // detached).
+      if (token !== this.#remoteLoadToken) return;
+      this.#reportRemoteError(err);
+      return;
+    }
+    if (token !== this.#remoteLoadToken) return;
+
+    // Parse as XML (matches upstream). Any well-formed XML body works
+    // — the mapml payload uses `xmlns="http://www.w3.org/1999/xhtml"`
+    // so adopted elements end up HTML-namespaced and can upgrade as
+    // custom elements.
+    const parser = new DOMParser();
+    let doc: XMLDocument;
+    try {
+      doc = parser.parseFromString(text, 'text/xml');
+    } catch (err) {
+      this.#reportRemoteError(err);
+      return;
+    }
+    if (doc.querySelector('parsererror')) {
+      this.#reportRemoteError(new Error(`XML parse error in ${url}`));
+      return;
+    }
+    const mapmlRoot = doc.querySelector('mapml-');
+    if (!mapmlRoot) {
+      this.#reportRemoteError(
+        new Error(`No <mapml-> root in ${url}`)
+      );
+      return;
+    }
+
+    // Graft every direct child of `<map-head>` / `<map-body>` into
+    // the shadow root. Matches MapML.js's
+    // `copyRemoteContentToShadowRoot` selector at `src/layer.js:441`.
+    const nodes = doc.querySelectorAll(
+      'map-head > *, map-body > *'
+    );
+    const frag = document.createDocumentFragment();
+    for (const node of nodes) {
+      // Move the element from the XML doc into the host document
+      // without cloning; identity is preserved. Because the source
+      // doc's `<mapml->` root carries `xmlns="…/1999/xhtml"`, each
+      // adopted node arrives in the HTML namespace and will upgrade
+      // to its customElement class automatically when the fragment
+      // is inserted below (see method docblock).
+      frag.appendChild(document.adoptNode(node));
+    }
+    shadow.appendChild(frag);
+
+    // Force the layer control (and, indirectly, the LayerControl
+    // fieldset for this layer) to redraw with the new label / extent
+    // count. `mapml:layerschanged` also propagates so downstream
+    // listeners (attribution, extent tallies) update.
+    this.viewer?.notifyLayersChanged();
+    // Re-tally disabled state now that extents may have arrived.
+    this.validateDisabled();
+  }
+
+  /**
+   * Teardown the shadow content, without dispatching an error. Called
+   * when `src` is removed at runtime or during disconnect.
+   */
+  #teardownRemote(): void {
+    // Bump the token so any in-flight fetch bails out on resolve.
+    this.#remoteLoadToken++;
+    if (this.shadowRoot) this.shadowRoot.replaceChildren();
+    if (this.#featureLayerId !== null) {
+      this.#owningViewer?.renderer.removeLayer(this.#featureLayerId);
+      this.#directChildIds.delete(this.#featureLayerId);
+      this.#featureLayerId = null;
+    }
+    this.#features.clear();
+    this.#fetchError = false;
+    this.viewer?.notifyLayersChanged();
+    this.validateDisabled();
+  }
+
+  /**
+   * Mark the fetch as failed and dispatch a bubbling `error` event so
+   * authors can observe the failure. The layer stays in the map with
+   * an empty shadow root; other layers keep rendering.
+   */
+  #reportRemoteError(cause: unknown): void {
+    this.#fetchError = true;
+    // Localised console warning \u2014 matches upstream's
+    // `console.log(err)` at `src/layer.js:394`.
+    console.warn('<map-layer src>: failed to load remote content', cause);
+    this.dispatchEvent(
+      new CustomEvent('error', {
+        detail: { src: this.getAttribute('src'), cause },
+        bubbles: false,
+        cancelable: false
+      })
+    );
   }
 }
 

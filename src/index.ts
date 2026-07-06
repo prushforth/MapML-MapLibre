@@ -5,6 +5,7 @@ import { MapFeature } from './elements/map-feature';
 import { MapInput } from './elements/map-input';
 import { MapLink } from './elements/map-link';
 import { MapMeta } from './elements/map-meta';
+import { MapTitle } from './elements/map-title';
 import { MapCaption } from './elements/map-caption';
 
 export {
@@ -15,6 +16,7 @@ export {
   MapInput,
   MapLink,
   MapMeta,
+  MapTitle,
   MapCaption
 };
 export type { LayerExtent } from './elements/map-layer';
@@ -104,5 +106,6 @@ if (typeof customElements !== 'undefined') {
   define('map-input', MapInput);
   define('map-link', MapLink);
   define('map-meta', MapMeta);
+  define('map-title', MapTitle);
   define('map-caption', MapCaption);
 }

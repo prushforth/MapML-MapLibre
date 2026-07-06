@@ -18,7 +18,7 @@ import {
   type ViewSnapshot
 } from '../core/template';
 import { parseQueryResponse } from '../core/queryResponse';
-import { contentRootOf, shadowCrossingClosest } from '../core/shadow';
+import { contentRootOf, shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 import { MapExtent } from './map-extent';
 import { MapLayer } from './map-layer';
@@ -96,7 +96,10 @@ export class MapLink extends HTMLElement {
   }
 
   get viewer(): MapmlViewer | null {
-    return this.#owningViewer ?? (this.closest('mapml-viewer') as MapmlViewer | null);
+    return (
+      this.#owningViewer ??
+      (shadowCrossingClosestByTag(this, 'mapml-viewer') as MapmlViewer | null)
+    );
   }
 
   get parentExtent(): MapExtent | null {
@@ -282,8 +285,17 @@ export class MapLink extends HTMLElement {
     // DOM move — matches MapML.js's `data-moving` contract in
     // `src/map-link.js`.
     if (this.closest('[data-moving]')) return;
-    this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
-    this.#owningExtent = this.closest('map-extent') as MapExtent | null;
+    // Shadow-crossing lookups: remote-hosted links (Slice B) sit
+    // inside `<map-layer>`'s shadow root, so `Element.closest` alone
+    // would stop at the shadow boundary and return null.
+    this.#owningViewer = shadowCrossingClosestByTag(
+      this,
+      'mapml-viewer'
+    ) as MapmlViewer | null;
+    this.#owningExtent = shadowCrossingClosestByTag(
+      this,
+      'map-extent'
+    ) as MapExtent | null;
     this.#connected = true;
     void this.#apply();
   }
@@ -647,12 +659,11 @@ export class MapLink extends HTMLElement {
     const layer = this.parentLayer;
     if (!layer) return undefined;
     const parts: string[] = [];
-    // `layer.contentRoot` is the layer's shadow root when one is
-    // attached (Slice B: `<map-layer src="…">` remote content), else
-    // the layer element itself — so `<map-link rel="license">` copied
-    // from a remote MapML `<map-head>` surfaces here alongside inline
-    // licenses.
-    for (const child of contentRootOf(layer).children) {
+    // `layer.contentRoot` is the layer's shadow root when it's in
+    // remote mode (`src` attribute present), else the layer element
+    // itself — so `<map-link rel="license">` copied from a remote
+    // MapML `<map-head>` surfaces here alongside inline licenses.
+    for (const child of layer.contentRoot.children) {
       if (child.tagName.toLowerCase() !== 'map-link') continue;
       const rel = (child.getAttribute('rel') ?? '').toLowerCase();
       if (rel !== 'license') continue;

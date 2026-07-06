@@ -52,6 +52,28 @@ export function shadowCrossingClosest<T extends Element>(
 }
 
 /**
+ * Tag-based shadow-crossing ancestor lookup. Used by `connectedCallback`
+ * cache-at-connect sites where the target element (viewer / layer /
+ * extent) may not have upgraded yet — `instanceof` would return false
+ * for a not-yet-upgraded custom element, but its `tagName` is
+ * dependable. Tag comparison is case-insensitive per DOM conventions
+ * (custom-element names are always lowercase, but the host document's
+ * `tagName` may report upper for HTML-namespaced parsing).
+ */
+export function shadowCrossingClosestByTag(
+  start: Element,
+  tagName: string
+): Element | null {
+  const lower = tagName.toLowerCase();
+  let current: Element | null = start;
+  while (current !== null) {
+    if (current.tagName.toLowerCase() === lower) return current;
+    current = shadowCrossingParentElement(current);
+  }
+  return null;
+}
+
+/**
  * The MapML content root for an element that can carry children in
  * either its light DOM or its shadow DOM. `<map-layer>` returns its
  * shadow root once one is attached (from Slice B onwards); every

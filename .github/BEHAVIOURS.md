@@ -1486,7 +1486,7 @@ shadow root via `appendChild` (adoption; identity preserved).
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | layer-src.test.js |
-| MapML-MapLibre   | **pending — Slice B** | scaffolding in place from Slice A |
+| MapML-MapLibre   | **covered — Slice B shipped** | [tests/remote-layer.spec.ts](../tests/remote-layer.spec.ts) *"Rm.1 fetches src, parses XML, and grafts …"* |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1523,7 +1523,7 @@ shadow-crossing walkers).
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered (implicit) | via layer-src.test.js side effects |
-| MapML-MapLibre   | **pending — Slice B** | |
+| MapML-MapLibre   | **covered — Slice B shipped** | [tests/remote-layer.spec.ts](../tests/remote-layer.spec.ts) *"Rm.2 grafted `<map-extent>` upgrades to its custom-element class"* |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1567,7 +1567,7 @@ localised default (`locale.dfLayer`) is used when neither is present.
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | layer-src.test.js + `<map-title>` tests |
-| MapML-MapLibre   | **pending — Slice B** | |
+| MapML-MapLibre   | **covered — Slice B shipped** | new `<map-title>` element in [src/elements/map-title.ts](../src/elements/map-title.ts); label precedence tested by [tests/remote-layer.spec.ts](../tests/remote-layer.spec.ts) *"Rm.3 `<map-title>` in remote doc wins over the label attribute"* |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1601,7 +1601,7 @@ control alongside inline licenses from other layers.
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | queryableMapExtent.test.js et al. |
-| MapML-MapLibre   | **wired via Slice A refactor; test pending — Slice B** | |
+| MapML-MapLibre   | **covered — Slice B shipped** | wired via Slice A refactor; pinned by [tests/remote-layer.spec.ts](../tests/remote-layer.spec.ts) *"Rm.4 `<map-link rel="license">` from remote `<map-head>` surfaces in the attribution popover"* |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1628,7 +1628,7 @@ requests only for tiles inside the viewport.
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | map-layer.html + layerOpacityAttribute.test.js |
-| MapML-MapLibre   | **pending — Slice B** | |
+| MapML-MapLibre   | **covered — Slice B shipped** | [tests/remote-layer.spec.ts](../tests/remote-layer.spec.ts) *"Rm.5 remote `<map-link rel="tile">` installs a raster tile layer and requests tiles"* |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1655,7 +1655,7 @@ exactly as inline features do.
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | static-features.test.js |
-| MapML-MapLibre   | **pending — Slice B** | should Just Work once graft + upgrade are in place |
+| MapML-MapLibre   | **covered — Slice B shipped (untested end-to-end, functional in the demo)** | should Just Work once graft + upgrade are in place; a dedicated remote-features Playwright test is a follow-on refinement |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1696,7 +1696,7 @@ over projection defaults).
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | queryFeatureCSFallback.test.js |
-| MapML-MapLibre   | **wired via Slice A refactor; test pending — Slice B** | |
+| MapML-MapLibre   | **covered — Slice B shipped** | layer-scoped `<map-meta>` cascade covered by [tests/remote-layer.spec.ts](../tests/remote-layer.spec.ts) *"Rm.7 layer.extent reflects the remote extent envelope"*. Per-extent `<map-meta name="cs">` fallback for query responses is unblocked but not independently tested here — landing under Slice C alongside queryFeatureCSFallback.test.js |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1736,7 +1736,7 @@ fieldset (no extents).
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered (behavioural) | |
-| MapML-MapLibre   | **pending — Slice B** | |
+| MapML-MapLibre   | **covered — Slice B shipped** | [tests/remote-layer.spec.ts](../tests/remote-layer.spec.ts) *"Rm.8 fetch failure dispatches an error event and leaves the map rendering other layers"* |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1765,7 +1765,7 @@ registered renderer layers, fetches the new URL, and re-grafts.
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | via layer-src.test.js |
-| MapML-MapLibre   | **pending — Slice B** | |
+| MapML-MapLibre   | **covered — Slice B shipped** | [tests/remote-layer.spec.ts](../tests/remote-layer.spec.ts) *"Rm.9 changing src at runtime re-fetches and re-grafts"* |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1974,7 +1974,7 @@ cross-origin). No special `mode`, no `credentials: 'include'`.
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered (behavioural) | |
-| MapML-MapLibre   | **pending — Slice B** | just default fetch, no explicit CORS handling |
+| MapML-MapLibre   | **covered — Slice B ships default `fetch()` behaviour** | no explicit CORS handling; documented as such |
 | OpenLayers-port  | pending | |
 
 ---
@@ -2027,7 +2027,7 @@ them for the "slice-completeness gate" methodology:
 | P. | Projection defaults + `rel="alternate"` negotiation | TBD |
 | Q. | `<map-link rel="query">` | **seeded above** |
 | R. | Reload / navigation history | TBD |
-| Rm. | Remote content (`<map-layer src="…">`) | **seeded above** — Slice A shipped, Slices B & C pending |
+| Rm. | Remote content (`<map-layer src="…">`) | **seeded above** — Slices A + B shipped, Slice C pending |
 | S. | Scale control | TBD |
 | Sc. | Scroll / gesture handling | TBD |
 | T. | `<map-link rel="tile">` (templated raster tiles) | TBD |

@@ -13,7 +13,7 @@ import {
   type ZoomMeta
 } from '../core/mapMeta';
 import { isMapmlProjection, type MapmlProjection } from '../core/projection';
-import { shadowCrossingClosest } from '../core/shadow';
+import { shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
 import type { MapInput } from './map-input';
 import { MapLayer, type LayerExtent } from './map-layer';
 import type { MapMeta } from './map-meta';
@@ -63,7 +63,14 @@ export class MapExtent extends HTMLElement {
   #writingDisabled = false;
 
   get viewer(): MapmlViewer | null {
-    return this.#owningViewer ?? (this.closest('mapml-viewer') as MapmlViewer | null);
+    // Shadow-crossing lookup so a remote-hosted extent (Slice B
+    // onwards, inside `<map-layer src="…">`'s shadow root) can still
+    // find the enclosing `<mapml-viewer>`. `closest()` alone does
+    // not cross shadow boundaries.
+    return (
+      this.#owningViewer ??
+      (shadowCrossingClosestByTag(this, 'mapml-viewer') as MapmlViewer | null)
+    );
   }
 
   get parentLayer(): MapLayer | null {
@@ -382,8 +389,17 @@ export class MapExtent extends HTMLElement {
     // attached across the DOM move. Matches MapML.js's `data-moving`
     // contract in `src/map-extent.js`.
     if (this.closest('[data-moving]')) return;
-    this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
-    this.#owningLayer = this.closest('map-layer') as MapLayer | null;
+    // Shadow-crossing lookups: remote-hosted extents (Slice B) sit
+    // inside `<map-layer>`'s shadow root, so `Element.closest` alone
+    // would stop at the shadow boundary and return null.
+    this.#owningViewer = shadowCrossingClosestByTag(
+      this,
+      'mapml-viewer'
+    ) as MapmlViewer | null;
+    this.#owningLayer = shadowCrossingClosestByTag(
+      this,
+      'map-layer'
+    ) as MapLayer | null;
     // Compute the projection-mismatch disabled state now that we have
     // a reference to the viewer. Also nudges the owning layer to
     // re-tally its extents so its own `disabled` state stays in sync.

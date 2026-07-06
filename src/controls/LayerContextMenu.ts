@@ -1,7 +1,6 @@
 import { MapExtent } from '../elements/map-extent';
 import { MapLayer } from '../elements/map-layer';
 import type { MapmlViewer } from '../elements/mapml-viewer';
-import { contentRootOf } from '../core/shadow';
 import type { Locale } from '../i18n/locale';
 
 /**
@@ -269,11 +268,11 @@ export class LayerContextMenu {
     const idx = Array.prototype.indexOf.call(extFieldsets, extentFieldsetEl);
     if (idx < 0) return undefined;
     let i = 0;
-    // Iterate `contentRoot.children` so remote-content layers
-    // (Slice B: `<map-layer src="…">`) walk the shadow root, keeping
+    // Iterate `owningLayer.contentRoot.children` so remote-content
+    // layers (`<map-layer src="…">`) walk the shadow root, keeping
     // the fieldset-to-extent mapping in sync with the layer control's
     // own DOM order.
-    for (const child of contentRootOf(owningLayer).children) {
+    for (const child of owningLayer.contentRoot.children) {
       if (!(child instanceof MapExtent)) continue;
       if (child.hasAttribute('hidden')) continue;
       if (i === idx) return child;

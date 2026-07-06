@@ -16,7 +16,6 @@ import {
 import { parseExtentMeta, parseZoomMeta, type ExtentMeta, type ZoomMeta } from '../core/mapMeta';
 import { prettyPrintMapml } from '../core/prettyPrintMapml';
 import { isMapmlProjection, isUnsupportedMapmlProjection, type MapmlProjection } from '../core/projection';
-import { contentRootOf } from '../core/shadow';
 import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
 import type { RendererInitOptions } from '../renderer/MapRenderer';
 import { LayerControl } from '../controls/LayerControl';
@@ -1412,11 +1411,11 @@ ${featureFocusCss}`;
    */
   #revalidateDisabled = (): void => {
     for (const layer of this.#layers) {
-      // `contentRootOf` returns the layer's shadow root for remote
-      // content (Slice B: `<map-layer src="…">`), else the layer
-      // element itself. Iterating that root's `.children` yields the
-      // grafted `<map-extent>`s in either case.
-      for (const child of contentRootOf(layer).children) {
+      // `layer.contentRoot` returns the layer's shadow root when it
+      // carries a `src` attribute (remote-content mode), else the
+      // layer element itself. Iterating that root's `.children`
+      // yields the grafted `<map-extent>`s in either case.
+      for (const child of layer.contentRoot.children) {
         if (child.tagName.toLowerCase() !== 'map-extent') continue;
         const ext = child as HTMLElement & { validateDisabled?: () => boolean };
         ext.validateDisabled?.();
