@@ -101,14 +101,21 @@ if (typeof customElements !== 'undefined') {
   const define = (name: string, ctor: CustomElementConstructor): void => {
     if (!customElements.get(name)) customElements.define(name, ctor);
   };
+  // Define leaf elements before their consumers so upgrade order
+  // guarantees a `<map-link>`'s synchronous `getInputs()` call sees
+  // already-upgraded `<map-select>` / `<map-input>` siblings. Custom
+  // elements are upgraded synchronously as `define()` runs, so a link
+  // defined before its select would have its connectedCallback fire
+  // (and read siblings) while those siblings are still plain
+  // HTMLElements — breaking `instanceof MapSelect` gates.
   define('mapml-viewer', MapmlViewer);
   define('map-layer', MapLayer);
   define('map-extent', MapExtent);
   define('map-feature', MapFeature);
   define('map-input', MapInput);
-  define('map-link', MapLink);
   define('map-meta', MapMeta);
   define('map-select', MapSelect);
   define('map-title', MapTitle);
   define('map-caption', MapCaption);
+  define('map-link', MapLink);
 }

@@ -6,11 +6,14 @@ import type {
   ImageLayerUpdate,
   MapRenderer,
   RasterTileLayerOptions,
-  RendererInitOptions
+  RendererInitOptions,
+  WmsTileLayerOptions
 } from './MapRenderer';
 import { FeatureFocusIndex, type FeatureFocusItem } from './FeatureFocusIndex';
 import type { Locale } from '../i18n/locale';
 import { defaultLocale } from '../i18n/locale';
+import { osmtilePcrsToGcrs, osmtileTilematrixToPcrs } from '../core/crs';
+import type { TileCorner } from '../core/template';
 
 const EMPTY_STYLE = {
   version: 8 as const,
@@ -255,6 +258,65 @@ export class MapLibreRenderer implements MapRenderer {
     });
   }
 
+  addWmsTileLayer(options: WmsTileLayerOptions): void {
+    const map = this.#requireMap();
+    const {
+      id,
+      templateUrl,
+      cornerMap,
+      unitsForCorners,
+      tileSize = 256,
+      scheme = 'xyz',
+      attribution,
+      minzoom,
+      maxzoom,
+      visible = true
+    } = options;
+
+    if (map.getLayer(id)) {
+      // Already registered; nothing to do.
+      return;
+    }
+
+    ensureMapmlWmsTileProtocol();
+    mapmlWmsTileRegistry.set(id, {
+      templateUrl,
+      cornerMap,
+      unitsForCorners,
+      scheme,
+      tileSize
+    });
+
+    // MapLibre expands `{z}/{x}/{y}` (and `{-y}` for tms schemes) in
+    // the outer wrapper URL before calling the protocol handler, so
+    // the handler receives the concrete numeric coordinates in the
+    // URL path.
+    const wrappedTiles = [
+      `${MAPML_WMS_TILE_PROTOCOL}://${encodeURIComponent(id)}/{z}/{x}/{y}`
+    ];
+
+    const source: maplibregl.RasterSourceSpecification = {
+      type: 'raster',
+      tiles: wrappedTiles,
+      tileSize,
+      scheme,
+      ...(attribution !== undefined ? { attribution } : {}),
+      ...(minzoom !== undefined ? { minzoom } : {}),
+      ...(maxzoom !== undefined ? { maxzoom } : {})
+    };
+
+    if (!map.getSource(id)) {
+      map.addSource(id, source);
+    }
+
+    map.addLayer({
+      id,
+      type: 'raster',
+      source: id,
+      layout: { visibility: visible ? 'visible' : 'none' }
+    });
+  }
+
   addImageLayer(options: ImageLayerOptions): void {
     const map = this.#requireMap();
     const { id, url, coordinates, visible = true, attribution } = options;
@@ -420,6 +482,12 @@ export class MapLibreRenderer implements MapRenderer {
     if (map.getSource(id)) {
       map.removeSource(id);
     }
+    // `<map-link rel="tile">` WMS-per-tile layers register a
+    // per-id template entry that the shared `mapmlwmstile://`
+    // protocol handler reads on every tile request. Drop it so
+    // pending tile requests bail out rather than continuing to
+    // fetch against a removed layer.
+    mapmlWmsTileRegistry.delete(id);
     // Drop any focus proxies that belonged to this composite so
     // Tab doesn't land on a stale entry pointing at a removed
     // `<map-feature>`. Safe to call even for raster layers — the
@@ -1282,3 +1350,156 @@ function featureZoomFilter(
     ['<=', ['zoom'], ['get', 'max']]
   ];
 }
+
+/**
+ * Scheme name for the `<map-link rel="tile">` WMS-per-tile protocol
+ * handler. Chosen to be unambiguously ours (matches nothing a real
+ * MapML author would ever encode) so we can safely register it on
+ * the shared `maplibregl.addProtocol` table.
+ */
+const MAPML_WMS_TILE_PROTOCOL = 'mapmlwmstile';
+
+/**
+ * Per-layer template registry keyed by the renderer-assigned layer id.
+ * The shared `mapmlwmstile://` protocol handler reads this on every
+ * tile request to look up the tref + corner map for the calling layer.
+ *
+ * Module-scoped rather than instance-scoped so multiple renderers on
+ * the same page (`<mapml-viewer>` × 2) share the single protocol
+ * registration; keys stay unique because layer ids are generated from
+ * a monotonic counter in `<map-link>` land.
+ */
+interface WmsTileRegistryEntry {
+  templateUrl: string;
+  cornerMap: Record<string, TileCorner>;
+  unitsForCorners: 'pcrs' | 'gcrs';
+  scheme: 'xyz' | 'tms';
+  tileSize: number;
+}
+const mapmlWmsTileRegistry = new Map<string, WmsTileRegistryEntry>();
+
+/**
+ * Whether {@link ensureMapmlWmsTileProtocol} has already registered
+ * the shared `mapmlwmstile://` handler with MapLibre. `addProtocol`
+ * throws on double-register, so gate on this flag rather than trying
+ * to look up the handler after the fact.
+ */
+let mapmlWmsTileProtocolRegistered = false;
+
+/**
+ * Register the shared `mapmlwmstile://` protocol handler on first
+ * use. Idempotent — subsequent calls short-circuit. The handler
+ * parses `mapmlwmstile://<encoded-layer-id>/<z>/<x>/<y>` URLs
+ * (MapLibre substitutes `{z}`/`{x}`/`{y}` for us before invoking
+ * the handler), looks up the registered template, computes the
+ * tile's PCRS/GCRS bbox, substitutes the corner tokens, and fetches
+ * the resulting URL. Returns the response body as an ArrayBuffer
+ * so MapLibre's raster tile decoder can consume it directly.
+ */
+function ensureMapmlWmsTileProtocol(): void {
+  if (mapmlWmsTileProtocolRegistered) return;
+  mapmlWmsTileProtocolRegistered = true;
+  maplibregl.addProtocol(MAPML_WMS_TILE_PROTOCOL, async (params, abortController) => {
+    const parsed = parseWmsTileUrl(params.url);
+    if (parsed === null) {
+      throw new Error(`Malformed ${MAPML_WMS_TILE_PROTOCOL}:// URL: ${params.url}`);
+    }
+    const entry = mapmlWmsTileRegistry.get(parsed.id);
+    if (!entry) {
+      // Layer was removed (e.g. layer disabled / extent turned off)
+      // between the time MapLibre queued the request and now. Return
+      // an empty response so the raster source drops the tile
+      // silently rather than reporting a network error.
+      return { data: new ArrayBuffer(0) };
+    }
+    const targetUrl = substituteCornerTokens(parsed, entry);
+    const init: RequestInit = { signal: abortController.signal };
+    if (params.credentials !== undefined) {
+      init.credentials = params.credentials as RequestCredentials;
+    }
+    const response = await fetch(targetUrl, init);
+    if (!response.ok) {
+      throw new Error(
+        `mapmlwmstile fetch ${response.status} ${response.statusText}: ${targetUrl}`
+      );
+    }
+    const data = await response.arrayBuffer();
+    return { data };
+  });
+}
+
+/**
+ * Parse a substituted `mapmlwmstile://<id>/<z>/<x>/<y>` URL back into
+ * the four pieces the handler needs. Returns `null` on malformed
+ * input (which the caller reports as an error — MapLibre never
+ * generates malformed URLs from a well-formed tref, so hitting this
+ * branch indicates a bug in the template engine).
+ */
+function parseWmsTileUrl(
+  url: string
+): { id: string; z: number; x: number; y: number } | null {
+  // Format: mapmlwmstile://<encoded-id>/<z>/<x>/<y>
+  const prefix = `${MAPML_WMS_TILE_PROTOCOL}://`;
+  if (!url.startsWith(prefix)) return null;
+  const rest = url.slice(prefix.length);
+  const parts = rest.split('/');
+  if (parts.length !== 4) return null;
+  const [encId, zStr, xStr, yStr] = parts as [string, string, string, string];
+  const z = Number(zStr);
+  const x = Number(xStr);
+  const y = Number(yStr);
+  if (!Number.isFinite(z) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { id: decodeURIComponent(encId), z, x, y };
+}
+
+/**
+ * Substitute the four corner tokens in `entry.templateUrl` with the
+ * tile's PCRS or GCRS corner coordinates (per `entry.unitsForCorners`).
+ * The tile is identified by `parsed.x`/`parsed.y`/`parsed.z` (OSMTILE
+ * tilematrix). Returns the fully-substituted URL ready to fetch.
+ *
+ * The `tms` scheme flips the Y axis so the caller (MapLibre) hands
+ * us the tms-oriented `y`; convert back to xyz-oriented row before
+ * computing the tile bbox.
+ */
+function substituteCornerTokens(
+  parsed: { id: string; z: number; x: number; y: number },
+  entry: WmsTileRegistryEntry
+): string {
+  let row = parsed.y;
+  if (entry.scheme === 'tms') {
+    const n = Math.pow(2, parsed.z);
+    row = n - 1 - parsed.y;
+  }
+  // OSMTILE tile bbox: north-west corner is at (col, row); south-east
+  // corner is at (col+1, row+1). Y grows southward in the tilematrix
+  // grid so row+1 is the tile's *southern* edge.
+  const [westPcrs, northPcrs] = osmtileTilematrixToPcrs(parsed.x, row, parsed.z);
+  const [eastPcrs, southPcrs] = osmtileTilematrixToPcrs(parsed.x + 1, row + 1, parsed.z);
+
+  let west: number;
+  let east: number;
+  let north: number;
+  let south: number;
+  if (entry.unitsForCorners === 'gcrs') {
+    [west, north] = osmtilePcrsToGcrs(westPcrs, northPcrs);
+    [east, south] = osmtilePcrsToGcrs(eastPcrs, southPcrs);
+  } else {
+    west = westPcrs;
+    east = eastPcrs;
+    north = northPcrs;
+    south = southPcrs;
+  }
+
+  let url = entry.templateUrl;
+  for (const [token, corner] of Object.entries(entry.cornerMap)) {
+    const value =
+      corner === 'west' ? west
+      : corner === 'east' ? east
+      : corner === 'north' ? north
+      : south;
+    url = url.split(`{${token}}`).join(String(value));
+  }
+  return url;
+}
+

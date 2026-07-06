@@ -1,6 +1,7 @@
 import type { MapmlProjection } from '../core/projection';
 import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from './FeatureFocusIndex';
+import type { TileCorner } from '../core/template';
 
 export type { FeatureFocusItem } from './FeatureFocusIndex';
 
@@ -43,6 +44,55 @@ export interface RasterTileLayerOptions {
   id: string;
   /** Fully-substituted tile URL templates (MapLibre interpolates `{z}/{x}/{y}`). */
   tiles: string[];
+  /** Tile pixel size; defaults to 256. */
+  tileSize?: number;
+  /** `xyz` (default) or `tms` (y-flipped). */
+  scheme?: 'xyz' | 'tms';
+  /** Optional attribution HTML. */
+  attribution?: string;
+  minzoom?: number;
+  maxzoom?: number;
+  /** When false, the layer is added with `visibility: none`. */
+  visible?: boolean;
+}
+
+/**
+ * Options for a WMS-style raster tile layer driven by a
+ * `<map-link rel="tile">` tref whose variables include four
+ * viewport-corner location inputs (`{txmin},{tymin},{txmax},{tymax}`
+ * with `position="…"`). The renderer wraps `templateUrl` behind a
+ * `mapmlwmstile://` protocol handler that computes each tile's PCRS
+ * (or GCRS) bbox from MapLibre's `z/x/y` and substitutes the corner
+ * tokens per request.
+ *
+ * Every non-corner variable is already substituted into `templateUrl`
+ * by the template engine before the caller reaches this method;
+ * only `cornerMap`'s keys remain unresolved (plus MapLibre-native
+ * `{z}`/`{x}`/`{y}` tokens if the tref referenced them).
+ *
+ * `unitsForCorners` picks which CS the corner tokens are substituted
+ * in — `'pcrs'` (Web Mercator metres, EPSG:3857) or `'gcrs'` (WGS84
+ * degrees, EPSG:4326). Matches the `units` attribute on the
+ * `<map-input>`s that produced the tokens.
+ */
+export interface WmsTileLayerOptions {
+  /** Stable id assigned by the caller; used by `removeLayer`. */
+  id: string;
+  /**
+   * Tref with every non-corner variable already substituted. The
+   * remaining `{name}` tokens are all keys of {@link cornerMap}. May
+   * also contain MapLibre-native `{z}`/`{x}`/`{y}` tokens that the
+   * outer tile URL template expands before the protocol handler runs.
+   */
+  templateUrl: string;
+  /** Token name → which of the tile's four cardinal edges it resolves to. */
+  cornerMap: Record<string, TileCorner>;
+  /**
+   * CS the corner tokens are substituted in. `'pcrs'` for Web Mercator
+   * metres (WMS `CRS=EPSG:3857`), `'gcrs'` for WGS84 degrees
+   * (`CRS=EPSG:4326`).
+   */
+  unitsForCorners: 'pcrs' | 'gcrs';
   /** Tile pixel size; defaults to 256. */
   tileSize?: number;
   /** `xyz` (default) or `tms` (y-flipped). */
@@ -141,6 +191,17 @@ export interface MapRenderer {
   whenReady(): Promise<void>;
 
   addRasterTileLayer(options: RasterTileLayerOptions): void;
+  /**
+   * Register a `<map-link rel="tile">` layer whose tref requires
+   * per-tile bbox substitution (WMS `GetMap`-per-tile shape). See
+   * {@link WmsTileLayerOptions} for the payload shape.
+   *
+   * The renderer registers a `mapmlwmstile://` protocol handler on
+   * first use; subsequent calls reuse the same handler. `removeLayer(id)`
+   * unregisters the per-id template so the protocol handler stops
+   * receiving requests for the removed layer.
+   */
+  addWmsTileLayer(options: WmsTileLayerOptions): void;
   /**
    * Register (or update) a composite GeoJSON feature layer. Passing an
    * existing `id` replaces the underlying source data without tearing

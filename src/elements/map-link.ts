@@ -488,20 +488,44 @@ export class MapLink extends HTMLElement {
     const id = `map-link-${++nextLinkId}`;
     const attribution = this.#extractAttribution();
     const zoomMeta = this.parentLayer?.zoomMeta;
-    viewer.renderer.addRasterTileLayer({
-      id,
-      // Resolve relative trefs against the owning `<map-layer>`'s
-      // `src` when this link is shadow-hosted. Absolute trefs pass
-      // through unchanged. `{z}`/`{x}`/`{y}` placeholders survive
-      // WHATWG URL parsing.
-      tiles: [this.#resolveAgainstBase(result.url)],
-      scheme: this.tms ? 'tms' : 'xyz',
-      visible: extent.renders,
-      ...(attribution !== undefined ? { attribution } : {}),
-      ...(zoomMeta !== null && zoomMeta !== undefined
-        ? { minzoom: zoomMeta.min, maxzoom: zoomMeta.max }
-        : {})
-    });
+
+    if (result.kind === 'wms-tile') {
+      // Bbox-per-tile shape. The template URL still contains the
+      // four corner tokens; the renderer's `mapmlwmstile://`
+      // protocol handler substitutes them per tile. The CS to
+      // substitute in is inferred from the first corner input's
+      // units — every corner input in a well-formed extent shares
+      // the same units (mixing `units="pcrs"` with `units="gcrs"`
+      // on the same tref would produce nonsensical bboxes).
+      const unitsForCorners = this.#wmsTileUnits(result.cornerMap, extent);
+      viewer.renderer.addWmsTileLayer({
+        id,
+        templateUrl: this.#resolveAgainstBase(result.templateUrl),
+        cornerMap: result.cornerMap,
+        unitsForCorners,
+        scheme: this.tms ? 'tms' : 'xyz',
+        visible: extent.renders,
+        ...(attribution !== undefined ? { attribution } : {}),
+        ...(zoomMeta !== null && zoomMeta !== undefined
+          ? { minzoom: zoomMeta.min, maxzoom: zoomMeta.max }
+          : {})
+      });
+    } else {
+      viewer.renderer.addRasterTileLayer({
+        id,
+        // Resolve relative trefs against the owning `<map-layer>`'s
+        // `src` when this link is shadow-hosted. Absolute trefs pass
+        // through unchanged. `{z}`/`{x}`/`{y}` placeholders survive
+        // WHATWG URL parsing.
+        tiles: [this.#resolveAgainstBase(result.url)],
+        scheme: this.tms ? 'tms' : 'xyz',
+        visible: extent.renders,
+        ...(attribution !== undefined ? { attribution } : {}),
+        ...(zoomMeta !== null && zoomMeta !== undefined
+          ? { minzoom: zoomMeta.min, maxzoom: zoomMeta.max }
+          : {})
+      });
+    }
 
     this.#registeredId = id;
     extent.registerChildLayer(id);
@@ -1039,6 +1063,32 @@ export class MapLink extends HTMLElement {
     // visible template on an extent should flip it (and its owning
     // layer) back to disabled without waiting for the next `moveend`.
     extent?.validateDisabled();
+  }
+
+  /**
+   * Inspect the `<map-input>`s named in `cornerMap` and return
+   * whichever CS (`'pcrs'` or `'gcrs'`) those inputs declare via
+   * `units`. `units="tilematrix"` is treated as PCRS to match MapML.js's
+   * `TemplatedTileLayer._setUpTileTemplateVars`, which stores
+   * tilematrix-labelled easting/northing inputs into the PCRS bucket.
+   *
+   * When corner inputs mix units — e.g. two `pcrs` and two `gcrs` in
+   * the same tref — we fall back to `pcrs`. That case is an authoring
+   * bug (WMS GetMap can only take one CS per request), but silently
+   * picking one avoids a runtime crash; the resulting requests will
+   * miss the map obviously enough that the author will notice.
+   */
+  #wmsTileUnits(
+    cornerMap: Record<string, 'west' | 'south' | 'east' | 'north'>,
+    extent: MapExtent
+  ): 'pcrs' | 'gcrs' {
+    const inputs = extent.getInputs();
+    const inputByName = new Map(inputs.map((i) => [i.name, i]));
+    for (const name of Object.keys(cornerMap)) {
+      const input = inputByName.get(name);
+      if (input?.units === 'gcrs') return 'gcrs';
+    }
+    return 'pcrs';
   }
 
   /**

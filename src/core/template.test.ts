@@ -108,6 +108,111 @@ describe('evaluateTileTemplate', () => {
       expect(result.reason).toMatch(/no `\{name\}` variables/i);
     }
   });
+
+  it('recognises the WMS bbox-per-tile shape (PCRS corners)', () => {
+    const inputs: MapInputDef[] = [
+      { name: 'z', type: 'zoom', min: 0, max: 18 },
+      {
+        name: 'txmin',
+        type: 'location',
+        axis: 'easting',
+        units: 'tilematrix',
+        position: 'top-left'
+      },
+      {
+        name: 'tymin',
+        type: 'location',
+        axis: 'northing',
+        units: 'tilematrix',
+        position: 'bottom-left'
+      },
+      {
+        name: 'txmax',
+        type: 'location',
+        axis: 'easting',
+        units: 'tilematrix',
+        position: 'top-right'
+      },
+      {
+        name: 'tymax',
+        type: 'location',
+        axis: 'northing',
+        units: 'tilematrix',
+        position: 'top-left'
+      }
+    ];
+    const result = evaluateTileTemplate(
+      'https://wms.example/wms?BBOX={txmin},{tymin},{txmax},{tymax}',
+      inputs,
+      OSMTILE
+    );
+    expect(result.kind).toBe('wms-tile');
+    if (result.kind === 'wms-tile') {
+      expect(result.templateUrl).toBe(
+        'https://wms.example/wms?BBOX={txmin},{tymin},{txmax},{tymax}'
+      );
+      expect(result.cornerMap).toEqual({
+        txmin: 'west',
+        tymin: 'south',
+        txmax: 'east',
+        tymax: 'north'
+      });
+    }
+  });
+
+  it('substitutes zoom/static tokens but keeps corner tokens for the WMS shape', () => {
+    const inputs: MapInputDef[] = [
+      { name: 'z', type: 'zoom', min: 0, max: 18 },
+      { name: 'fmt', type: 'hidden', value: 'image/png' },
+      {
+        name: 'w',
+        type: 'location',
+        axis: 'longitude',
+        units: 'gcrs',
+        position: 'top-left'
+      },
+      {
+        name: 'e',
+        type: 'location',
+        axis: 'longitude',
+        units: 'gcrs',
+        position: 'top-right'
+      },
+      {
+        name: 'n',
+        type: 'location',
+        axis: 'latitude',
+        units: 'gcrs',
+        position: 'top-left'
+      },
+      {
+        name: 's',
+        type: 'location',
+        axis: 'latitude',
+        units: 'gcrs',
+        position: 'bottom-left'
+      }
+    ];
+    const result = evaluateTileTemplate(
+      'https://wms.example/wms?FORMAT={fmt}&ZOOM={z}&BBOX={w},{s},{e},{n}',
+      inputs,
+      OSMTILE
+    );
+    expect(result.kind).toBe('wms-tile');
+    if (result.kind === 'wms-tile') {
+      // {z} is left alone (MapLibre substitutes it in the outer
+      // `mapmlwmstile://…/{z}/{x}/{y}` wrapper); {fmt} is baked in.
+      expect(result.templateUrl).toBe(
+        'https://wms.example/wms?FORMAT=image/png&ZOOM={z}&BBOX={w},{s},{e},{n}'
+      );
+      expect(result.cornerMap).toEqual({
+        w: 'west',
+        s: 'south',
+        e: 'east',
+        n: 'north'
+      });
+    }
+  });
 });
 
 describe('evaluateImageTemplate', () => {

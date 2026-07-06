@@ -23,8 +23,35 @@ export interface MapInputDef {
   value?: string;
 }
 
+/**
+ * Which viewport-corner coordinate a per-tile bbox input resolves to.
+ * MapML.js's `TemplatedTileLayer._tileMatrixToPCRSPosition` produces
+ * the same four PCRS readings from the tile's (col, row, zoom) — the
+ * cornerMap tells the renderer's `mapmlwmstile://` protocol handler
+ * which of the four each `{token}` in the stored template URL wants.
+ */
+export type TileCorner = 'west' | 'south' | 'east' | 'north';
+
 export type TemplateEvaluationResult =
   | { kind: 'maplibre-tile'; url: string }
+  | {
+      /**
+       * WMS-GetMap-per-tile shape. The tref references four viewport-corner
+       * inputs (`<map-input type="location" units="tilematrix|pcrs"
+       * axis="easting|northing|longitude|latitude" position="…">`) that
+       * need to be resolved to the *tile's* PCRS bbox at request time,
+       * not the viewport's. `templateUrl` is the tref with every other
+       * variable (zoom, width, height, static `value`, `<map-select>`)
+       * already substituted; only the four corner tokens remain. The
+       * renderer wraps this template behind a `mapmlwmstile://` protocol
+       * handler that computes the tile bbox from MapLibre's z/x/y and
+       * substitutes the corner tokens per request. `cornerMap` records
+       * which corner each remaining token resolves to.
+       */
+      kind: 'wms-tile';
+      templateUrl: string;
+      cornerMap: Record<string, TileCorner>;
+    }
   | { kind: 'error'; reason: string };
 
 /**
@@ -163,14 +190,27 @@ export function trefTokens(tref: string): string[] {
 
 /**
  * Evaluate a `<map-link rel="tile">` tref against the `<map-input>` declarations
- * in its owning `<map-extent>`, producing a URL template that MapLibre can
- * interpolate natively (i.e. containing `{x}`, `{y}`, `{z}` after rewriting
- * the author-chosen variable names).
+ * in its owning `<map-extent>`.
  *
- * v1 supports only the OSMTILE / Web Mercator tile pyramid with `units="tilematrix"`
- * column/row inputs and a `type="zoom"` input. All other axis/unit combinations
- * are reported as errors so the caller can warn and skip rather than render
- * an incorrect layer.
+ * Two shapes are recognised:
+ *
+ * 1. **Tile-index tref** — `{z}` / `{col}` / `{row}` template variables backed
+ *    by `<map-input type="zoom">` + `<map-input type="location" units="tilematrix"
+ *    axis="column|row">`. Rewritten to MapLibre-native `{x}`/`{y}`/`{z}` and
+ *    returned as `kind: 'maplibre-tile'` so the caller can feed it straight
+ *    into a raster tile source.
+ * 2. **Bbox tref (WMS-GetMap-per-tile)** — four `<map-input type="location"
+ *    units="tilematrix|pcrs|gcrs" axis="easting|northing|longitude|latitude"
+ *    position="top-*|bottom-*|*-left|*-right">` inputs that describe the
+ *    tile's four PCRS/GCRS corners. Every other referenced input (zoom,
+ *    width, height, static `value`, `<map-select>`) is substituted eagerly;
+ *    only the four corner tokens survive in the returned `templateUrl`.
+ *    The caller wraps the result behind a `mapmlwmstile://` protocol handler
+ *    that performs the per-tile bbox substitution on the fly.
+ *
+ * v1 supports only the OSMTILE / Web Mercator tile pyramid. All other
+ * axis/unit combinations are reported as errors so the caller can warn
+ * and skip rather than render an incorrect layer.
  */
 export function evaluateTileTemplate(
   tref: string,
@@ -192,8 +232,25 @@ export function evaluateTileTemplate(
     return { kind: 'error', reason: 'tref contains no `{name}` variables.' };
   }
 
-  let url = tref;
+  // First pass: classify each token so we know whether this is a pure
+  // tile-index tref (all tokens are z/x/y or static) or a bbox tref
+  // (at least one token is a tile-corner input).
+  interface Classified {
+    token: string;
+    input: MapInputDef;
+    kind: 'maplibre' | 'corner' | 'static';
+    /** For 'maplibre': the `{x}`/`{y}`/`{z}` token. */
+    maplibreToken?: string;
+    /** For 'corner': which of the four cardinal edges the tile input represents. */
+    corner?: TileCorner;
+    /** For 'static': the substituted string. */
+    value?: string;
+  }
+  const classified: Classified[] = [];
+  const seenTokens = new Set<string>();
   for (const token of tokens) {
+    if (seenTokens.has(token)) continue;
+    seenTokens.add(token);
     const input = inputByName.get(token);
     if (!input) {
       return {
@@ -201,18 +258,102 @@ export function evaluateTileTemplate(
         reason: `tref references {${token}} but no <map-input name="${token}"> was found in the enclosing <map-extent>.`
       };
     }
-    const replacement = maplibreTokenFor(input);
-    if (replacement === null) {
-      return {
-        kind: 'error',
-        reason: describeUnsupportedInput(input)
-      };
+    const mlt = maplibreTokenFor(input);
+    if (mlt !== null) {
+      classified.push({ token, input, kind: 'maplibre', maplibreToken: mlt });
+      continue;
     }
-    // Replace this specific token (all occurrences of {token}).
-    url = url.split(`{${token}}`).join(replacement);
+    const corner = tileCornerRole(input);
+    if (corner !== null) {
+      classified.push({ token, input, kind: 'corner', corner });
+      continue;
+    }
+    if (input.value !== undefined) {
+      classified.push({ token, input, kind: 'static', value: input.value });
+      continue;
+    }
+    return {
+      kind: 'error',
+      reason: describeUnsupportedInput(input)
+    };
   }
 
-  return { kind: 'maplibre-tile', url };
+  const hasCorner = classified.some((c) => c.kind === 'corner');
+
+  // Pure tile-index path: no bbox tokens, everything is MapLibre-native
+  // or a static author-supplied value. Emit the substituted URL as before.
+  if (!hasCorner) {
+    let url = tref;
+    for (const c of classified) {
+      const replacement = c.kind === 'maplibre' ? c.maplibreToken! : c.value!;
+      url = url.split(`{${c.token}}`).join(replacement);
+    }
+    return { kind: 'maplibre-tile', url };
+  }
+
+  // Bbox tile path: substitute everything except the corner tokens.
+  // Corner tokens survive into `templateUrl`; the renderer's
+  // `mapmlwmstile://` protocol handler resolves them per tile from
+  // MapLibre's z/x/y.
+  let templateUrl = tref;
+  const cornerMap: Record<string, TileCorner> = {};
+  for (const c of classified) {
+    if (c.kind === 'corner') {
+      cornerMap[c.token] = c.corner!;
+      continue;
+    }
+    // 'maplibre' tokens *would* be substituted by MapLibre if we let
+    // them through, but the whole URL is going to be rewritten to a
+    // `mapmlwmstile://` scheme (which MapLibre still template-expands
+    // for `{z}`/`{x}`/`{y}`). We can therefore leave the MapLibre tokens
+    // in place — the protocol handler will see the concrete `z`/`x`/`y`
+    // via the incoming URL path. Substitute non-zoom author-named
+    // tokens (e.g. `{level}` → `{z}`) so the outer URL still template-
+    // expands correctly.
+    const replacement = c.kind === 'maplibre' ? c.maplibreToken! : c.value!;
+    templateUrl = templateUrl.split(`{${c.token}}`).join(replacement);
+  }
+
+  return { kind: 'wms-tile', templateUrl, cornerMap };
+}
+
+/**
+ * Classify a `<map-input>` as one of the four tile-corner readings
+ * (`west` / `east` / `north` / `south`) when its `axis` + `position`
+ * describe a corner of a tile's PCRS bbox. Returns `null` when the
+ * shape isn't a bbox-corner input.
+ *
+ * MapML.js's `TemplatedTileLayer._setUpTileTemplateVars` accepts
+ * `units="tilematrix"` for these inputs (the min/max attributes are
+ * still PCRS meters, per the switch statement that stores them into
+ * `east.min/max` / `north.min/max`). We additionally accept
+ * `units="pcrs"` / `units="gcrs"` since a WMS server that accepts
+ * `CRS=EPSG:3857` receives PCRS meters and a `CRS=EPSG:4326` server
+ * receives GCRS degrees — the units label on the input picks which
+ * of the two the renderer substitutes at request time.
+ */
+function tileCornerRole(input: MapInputDef): TileCorner | null {
+  if (input.type !== 'location') return null;
+  if (
+    input.units !== 'tilematrix' &&
+    input.units !== 'pcrs' &&
+    input.units !== 'gcrs'
+  ) {
+    return null;
+  }
+  const axis = input.axis;
+  const position = input.position ?? '';
+  if (axis === 'easting' || axis === 'longitude') {
+    if (/-left/i.test(position)) return 'west';
+    if (/-right/i.test(position)) return 'east';
+    return null;
+  }
+  if (axis === 'northing' || axis === 'latitude') {
+    if (/^top-/i.test(position)) return 'north';
+    if (/^bottom-/i.test(position)) return 'south';
+    return null;
+  }
+  return null;
 }
 
 /**
@@ -368,11 +509,12 @@ function describeUnsupportedInput(input: MapInputDef): string {
     `name="${input.name}"`,
     `type="${input.type}"`,
     input.axis ? `axis="${input.axis}"` : null,
-    input.units ? `units="${input.units}"` : null
+    input.units ? `units="${input.units}"` : null,
+    input.position ? `position="${input.position}"` : null
   ]
     .filter(Boolean)
     .join(' ');
-  return `<map-input ${attrs}> is not yet supported. v1 of the MapLibre renderer only handles type="zoom" and type="location" with axis="column|row" units="tilematrix".`;
+  return `<map-input ${attrs}> is not yet supported by rel="tile". Supported shapes are type="zoom", type="location" axis="column|row" units="tilematrix" (tile-index tref), or type="location" axis="easting|northing|longitude|latitude" units="tilematrix|pcrs|gcrs" position="top-left|top-right|bottom-left|bottom-right" (WMS bbox-per-tile tref). Static \`value\` inputs are also passed through.`;
 }
 
 function describeUnsupportedImageInput(input: MapInputDef): string {
