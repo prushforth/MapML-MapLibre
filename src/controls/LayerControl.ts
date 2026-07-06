@@ -117,6 +117,22 @@ export class LayerControl implements IControl {
     const container = this.#container;
     if (!list || !container) return;
 
+    // Preserve keyboard focus across the rebuild. `replaceChildren()`
+    // detaches every fieldset, which unfocuses any focused descendant
+    // (browsers move focus to `<body>` when the focused element is
+    // removed from live DOM). But cached-DOM sub-parts survive the
+    // detach: `MapSelect` reuses the same `<details>`/`<select>`
+    // across rebuilds, so we can re-focus the exact same node after
+    // the new fieldsets have gone up. Matches MapML.js's parity for
+    // the `<select>` "keep focus during interactive redraws" idiom
+    // \u2014 without this the `<select>` loses focus on every value
+    // change (which cascades a full layer-control rebuild via
+    // `unregisterChildLayer` / `registerChildLayer`).
+    const root = list.getRootNode() as ShadowRoot | Document;
+    const focusedBefore = list.contains(root.activeElement)
+      ? (root.activeElement as HTMLElement)
+      : null;
+
     list.replaceChildren();
     const layers = this.#viewer.layers;
     // Skip `<map-layer hidden>`: per the MapML spec, `hidden` hides
@@ -139,6 +155,16 @@ export class LayerControl implements IControl {
       overlays.appendChild(this.#renderItem(layer));
     }
     list.appendChild(overlays);
+
+    // Refocus the previously-focused control if it survived the
+    // rebuild. `list.contains(focusedBefore)` after the appendChild
+    // confirms the exact same node was moved back into the fresh
+    // fieldset (via cached DOM like MapSelect's `<details>`); if the
+    // node isn't in the new subtree the control was rebuilt from
+    // scratch and there's no meaningful restore target.
+    if (focusedBefore !== null && list.contains(focusedBefore)) {
+      focusedBefore.focus({ preventScroll: true });
+    }
   }
 
   #renderItem(layer: MapLayer): HTMLElement {

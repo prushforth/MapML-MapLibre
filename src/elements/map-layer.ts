@@ -20,6 +20,7 @@ import {
 import { shadowCrossingClosestByTag, type ContentRoot } from '../core/shadow';
 import { MapExtent } from './map-extent';
 import { MapFeature } from './map-feature';
+import { MapLink } from './map-link';
 import { MapTitle } from './map-title';
 import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
@@ -58,6 +59,13 @@ export class MapLayer extends HTMLElement {
   /** Child ids registered without going through a `<map-extent>` (rare; legacy path). */
   #directChildIds = new Set<string>();
   #opacity = 1;
+  /**
+   * Whether the layer-control settings drawer is expanded. Persisted
+   * on the element so a mid-interaction rebuild (e.g. `<map-select>`
+   * change firing `notifyLayersChanged`) doesn't slam the drawer
+   * shut. Same rationale as `MapExtent.#settingsExpanded`.
+   */
+  #settingsExpanded = false;
   /**
    * Cached at connect-time. Once `disconnectedCallback` runs the element
    * is already detached from the DOM, so `this.closest('mapml-viewer')`
@@ -464,58 +472,99 @@ export class MapLayer extends HTMLElement {
     // *first* GeoJSON feature the element emits — stable across
     // rebuilds because we walk children in DOM order.
     const focusItems: FeatureFocusItem[] = [];
+    /**
+     * Fold one `<map-feature>` into the accumulating arrays. Extracted
+     * so the direct-children walk and the deeper walk into
+     * `<map-link rel="features">` subtrees share the same shape.
+     */
+    const consumeFeature = (child: MapFeature): void => {
+      const emitted = child.toGeoJsonFeatures();
+      if (emitted.length === 0) return;
+      const firstId = features.length;
+      features.push(...emitted);
+      const props = emitted[0]!.properties ?? {};
+      const centerLng = props.centerLng;
+      const centerLat = props.centerLat;
+      // No centroid → no meaningful proxy anchor; skip. Only
+      // happens for a `<map-feature>` with an empty
+      // `<map-geometry>`, which also wouldn't render.
+      if (
+        typeof centerLng !== 'number' ||
+        typeof centerLat !== 'number' ||
+        !Number.isFinite(centerLng) ||
+        !Number.isFinite(centerLat)
+      ) {
+        return;
+      }
+      // GCRS bounding box for the focus-ring overlay. Falls back
+      // to a degenerate box at the centroid when `.extent` is
+      // unavailable (rare — MapFeature.extent is derivable
+      // whenever `pcrsBounds` is, which we just proved above).
+      // MapmlExtent's `topLeft.gcrs` is (west, north);
+      // `bottomRight.gcrs` is (east, south).
+      const ext = child.extent;
+      const bboxWest = ext?.topLeft.gcrs.horizontal ?? centerLng;
+      const bboxNorth = ext?.topLeft.gcrs.vertical ?? centerLat;
+      const bboxEast = ext?.bottomRight.gcrs.horizontal ?? centerLng;
+      const bboxSouth = ext?.bottomRight.gcrs.vertical ?? centerLat;
+      focusItems.push({
+        sourceId: '', // filled in below once the id is known
+        featureId: firstId,
+        featureEl: child,
+        caption: typeof props.caption === 'string' ? props.caption : '',
+        hasPopup: typeof props.propertiesHtml === 'string' && props.propertiesHtml !== '',
+        centerLng,
+        centerLat,
+        bboxWest,
+        bboxSouth,
+        bboxEast,
+        bboxNorth,
+        zoom: typeof props.zoom === 'number' ? props.zoom : 0,
+        min: typeof props.min === 'number' ? props.min : 0,
+        max: typeof props.max === 'number' ? props.max : Number.POSITIVE_INFINITY,
+        properties: { ...props }
+      });
+    };
     // Walk direct children in DOM order so downstream event handlers
     // (once popups land) can rely on painter order matching source
     // order. `contentRoot` handles both the inline (light DOM) and
     // remote (Slice B: shadow root) cases uniformly.
+    //
+    // Also dive one level into `<map-extent> > <map-link rel="features">`
+    // to pick up features that a templated link has grafted into its
+    // shadow root (remote MapML fragments) or that an author has
+    // authored directly as `<map-link>` light-DOM children (inline
+    // MapML fragments). Both paths route their `<map-feature>` set
+    // into this layer's aggregated GeoJSON source \u2014 features anywhere
+    // under one `<map-layer>` share a single MapLibre source, matching
+    // MapML.js's `MapFeatureLayer` model.
     for (const child of this.contentRoot.children) {
       if (child instanceof MapFeature) {
-        const emitted = child.toGeoJsonFeatures();
-        if (emitted.length === 0) continue;
-        const firstId = features.length;
-        features.push(...emitted);
-        const props = emitted[0]!.properties ?? {};
-        const centerLng = props.centerLng;
-        const centerLat = props.centerLat;
-        // No centroid → no meaningful proxy anchor; skip. Only
-        // happens for a `<map-feature>` with an empty
-        // `<map-geometry>`, which also wouldn't render.
-        if (
-          typeof centerLng !== 'number' ||
-          typeof centerLat !== 'number' ||
-          !Number.isFinite(centerLng) ||
-          !Number.isFinite(centerLat)
-        ) {
-          continue;
+        consumeFeature(child);
+      } else if (child instanceof MapExtent) {
+        // Skip features under an unchecked / disabled extent so the
+        // aggregated source respects the extent-level visibility
+        // toggle. `<map-link rel="features">` doesn't register a
+        // renderer-layer id, so the normal `refreshVisibility` fan-
+        // out from `MapExtent.attributeChangedCallback('checked')`
+        // doesn't reach it \u2014 filtering here is the single choke-
+        // point for both inline and remote features modes.
+        //
+        // Filter on extent-level state only (`checked` + `disabled`),
+        // NOT on the full `renders` cascade: layer-level `checked`
+        // is honoured via composite-source visibility fan-out
+        // downstream, so unchecking the whole `<map-layer>` hides
+        // its sub-layers rather than tearing down the composite \u2014
+        // matches the direct-under-layer `<map-feature>` model.
+        if (!child.checked || child.disabled) continue;
+        for (const grand of child.children) {
+          if (grand instanceof MapLink && grand.rel === 'features') {
+            const linkRoot: ParentNode = grand.shadowRoot ?? grand;
+            for (const inner of linkRoot.children) {
+              if (inner instanceof MapFeature) consumeFeature(inner);
+            }
+          }
         }
-        // GCRS bounding box for the focus-ring overlay. Falls back
-        // to a degenerate box at the centroid when `.extent` is
-        // unavailable (rare — MapFeature.extent is derivable
-        // whenever `pcrsBounds` is, which we just proved above).
-        // MapmlExtent's `topLeft.gcrs` is (west, north);
-        // `bottomRight.gcrs` is (east, south).
-        const ext = child.extent;
-        const bboxWest = ext?.topLeft.gcrs.horizontal ?? centerLng;
-        const bboxNorth = ext?.topLeft.gcrs.vertical ?? centerLat;
-        const bboxEast = ext?.bottomRight.gcrs.horizontal ?? centerLng;
-        const bboxSouth = ext?.bottomRight.gcrs.vertical ?? centerLat;
-        focusItems.push({
-          sourceId: '', // filled in below once the id is known
-          featureId: firstId,
-          featureEl: child,
-          caption: typeof props.caption === 'string' ? props.caption : '',
-          hasPopup: typeof props.propertiesHtml === 'string' && props.propertiesHtml !== '',
-          centerLng,
-          centerLat,
-          bboxWest,
-          bboxSouth,
-          bboxEast,
-          bboxNorth,
-          zoom: typeof props.zoom === 'number' ? props.zoom : 0,
-          min: typeof props.min === 'number' ? props.min : 0,
-          max: typeof props.max === 'number' ? props.max : Number.POSITIVE_INFINITY,
-          properties: { ...props }
-        });
       }
     }
     // Assign a stable, monotonically-increasing numeric `id` to every
@@ -867,7 +916,7 @@ export class MapLayer extends HTMLElement {
 
     const settings = document.createElement('div');
     settings.className = 'mapml-layer-item-settings';
-    settings.hidden = true;
+    settings.hidden = !this.#settingsExpanded;
     fieldset.appendChild(settings);
 
     // Toggle: checkbox + name
@@ -913,7 +962,7 @@ export class MapLayer extends HTMLElement {
     settingsBtn.type = 'button';
     settingsBtn.className = 'mapml-layer-item-settings-control mapml-button';
     settingsBtn.title = locale.lmLayerSettings;
-    settingsBtn.setAttribute('aria-expanded', 'false');
+    settingsBtn.setAttribute('aria-expanded', String(this.#settingsExpanded));
     const settingsIconHost = document.createElement('span');
     settingsIconHost.className = 'mapml-button-icon';
     settingsIconHost.setAttribute('aria-hidden', 'true');
@@ -922,6 +971,7 @@ export class MapLayer extends HTMLElement {
     settingsBtn.addEventListener('click', () => {
       const willOpen = settings.hidden;
       settings.hidden = !willOpen;
+      this.#settingsExpanded = willOpen;
       settingsBtn.setAttribute('aria-expanded', String(willOpen));
     });
     controls.appendChild(settingsBtn);

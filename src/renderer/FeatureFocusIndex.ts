@@ -83,6 +83,21 @@ export type OpenFeaturePopupHandler = (
 ) => void;
 
 /**
+ * Callback fired when a focus proxy gains focus (with a non-null
+ * `item`) or when focus leaves the container entirely (with `null`).
+ * Lets the renderer show the same `<map-featurecaption>` tooltip on
+ * keyboard focus that it shows on mouse hover — screen-reader users
+ * hear the caption via `aria-label`, but sighted keyboard users need
+ * the visible label too. Mirrors MapML.js's `_showTooltip` behaviour,
+ * where an SVG `<g>` gaining focus triggers Leaflet's `bindTooltip`
+ * to open the same overlay a hover would.
+ */
+export type FocusCaptionHandler = (
+  item: FeatureFocusItem | null,
+  lngLat: LngLat | null
+) => void;
+
+/**
  * FeatureIndex-style keyboard-focus index for `<map-feature>`s, adapted
  * for a canvas-drawn map.
  *
@@ -136,6 +151,14 @@ export class FeatureFocusIndex {
   #map: MapLibreMap;
   #locale: Locale;
   #openPopup: OpenFeaturePopupHandler;
+  /**
+   * Renderer-supplied callback for the on-focus caption tooltip.
+   * Fires with the focused item (and its centroid `LngLat`) on
+   * `focusin`; fires with `(null, null)` on container-wide
+   * `focusout` so the renderer can retract its shared tooltip
+   * popup. See {@link FocusCaptionHandler}.
+   */
+  #onFocusCaption: FocusCaptionHandler;
   /** Host container appended between canvas + controls. */
   #container: HTMLDivElement;
   /**
@@ -169,11 +192,13 @@ export class FeatureFocusIndex {
   constructor(
     map: MapLibreMap,
     locale: Locale,
-    openPopup: OpenFeaturePopupHandler
+    openPopup: OpenFeaturePopupHandler,
+    onFocusCaption: FocusCaptionHandler = () => {}
   ) {
     this.#map = map;
     this.#locale = locale;
     this.#openPopup = openPopup;
+    this.#onFocusCaption = onFocusCaption;
 
     // Anchor the proxy container between the canvas and the control
     // container so the natural tab order is canvas → proxies →
@@ -448,6 +473,22 @@ export class FeatureFocusIndex {
     const idx = this.#sorted.findIndex((entry) => entry.proxy === target);
     if (idx >= 0) this.#setCurrent(idx);
     this.#reflowFocusRing();
+    // Fire the caption-tooltip callback with the focused item at its
+    // centroid so the renderer opens its shared `<map-featurecaption>`
+    // popup. Renderer-side suppresses the tooltip when the content
+    // popup is open (same suppression as hover). No-op when the
+    // feature has no caption \u2014 the renderer treats empty-string
+    // captions as "nothing to show" and skips the popup update.
+    if (idx >= 0) {
+      const entry = this.#sorted[idx]!;
+      // Build a MapLibre `LngLat` at the feature's centroid so the
+      // renderer can hand it straight to `setLngLat`.
+      const center = new (this.#map.getCenter().constructor as typeof LngLat)(
+        entry.item.centerLng,
+        entry.item.centerLat
+      );
+      this.#onFocusCaption(entry.item, center);
+    }
   };
 
   #onFocusOut = (e: FocusEvent): void => {
@@ -460,6 +501,8 @@ export class FeatureFocusIndex {
     const next = e.relatedTarget;
     if (next instanceof Node && this.#container.contains(next)) return;
     this.#focusRing.style.display = 'none';
+    // Container fully lost focus \u2014 retract the caption tooltip.
+    this.#onFocusCaption(null, null);
   };
 
   /**

@@ -16,7 +16,9 @@ import { isMapmlProjection, type MapmlProjection } from '../core/projection';
 import { shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
 import type { MapInput } from './map-input';
 import { MapLayer, type LayerExtent } from './map-layer';
+import { MapLink } from './map-link';
 import type { MapMeta } from './map-meta';
+import { MapSelect } from './map-select';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import { installDragToReorder } from '../controls/layerControlDrag';
@@ -49,6 +51,18 @@ export class MapExtent extends HTMLElement {
 
   #childLayerIds = new Set<string>();
   #opacity = 1;
+  /**
+   * Whether the layer-control settings drawer (the fieldset's
+   * `<div class="mapml-layer-item-settings">`) is expanded. Persisted
+   * on the element itself so it survives `LayerControl` rebuilds \u2014
+   * without which a rebuild triggered mid-interaction (e.g. a
+   * `<map-select>` change firing `unregisterChildLayer` +
+   * `registerChildLayer`) would slam the drawer shut and hide the
+   * control the user is still interacting with. MapML.js keeps the
+   * `<details open>` state around the same way \u2014 the DOM node
+   * carrying the state is the source of truth.
+   */
+  #settingsExpanded = false;
   /** Cached at connect-time; see the equivalent field on `MapLayer`. */
   #owningViewer: MapmlViewer | null = null;
   #owningLayer: MapLayer | null = null;
@@ -179,12 +193,23 @@ export class MapExtent extends HTMLElement {
     return layerOn && this.checked;
   }
 
-  /** Snapshot of all direct `<map-input>` children as plain definitions. */
+  /**
+   * Snapshot of all direct `<map-input>` + `<map-select>` children as
+   * plain definitions. `<map-select>`s are synthesised as `type:
+   * "hidden"` inputs whose `value` is the current selection \u2014 the
+   * template engine's existing fallback branch (`imageValueFor` /
+   * `queryValueFor`) then substitutes them without special-casing.
+   * Matches MapML.js's `_setUpTemplateVars` behaviour, which likewise
+   * treats a `<map-select>` as an input whose `value` is `htmlselect.value`.
+   */
   getInputs(): MapInputDef[] {
     const inputs: MapInputDef[] = [];
     for (const child of this.children) {
-      if (child.tagName.toLowerCase() === 'map-input') {
+      const tag = child.tagName.toLowerCase();
+      if (tag === 'map-input') {
         inputs.push((child as MapInput).toDefinition());
+      } else if (tag === 'map-select' && child instanceof MapSelect) {
+        inputs.push(child.toDefinition());
       }
     }
     return inputs;
@@ -338,6 +363,33 @@ export class MapExtent extends HTMLElement {
   }
 
   /**
+   * Teardown + re-apply every direct-child `<map-link>` so a
+   * `<map-select>` change (or any other extent-level input mutation)
+   * flows through as a fresh template resolution. Each link's
+   * {@link MapLink.refresh} unregisters its MapLibre source /
+   * listeners and re-fires `#apply()`, which reads the current
+   * {@link getInputs} \u2014 including the up-to-date
+   * `<map-select>.value` \u2014 to build the new URL.
+   *
+   * Mirrors MapML.js's `_extentLayer.redraw()` seam that
+   * `<map-select>`'s change handler kicks in `map-select.js`.
+   */
+  refreshLinks(): void {
+    for (const child of this.children) {
+      if (child instanceof MapLink) {
+        child.refresh();
+      }
+    }
+    // Inline features under `<map-link rel="features">` don't fetch,
+    // but their light-DOM `<map-feature>` set may reference the
+    // select value indirectly (e.g. via author-supplied styles \u2014
+    // future work). Rebuilding the parent layer's aggregated GeoJSON
+    // source is a cheap microtask-coalesced no-op when nothing
+    // changed, so it's safe to trigger unconditionally.
+    this.parentLayer?.notifyFeaturesChanged();
+  }
+
+  /**
    * Pan + zoom the viewer to this extent. Reads
    * {@link MapExtent.extent} and drives MapLibre's `fitBounds`
    * using the envelope's `topLeft.gcrs` / `bottomRight.gcrs` corners,
@@ -437,6 +489,28 @@ export class MapExtent extends HTMLElement {
   ): void {
     if (name === 'checked') {
       this.refreshVisibility();
+      // `<map-link rel="features">` doesn't register a renderer-layer
+      // id, so the composite feature-source needs an out-of-band poke
+      // to pick up (or drop) the features under this extent. The
+      // walker in `MapLayer.#rebuildFeatures` filters by
+      // `extent.renders`, so this notify covers both toggle
+      // directions.
+      this.parentLayer?.notifyFeaturesChanged();
+      // Remote-mode `rel="features"` links additionally need a fresh
+      // fetch when re-checked \u2014 their moveend listener bails while
+      // unchecked, so the cached graft (if any) may be stale for the
+      // current viewport.
+      if (this.renders) {
+        for (const child of this.children) {
+          if (
+            child instanceof MapLink &&
+            child.rel === 'features' &&
+            child.hasAttribute('tref')
+          ) {
+            child.refreshFeatures();
+          }
+        }
+      }
       // Don't notify the layer control; the extent checkbox in the
       // settings panel is already in the right state from the click.
       // See the equivalent comment in MapLayer.attributeChangedCallback.
@@ -591,7 +665,7 @@ export class MapExtent extends HTMLElement {
 
     const settings = document.createElement('div');
     settings.className = 'mapml-layer-item-settings';
-    settings.hidden = true;
+    settings.hidden = !this.#settingsExpanded;
     fieldset.appendChild(settings);
 
     // Toggle (checkbox + name)
@@ -637,7 +711,7 @@ export class MapExtent extends HTMLElement {
     settingsBtn.type = 'button';
     settingsBtn.className = 'mapml-layer-item-settings-control mapml-button';
     settingsBtn.title = locale.lmExtentSettings;
-    settingsBtn.setAttribute('aria-expanded', 'false');
+    settingsBtn.setAttribute('aria-expanded', String(this.#settingsExpanded));
     const settingsIconHost = document.createElement('span');
     settingsIconHost.className = 'mapml-button-icon';
     settingsIconHost.setAttribute('aria-hidden', 'true');
@@ -646,6 +720,7 @@ export class MapExtent extends HTMLElement {
     settingsBtn.addEventListener('click', () => {
       const willOpen = settings.hidden;
       settings.hidden = !willOpen;
+      this.#settingsExpanded = willOpen;
       settingsBtn.setAttribute('aria-expanded', String(willOpen));
     });
     controls.appendChild(settingsBtn);
@@ -672,6 +747,19 @@ export class MapExtent extends HTMLElement {
       this.setOpacity(Number(opacitySlider.value));
     });
     opacityDetails.appendChild(opacitySlider);
+
+    // `<map-select>` children: each one contributes a
+    // `<details><summary><label>name</label></summary><select>\u2026</select></details>`
+    // block to the extent's settings drawer. Ports MapML.js's
+    // `createLayerControlForExtent.js` `frag.appendChild(mapSelects[i].selectdetails)`.
+    // The `<details>` element is cached on the `<map-select>` itself,
+    // so successive layer-control rebuilds re-attach the same live
+    // `<select>` and the current selection persists across rebuilds.
+    for (const child of this.children) {
+      if (child instanceof MapSelect) {
+        settings.appendChild(child.getLayerControlDetails());
+      }
+    }
 
     // Reflect the current `disabled` state onto the freshly-built
     // fieldset. Matches MapML.js's `toggleLayerControlDisabled`:

@@ -1,0 +1,438 @@
+import { expect, test, type Page, type Request, type Route } from '@playwright/test';
+
+/**
+ * `<map-link rel="features">` pipeline tests — the MapLibre-native
+ * counterpart to MapML.js's
+ * `test/e2e/layers/templatedFeatures.test.js` (which targets Leaflet
+ * + CBMTILE).
+ *
+ * v1 exercises the port's two operational modes:
+ *
+ *   - **Inline** (`rel="features"` with no `tref`): light-DOM
+ *     `<map-feature>` children of the link are collected into the
+ *     enclosing `<map-layer>`'s aggregated GeoJSON source via the
+ *     rebuild walker's `<map-extent> > <map-link rel="features">`
+ *     dive.
+ *   - **Remote** (`rel="features"` with `tref`): every `moveend`
+ *     resolves the template against the current viewport, fetches
+ *     `text/mapml`, and grafts the response's `<map-feature>`
+ *     children into the link's own shadow root. Grafted features
+ *     register with the enclosing `<map-layer>` on connect and
+ *     feed the same aggregated source as the inline case.
+ *
+ * Fixture: [demo/link-features.html](../demo/link-features.html).
+ */
+
+const FIXTURE = '/demo/link-features.html';
+
+// Minimal MapML fragment we return from the fake remote host.
+// The three features are a Point, a LineString, and a Polygon, all
+// in GCRS at obviously-distinct GCRS coordinates so a source-data
+// snapshot can prove which fetch response landed.
+function buildMapmlFragment(zParam: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<mapml- xmlns="http://www.w3.org/1999/xhtml">
+  <map-head>
+    <map-title>Fake remote features (z=${zParam})</map-title>
+    <map-link rel="license" href="https://example.test/license" title="Fake License"/>
+  </map-head>
+  <map-body>
+    <map-feature id="remote-point">
+      <map-featurecaption>Remote point</map-featurecaption>
+      <map-geometry cs="gcrs">
+        <map-point>
+          <map-coordinates>-75 45</map-coordinates>
+        </map-point>
+      </map-geometry>
+    </map-feature>
+    <map-feature id="remote-line">
+      <map-featurecaption>Remote line</map-featurecaption>
+      <map-geometry cs="gcrs">
+        <map-linestring>
+          <map-coordinates>-76 44 -74 46</map-coordinates>
+        </map-linestring>
+      </map-geometry>
+    </map-feature>
+    <map-feature id="remote-polygon">
+      <map-featurecaption>Remote polygon</map-featurecaption>
+      <map-properties><h3>Remote polygon</h3></map-properties>
+      <map-geometry cs="gcrs">
+        <map-polygon>
+          <map-coordinates>-73 44 -73 45 -72 45 -72 44 -73 44</map-coordinates>
+        </map-polygon>
+      </map-geometry>
+    </map-feature>
+  </map-body>
+</mapml->`;
+}
+
+async function stubRemoteHost(page: Page): Promise<void> {
+  await page.route('**/features.example.test/**', (route: Route) => {
+    const url = new URL(route.request().url());
+    const z = url.searchParams.get('z') ?? '?';
+    route.fulfill({
+      status: 200,
+      contentType: 'text/mapml',
+      body: buildMapmlFragment(z)
+    });
+  });
+}
+
+async function waitForMapReady(page: Page): Promise<void> {
+  await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+  await page.evaluate(async () => {
+    const v = document.querySelector('mapml-viewer') as unknown as {
+      renderer: { map: { loaded(): boolean; once(e: string, cb: () => void): void } };
+    };
+    if (v.renderer.map.loaded()) return;
+    await new Promise<void>((resolve) => v.renderer.map.once('idle', resolve));
+  });
+}
+
+/**
+ * Snapshot the ordered list of feature-source ids MapLibre currently
+ * has (one per `<map-layer>` that emitted a rebuild). Used to assert
+ * that both inline and remote layers install their own aggregated
+ * source, and to key into the source's serialized data.
+ */
+async function featureSourceIds(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const v = document.querySelector('mapml-viewer') as unknown as {
+      renderer: { map: { getStyle(): { layers: Array<{ id: string }> } } };
+    };
+    const composites = new Set<string>();
+    for (const l of v.renderer.map.getStyle().layers) {
+      const m = /^(map-features-\d+):(fill|line|circle)$/.exec(l.id);
+      if (m) composites.add(m[1]!);
+    }
+    return [...composites].sort();
+  });
+}
+
+interface FeatureSnapshot {
+  id: string | number | undefined;
+  caption: string;
+  hasPropertiesHtml: boolean;
+}
+
+async function featuresFor(page: Page, sourceId: string): Promise<FeatureSnapshot[]> {
+  return page.evaluate((id: string) => {
+    const v = document.querySelector('mapml-viewer') as unknown as {
+      renderer: {
+        map: {
+          getSource(id: string): {
+            serialize(): {
+              data?: {
+                features?: Array<{
+                  id?: string | number;
+                  properties?: { caption?: unknown; propertiesHtml?: unknown };
+                }>;
+              };
+            };
+          };
+        };
+      };
+    };
+    const src = v.renderer.map.getSource(id);
+    const feats = src?.serialize()?.data?.features ?? [];
+    return feats.map((f) => ({
+      id: f.id,
+      caption: typeof f.properties?.caption === 'string' ? f.properties!.caption : '',
+      hasPropertiesHtml: typeof f.properties?.propertiesHtml === 'string' &&
+        (f.properties!.propertiesHtml as string).length > 0
+    }));
+  }, sourceId);
+}
+
+async function waitForFeatureCount(
+  page: Page,
+  sourceId: string,
+  count: number
+): Promise<void> {
+  await page.waitForFunction(
+    ({ id, expected }) => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer: {
+          map: {
+            getSource(id: string):
+              | { serialize(): { data?: { features?: unknown[] } } }
+              | undefined;
+          };
+        };
+      };
+      const src = v?.renderer?.map?.getSource?.(id);
+      const feats = src?.serialize?.()?.data?.features ?? [];
+      return feats.length === expected;
+    },
+    { id: sourceId, expected: count }
+  );
+}
+
+test.describe('<map-link rel="features">', () => {
+  test('inline mode: light-DOM <map-feature> children of the link render into the layer\'s aggregated source', async ({
+    page
+  }) => {
+    await stubRemoteHost(page);
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+
+    // Two feature sources should be installed: one per layer.
+    await expect
+      .poll(async () => (await featureSourceIds(page)).length)
+      .toBe(2);
+
+    const [inlineId, remoteId] = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer: { map: { getStyle(): { layers: Array<{ id: string }> } } };
+      };
+      const composites = new Set<string>();
+      for (const l of v.renderer.map.getStyle().layers) {
+        const m = /^(map-features-\d+):/.exec(l.id);
+        if (m) composites.add(m[1]!);
+      }
+      // Determine which composite id belongs to which layer by
+      // walking the `<map-layer>` DOM order (remote first, inline
+      // second in the fixture).
+      const layers = document.querySelectorAll('map-layer');
+      // Each layer emits one composite in DOM order via
+      // `nextFeatureLayerId`. Return the (inline, remote) pair by
+      // sorting.
+      const sorted = [...composites].sort();
+      void layers;
+      // Fixture order: lyr-remote first (id N), lyr-inline second (id N+1).
+      // But nextFeatureLayerId is monotonic per-first-emit — remote's
+      // rebuild fires after fetch resolves (async), while inline's
+      // fires from its light-DOM `<map-feature>`s' connect callback
+      // (sync-ish). So inline lands first. Assert both are present
+      // and let the per-source content check determine which is which.
+      return sorted;
+    });
+
+    // Look up which source contains "Inline A" — that's the inline
+    // layer's composite id.
+    const first = await featuresFor(page, inlineId!);
+    const second = await featuresFor(page, remoteId!);
+    const findCaption = (
+      snap: FeatureSnapshot[],
+      caption: string
+    ): boolean => snap.some((f) => f.caption === caption);
+
+    const inlineSnap = findCaption(first, 'Inline A') ? first : second;
+    const remoteSnap = inlineSnap === first ? second : first;
+
+    // Inline layer: exactly 2 features (Point + Polygon) with the
+    // authored captions.
+    expect(inlineSnap).toHaveLength(2);
+    const inlineCaps = inlineSnap.map((f) => f.caption).sort();
+    expect(inlineCaps).toEqual(['Inline A', 'Inline B']);
+
+    // The one with `<map-properties>` has propertiesHtml set.
+    expect(inlineSnap.find((f) => f.caption === 'Inline A')!.hasPropertiesHtml).toBe(true);
+    expect(inlineSnap.find((f) => f.caption === 'Inline B')!.hasPropertiesHtml).toBe(false);
+
+    // Remote layer: 3 features from the fake response.
+    expect(remoteSnap).toHaveLength(3);
+    const remoteCaps = remoteSnap.map((f) => f.caption).sort();
+    expect(remoteCaps).toEqual(['Remote line', 'Remote point', 'Remote polygon']);
+  });
+
+  test('remote mode: initial fetch fires with viewport bbox + width/height/zoom substituted from <map-input>', async ({
+    page
+  }) => {
+    await stubRemoteHost(page);
+    const reqs: URL[] = [];
+    page.on('request', (req: Request) => {
+      const u = req.url();
+      if (u.startsWith('https://features.example.test/')) {
+        reqs.push(new URL(u));
+      }
+    });
+
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+
+    await expect.poll(() => reqs.length).toBeGreaterThan(0);
+    const first = reqs[0]!;
+    // WIDTH / HEIGHT reflect the viewer's CSS pixel dimensions.
+    const size = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as HTMLElement;
+      return { w: v.clientWidth, h: v.clientHeight };
+    });
+    expect(Number(first.searchParams.get('w'))).toBe(size.w);
+    expect(Number(first.searchParams.get('h'))).toBe(size.h);
+    // Zoom is the integer viewer zoom (fixture starts at zoom=4).
+    expect(Number(first.searchParams.get('z'))).toBe(4);
+    // BBOX carries four numbers (GCRS in this fixture).
+    const bbox = first.searchParams.get('bbox')!;
+    expect(bbox).toMatch(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/);
+    const [west, south, east, north] = bbox.split(',').map(Number);
+    // The fixture centres at (-75, 45); the bbox should surround
+    // that point.
+    expect(west).toBeLessThan(-75);
+    expect(east).toBeGreaterThan(-75);
+    expect(south).toBeLessThan(45);
+    expect(north).toBeGreaterThan(45);
+  });
+
+  test('remote mode: moveend triggers a fresh fetch with the new viewport bbox', async ({
+    page
+  }) => {
+    await stubRemoteHost(page);
+    const bboxes: string[] = [];
+    page.on('request', (req: Request) => {
+      const m = /^https:\/\/features\.example\.test\/[^?]+\?(.*)$/.exec(req.url());
+      if (m) {
+        const bbox = new URLSearchParams(m[1]).get('bbox');
+        if (bbox) bboxes.push(bbox);
+      }
+    });
+
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+    await expect.poll(() => bboxes.length).toBeGreaterThan(0);
+    const initial = bboxes[0]!;
+
+    // Pan the map deliberately far so the new bbox differs.
+    await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer: {
+          map: { panTo(c: [number, number], opts?: { animate?: boolean }): void };
+        };
+      };
+      v.renderer.map.panTo([-40, 20], { animate: false });
+    });
+
+    await expect
+      .poll(() => bboxes[bboxes.length - 1])
+      .not.toBe(initial);
+  });
+
+  test('remote mode: the fetched fragment lives in the link\'s shadow root', async ({
+    page
+  }) => {
+    await stubRemoteHost(page);
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+
+    // Wait until at least one <map-feature> has landed in the remote
+    // link's shadow root.
+    await page.waitForFunction(() => {
+      const link = document.querySelector(
+        'map-layer[data-testid="lyr-remote"] map-extent map-link[rel="features"]'
+      ) as HTMLElement & { shadowRoot: ShadowRoot | null };
+      return (link?.shadowRoot?.querySelectorAll('map-feature').length ?? 0) === 3;
+    });
+
+    const inlineFeatureCount = await page.evaluate(() => {
+      const link = document.querySelector(
+        'map-layer[data-testid="lyr-inline"] map-extent map-link[rel="features"]'
+      ) as HTMLElement & { shadowRoot: ShadowRoot | null };
+      return {
+        // Inline mode should NOT attach a shadow root.
+        hasShadow: link?.shadowRoot !== null,
+        // Features live in the light DOM instead.
+        lightDomCount: link?.querySelectorAll(':scope > map-feature').length ?? 0
+      };
+    });
+    expect(inlineFeatureCount.hasShadow).toBe(false);
+    expect(inlineFeatureCount.lightDomCount).toBe(2);
+  });
+
+  test('remote mode: HTTP error suppresses the graft but keeps the layer alive', async ({
+    page
+  }) => {
+    // Serve a 500 from the fake host so the fetch fails cleanly.
+    await page.route('**/features.example.test/**', (route: Route) =>
+      route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' })
+    );
+    const warnings: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') warnings.push(msg.text());
+    });
+
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+
+    // The inline layer's composite must still exist.
+    const inlineSourceId = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer: { map: { getStyle(): { layers: Array<{ id: string }> } } };
+      };
+      for (const l of v.renderer.map.getStyle().layers) {
+        const m = /^(map-features-\d+):/.exec(l.id);
+        if (m) return m[1]!;
+      }
+      return null;
+    });
+    expect(inlineSourceId).not.toBeNull();
+    await waitForFeatureCount(page, inlineSourceId!, 2);
+
+    // At least one 500-log should have surfaced.
+    await expect
+      .poll(() => warnings.some((w) => /HTTP 500/.test(w)))
+      .toBe(true);
+  });
+
+  test('remote mode: unchecking the parent layer hides both fill and circle sub-layers', async ({
+    page
+  }) => {
+    await stubRemoteHost(page);
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+    await page.waitForFunction(() => {
+      const link = document.querySelector(
+        'map-layer[data-testid="lyr-remote"] map-extent map-link[rel="features"]'
+      ) as HTMLElement & { shadowRoot: ShadowRoot | null };
+      return (link?.shadowRoot?.querySelectorAll('map-feature').length ?? 0) === 3;
+    });
+
+    // Toggle the remote layer off; the composite's sub-layers'
+    // visibility must go to 'none'.
+    await page.evaluate(() => {
+      const l = document.querySelector(
+        'map-layer[data-testid="lyr-remote"]'
+      ) as HTMLElement;
+      l.removeAttribute('checked');
+    });
+
+    const vis = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer: {
+          map: {
+            getStyle(): { layers: Array<{ id: string; layout?: Record<string, unknown> }> };
+            getLayoutProperty(id: string, prop: string): unknown;
+          };
+        };
+      };
+      // Find the *remote* composite: the one whose source has the
+      // 'Remote point' caption.
+      const composites = new Set<string>();
+      for (const l of v.renderer.map.getStyle().layers) {
+        const m = /^(map-features-\d+):/.exec(l.id);
+        if (m) composites.add(m[1]!);
+      }
+      let remoteId: string | null = null;
+      for (const id of composites) {
+        const src = (v.renderer.map as unknown as {
+          getSource(id: string): {
+            serialize(): {
+              data?: { features?: Array<{ properties?: { caption?: unknown } }> };
+            };
+          };
+        }).getSource(id);
+        const feats = src?.serialize?.().data?.features ?? [];
+        if (feats.some((f) => f.properties?.caption === 'Remote point')) {
+          remoteId = id;
+          break;
+        }
+      }
+      if (!remoteId) return null;
+      return {
+        fill: v.renderer.map.getLayoutProperty(`${remoteId}:fill`, 'visibility'),
+        line: v.renderer.map.getLayoutProperty(`${remoteId}:line`, 'visibility'),
+        circle: v.renderer.map.getLayoutProperty(`${remoteId}:circle`, 'visibility')
+      };
+    });
+    expect(vis).toEqual({ fill: 'none', line: 'none', circle: 'none' });
+  });
+});

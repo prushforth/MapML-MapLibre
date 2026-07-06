@@ -18,9 +18,9 @@ import {
   type Mapml2GeojsonFeature,
   type Mapml2GeojsonOptions
 } from '../core/mapml2geojson';
-import { shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
+import { parseZoomMeta } from '../core/mapMeta';
+import { findAncestorMeta, shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
 import { MapLayer } from './map-layer';
-import type { MapMeta } from './map-meta';
 import type { MapmlViewer } from './mapml-viewer';
 
 /**
@@ -112,9 +112,12 @@ export class MapFeature extends HTMLElement {
 
   /**
    * Minimum render zoom. Attribute takes precedence; otherwise falls
-   * back to the parent layer's `<map-meta name="zoom">` `min`, then to
-   * the projection's minimum zoom (`0` for OSMTILE). Matches MapML.js's
-   * static-feature `get min()` cascade.
+   * back to the closest ancestor `<map-meta name="zoom">` (walk crosses
+   * shadow-root boundaries so a grafted `<map-head>` `<map-meta>`
+   * inside `<map-link rel="features">.shadowRoot` is honoured before
+   * the outer `<map-layer>`'s), then to the projection's minimum
+   * zoom (`0` for OSMTILE). Matches MapML.js's static-feature `get
+   * min()` cascade.
    */
   get min(): number {
     const attr = this.getAttribute('min');
@@ -122,8 +125,11 @@ export class MapFeature extends HTMLElement {
       const n = Number(attr);
       if (Number.isFinite(n)) return n;
     }
-    const zm = this.parentLayer?.zoomMeta;
-    if (zm !== null && zm !== undefined) return zm.min;
+    const meta = findAncestorMeta(this, 'zoom');
+    if (meta !== null) {
+      const parsed = parseZoomMeta(meta.getAttribute('content'));
+      if (parsed !== null) return parsed.min;
+    }
     return 0;
   }
 
@@ -134,9 +140,10 @@ export class MapFeature extends HTMLElement {
 
   /**
    * Maximum render zoom. Attribute takes precedence; otherwise falls
-   * back to the parent layer's `<map-meta name="zoom">` `max`, then to
-   * the projection's maximum zoom (24 for OSMTILE). Matches MapML.js's
-   * static-feature `get max()` cascade.
+   * back to the closest ancestor `<map-meta name="zoom">` (walk crosses
+   * shadow-root boundaries — see {@link min}), then to the projection's
+   * maximum zoom (24 for OSMTILE). Matches MapML.js's static-feature
+   * `get max()` cascade.
    */
   get max(): number {
     const attr = this.getAttribute('max');
@@ -144,8 +151,11 @@ export class MapFeature extends HTMLElement {
       const n = Number(attr);
       if (Number.isFinite(n)) return n;
     }
-    const zm = this.parentLayer?.zoomMeta;
-    if (zm !== null && zm !== undefined) return zm.max;
+    const meta = findAncestorMeta(this, 'zoom');
+    if (meta !== null) {
+      const parsed = parseZoomMeta(meta.getAttribute('content'));
+      if (parsed !== null) return parsed.max;
+    }
     return projectionMaxZoom(this.viewer?.projection ?? 'OSMTILE');
   }
 
@@ -190,22 +200,21 @@ export class MapFeature extends HTMLElement {
    * Priority (matches MapML.js's `_getFallbackCS`):
    *   1. `<map-geometry cs="…">` attribute (only `gcrs` / `pcrs` are
    *      accepted in v1; unknown values fall through).
-   *   2. Parent `<map-layer>`'s direct-child `<map-meta name="cs">`.
+   *   2. Closest ancestor `<map-meta name="cs">` — walk crosses
+   *      shadow-root boundaries so a grafted `<map-head>`
+   *      `<map-meta>` inside `<map-link rel="features">.shadowRoot`
+   *      (typical for GeoServer's `mapmlfeatures:true` response)
+   *      wins over any outer `<map-layer>` default.
    *   3. Ultimate default: `gcrs`.
    */
   get cs(): FeatureCS {
     const geom = this.geometryEl;
     const fromGeom = parseGeometryCS(geom?.getAttribute('cs'));
     if (fromGeom !== null) return fromGeom;
-    const layer = this.parentLayer;
-    if (layer !== null) {
-      const meta = layer.querySelector(
-        ':scope > map-meta[name="cs"]'
-      ) as MapMeta | null;
-      if (meta !== null) {
-        const parsed = parseGeometryCS(meta.content);
-        if (parsed !== null) return parsed;
-      }
+    const meta = findAncestorMeta(this, 'cs');
+    if (meta !== null) {
+      const parsed = parseGeometryCS(meta.getAttribute('content'));
+      if (parsed !== null) return parsed;
     }
     return 'gcrs';
   }

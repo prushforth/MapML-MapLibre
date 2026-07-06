@@ -10,6 +10,7 @@ import {
 } from '../core/crs';
 import { inputsToPcrsBounds, inputsToZoomRange } from '../core/inputBounds';
 import {
+  evaluateFeaturesTemplate,
   evaluateImageTemplate,
   evaluateQueryTemplate,
   evaluateTileTemplate,
@@ -17,7 +18,7 @@ import {
   type ClickSnapshot,
   type ViewSnapshot
 } from '../core/template';
-import { parseQueryResponse } from '../core/queryResponse';
+import { parseQueryResponse, type QueryFeatureProperties } from '../core/queryResponse';
 import { contentRootOf, shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 import { MapExtent } from './map-extent';
@@ -76,6 +77,21 @@ export class MapLink extends HTMLElement {
    * never registered.
    */
   #registeredAsQueryLink = false;
+  /**
+   * Monotonic token for the current in-flight `rel="features"` fetch.
+   * Every new fetch pass bumps this and captures the value; when the
+   * fetch resolves we bail out if the token has since moved (another
+   * moveend / tref change kicked off a newer load). Prevents stale
+   * grafts when the viewer pans rapidly.
+   */
+  #featuresFetchToken = 0;
+  /**
+   * `true` while `rel="features"` is running in remote (tref-driven)
+   * mode. Set in `#applyFeatures`, cleared in `#teardown`. Guards the
+   * cleanup path so a shadow-root wipe only fires for links that
+   * actually installed a graft.
+   */
+  #featuresRemoteActive = false;
   /**
    * Captured at connect-time. By the time `disconnectedCallback` runs the
    * link is already detached from its ancestor chain, so `closest()` would
@@ -220,7 +236,14 @@ export class MapLink extends HTMLElement {
    *     range (0..24 for OSMTILE).
    */
   get extent(): MapmlExtent | null {
-    if (!this.hasAttribute('tref')) return null;
+    // `rel="features"` supports a tref-less inline mode where the
+    // link's `<map-feature>` children live directly in the light DOM.
+    // Every other rel value (tile/image/query/…) requires a tref to
+    // have an extent \u2014 without one there's nothing to render or
+    // fetch, so `.extent` is meaningless.
+    const isInlineFeatures =
+      this.rel === 'features' && !this.hasAttribute('tref');
+    if (!this.hasAttribute('tref') && !isInlineFeatures) return null;
     const extent = this.parentExtent;
     if (extent === null) return null;
     const projection = extent.units;
@@ -263,10 +286,11 @@ export class MapLink extends HTMLElement {
 
   /**
    * True when this link would render at the map's current view: it
-   * has a `tref`, isn't `disabled`, its `.extent.zoom` covers the
-   * current zoom, and its `.extent` PCRS bounds overlap the viewer's
-   * PCRS bounds. Returns `false` for tref-less links (they render
-   * nothing to check).
+   * has a `tref` (or is a `rel="features"` inline link), isn't
+   * `disabled`, its `.extent.zoom` covers the current zoom, and its
+   * `.extent` PCRS bounds overlap the viewer's PCRS bounds. Returns
+   * `false` for tref-less non-features links (they render nothing to
+   * check).
    *
    * Ports MapML.js's `<map-link>.isVisible()` +
    * `TemplatedTileLayer.isVisible()`. Consumed by
@@ -277,7 +301,9 @@ export class MapLink extends HTMLElement {
    */
   isVisible(): boolean {
     if (this.disabled) return false;
-    if (!this.hasAttribute('tref')) return false;
+    const isInlineFeatures =
+      this.rel === 'features' && !this.hasAttribute('tref');
+    if (!this.hasAttribute('tref') && !isInlineFeatures) return false;
     const linkExt = this.extent;
     if (linkExt === null) return false;
     const viewer = this.viewer;
@@ -387,6 +413,20 @@ export class MapLink extends HTMLElement {
     void this.#apply();
   }
 
+  /**
+   * Public teardown + re-apply, callable from
+   * {@link MapExtent.refreshLinks}. Used by `<map-select>` change
+   * events (and any future sibling that mutates the extent's
+   * template-variable set) so the link picks up the new value on
+   * the next fetch / registration pass. No-op when the link isn't
+   * connected \u2014 the reactive connect path will apply anyway.
+   */
+  refresh(): void {
+    if (!this.#connected) return;
+    this.#teardown();
+    void this.#apply();
+  }
+
   async #apply(): Promise<void> {
     if (this.disabled) return;
     const viewer = this.viewer;
@@ -403,6 +443,10 @@ export class MapLink extends HTMLElement {
     }
     if (rel === 'query') {
       await this.#applyQuery(viewer);
+      return;
+    }
+    if (rel === 'features') {
+      await this.#applyFeatures(viewer);
       return;
     }
     // Other rel values are not yet supported by this renderer skeleton.
@@ -610,6 +654,256 @@ export class MapLink extends HTMLElement {
   }
 
   /**
+   * Set up a `rel="features"` link. Two modes, distinguished by the
+   * presence of a `tref` attribute:
+   *
+   *   * **Remote**: `tref` is set. On the initial `whenReady()` and
+   *     every subsequent `moveend`, we evaluate the template against
+   *     the current viewport, fetch the resulting MapML fragment,
+   *     parse the XML, and adopt every `<map-feature>` (and other
+   *     legal fragment content) into a shadow root on this link.
+   *     Grafted `<map-feature>` elements upgrade + connect on
+   *     insertion; each one walks up via `shadowCrossingClosestByTag`
+   *     to register with the enclosing `<map-layer>`, which rebuilds
+   *     its aggregated GeoJSON source to include them. Mirrors
+   *     MapML.js's `TemplatedFeaturesOrTilesLayer._onMoveEnd`
+   *     lifecycle.
+   *   * **Inline**: no `tref`. The link acts as a light-DOM
+   *     container: authored `<map-feature>` children live directly
+   *     under `<map-link>` and don't require any fetch. The
+   *     `<map-layer>` rebuild walker (see
+   *     `MapLayer.#rebuildFeatures`) dives into `<map-link
+   *     rel="features">.children` to pick them up. No shadow root is
+   *     attached in this mode \u2014 leaving the light DOM authoritative.
+   *
+   * Neither mode registers its own renderer layer with the extent:
+   * the aggregated source is owned by `<map-layer>`, so per-layer
+   * visibility / opacity fan-out already covers the features under
+   * this link. This matches the existing inline-under-`<map-layer>`
+   * feature model.
+   */
+  async #applyFeatures(viewer: MapmlViewer): Promise<void> {
+    const extent = this.parentExtent;
+    if (!extent) {
+      console.warn(
+        '<map-link rel="features"> must be inside a <map-extent>. Ignoring.'
+      );
+      return;
+    }
+
+    await viewer.whenReady();
+    if (!this.#connected) return;
+
+    // Inline mode: no tref \u2192 features are already light-DOM
+    // children. They register with the enclosing `<map-layer>` on
+    // their own; nothing to fetch, no listener to install. The
+    // extent's disabled-cascade still needs to know we're a
+    // renderable participant \u2014 `isVisible()` returns true for a
+    // `rel="features"` inline link when the current view intersects
+    // the extent's bbox + zoom.
+    if (!this.hasAttribute('tref')) {
+      extent.validateDisabled();
+      return;
+    }
+
+    // Remote mode: attach shadow root, install moveend listener,
+    // fire an initial fetch. Grafted features register with the
+    // outer `<map-layer>` when they connect, so the layer's rebuild
+    // walker picks them up automatically.
+    this.#ensureShadowRoot();
+    this.#featuresRemoteActive = true;
+
+    const map = viewer.renderer.map;
+    if (!map) return;
+
+    // Initial fetch against the current viewport. Failing to resolve
+    // the template up-front is a warn-and-skip: we still install the
+    // moveend listener in case the author adds inputs live.
+    void this.#fetchFeaturesForView(map, viewer);
+
+    const listener = (): void => {
+      if (!this.#connected || !this.#featuresRemoteActive) return;
+      const currentMap = viewer.renderer.map;
+      if (!currentMap) return;
+      void this.#fetchFeaturesForView(currentMap, viewer);
+    };
+    this.#moveendListener = listener;
+    map.on('moveend', listener);
+
+    extent.validateDisabled();
+  }
+
+  /**
+   * Called by {@link MapExtent} when its `checked` state flips, so a
+   * `rel="features"` remote link can (re)fetch fresh data for the
+   * current viewport now that the extent is (again) rendering. No-op
+   * for inline (no-tref) links \u2014 those don't fetch, and their light-
+   * DOM `<map-feature>` children are re-picked-up by the layer's
+   * rebuild walker on the next `notifyFeaturesChanged` pass.
+   *
+   * @internal Called only by `MapExtent.attributeChangedCallback`.
+   */
+  refreshFeatures(): void {
+    if (!this.#featuresRemoteActive) return;
+    const viewer = this.viewer;
+    const map = viewer?.renderer.map;
+    if (!viewer || !map) return;
+    void this.#fetchFeaturesForView(map, viewer);
+  }
+
+  /**
+   * Attach (or reuse) a shadow root on this link. Used by remote-mode
+   * `rel="features"` to graft the fetched MapML fragment. `mode:
+   * 'open'` so external JS + tests can inspect the grafted content
+   * via `linkEl.shadowRoot`. Mirrors {@link MapLayer.#ensureShadowRoot}.
+   */
+  #ensureShadowRoot(): ShadowRoot {
+    return this.shadowRoot ?? this.attachShadow({ mode: 'open' });
+  }
+
+  /**
+   * One remote-mode fetch pass: evaluate the template against the
+   * current view, GET `text/mapml`, parse the response as XML, and
+   * adopt every `<map-feature>` (plus `<map-tile>` / `<map-link>` /
+   * `<map-meta>` / `<map-style>`) into the shadow root, replacing
+   * any previous graft. Adopted `<map-feature>` elements register
+   * with the enclosing `<map-layer>` on connect, which triggers a
+   * rebuild of the aggregated GeoJSON source.
+   *
+   * Concurrency: every call bumps `#featuresFetchToken`; if a
+   * newer call has started by the time this one resolves, we bail
+   * out. Never throws: network / parse / template errors log
+   * a warning and leave the previous graft in place (matches
+   * MapML.js's `_onMoveEnd` swallow-and-continue behaviour). The
+   * one exception: when {@link isVisible} is false (out of zoom
+   * range or bounds), we intentionally clear the shadow root so
+   * a layer that just moved out of view doesn't leak stale
+   * features onto the aggregated source.
+   */
+  async #fetchFeaturesForView(map: MapLibreMap, viewer: MapmlViewer): Promise<void> {
+    const extent = this.parentExtent ?? this.#owningExtent;
+    if (extent === null) return;
+    const tref = this.tref;
+    if (tref === '') return;
+
+    const token = ++this.#featuresFetchToken;
+
+    // Not rendering (extent or layer unchecked, or extent disabled):
+    // don't fire a fetch \u2014 there's nothing to draw and the
+    // aggregated-source walker in `MapLayer.#rebuildFeatures` filters
+    // by `extent.renders` too. Keep any prior graft in the shadow
+    // root; the walker will skip it while unchecked and pick it
+    // back up on re-check. Fresh data on re-check comes from
+    // `MapExtent.attributeChangedCallback('checked')` calling
+    // {@link refreshFeatures} on each child `rel="features"` link.
+    if (!extent.renders) {
+      return;
+    }
+
+    // Off-view / off-zoom: wipe any previously-grafted features so
+    // they don't stay on the aggregated GeoJSON source. Matches
+    // MapML.js's `_onMoveEnd` shortcut: `if (!this.isVisible())
+    // { this.clearLayers(); return; }`.
+    if (!this.isVisible()) {
+      if (this.shadowRoot && this.shadowRoot.children.length > 0) {
+        this.shadowRoot.replaceChildren();
+      }
+      return;
+    }
+
+    const view = buildViewSnapshot(map);
+    const resolved = evaluateFeaturesTemplate(
+      tref,
+      extent.getInputs(),
+      extent.units,
+      view
+    );
+    if (resolved.kind === 'error') {
+      console.warn(`<map-link rel="features">: ${resolved.reason}`);
+      return;
+    }
+    const url = this.#resolveAgainstBase(resolved.url);
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        redirect: 'follow',
+        headers: { Accept: 'text/mapml' }
+      });
+    } catch (err) {
+      console.warn(
+        `<map-link rel="features"> fetch failed for ${url}: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+      return;
+    }
+    if (token !== this.#featuresFetchToken) return;
+    if (!this.#connected) return;
+    if (!response.ok) {
+      console.warn(
+        `<map-link rel="features"> non-OK response for ${url}: HTTP ${response.status}`
+      );
+      return;
+    }
+    const text = await response.text();
+    if (token !== this.#featuresFetchToken) return;
+    if (!this.#connected) return;
+
+    const parser = new DOMParser();
+    let doc: XMLDocument;
+    try {
+      doc = parser.parseFromString(text, 'application/xml');
+    } catch (err) {
+      console.warn(
+        `<map-link rel="features"> XML parse failed for ${url}: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+      return;
+    }
+    if (doc.querySelector('parsererror')) {
+      console.warn(`<map-link rel="features"> XML parse error in ${url}`);
+      return;
+    }
+
+    // Same legal-content query MapML.js uses in
+    // `TemplatedFeaturesOrTilesLayer._onMoveEnd` \u2014 excludes
+    // `<map-extent>` (which would nest an inner templated layer)
+    // but includes tiles + features + any accompanying styles /
+    // meta / license links from the fragment's `<map-head>`.
+    const grafts = doc.querySelectorAll(
+      'map-head > map-link, map-body > map-link,' +
+        'map-head > map-meta, map-body > map-meta,' +
+        'map-head > map-style, map-body > map-style,' +
+        'map-tile, map-feature'
+    );
+
+    const shadow = this.#ensureShadowRoot();
+    // Wipe old graft first so grafted `<map-feature>` disconnect
+    // callbacks fire in a defined order (before the new ones connect).
+    // This produces a single coalesced rebuild on the enclosing
+    // `<map-layer>` \u2014 both unregister-batches and register-batches
+    // schedule via the same microtask flag.
+    shadow.replaceChildren();
+
+    const frag = document.createDocumentFragment();
+    for (const node of grafts) {
+      // Adopt from the XML doc into the host document so custom-
+      // element upgrade kicks in. Because the fetched doc's
+      // `<mapml->` root carries `xmlns="http://www.w3.org/1999/xhtml"`,
+      // adopted elements arrive in the HTML namespace and upgrade
+      // automatically on insertion.
+      frag.appendChild(document.adoptNode(node));
+    }
+    if (token !== this.#featuresFetchToken) return;
+    if (!this.#connected) return;
+    shadow.appendChild(frag);
+    // Suppress unused warning until the viewer plumbing needs it.
+    void viewer;
+  }
+
+  /**
    * Resolve this link's `tref` against the given click event,
    * fetch the URL, parse the response, and return the array of
    * feature-shaped popup entries. Called by
@@ -701,13 +995,28 @@ export class MapLink extends HTMLElement {
     const viewer = this.viewer ?? this.#owningViewer;
     const map = viewer?.renderer.map;
 
-    // Detach the moveend listener (image links only) regardless of
-    // whether a renderer layer was ever installed \u2014 query links
-    // don't have this listener but the field is safely undefined.
+    // Detach the moveend listener (image + features remote links)
+    // regardless of whether a renderer layer was ever installed \u2014
+    // query links don't have this listener but the field is safely
+    // undefined.
     if (map && this.#moveendListener) {
       map.off('moveend', this.#moveendListener);
     }
     this.#moveendListener = undefined;
+
+    // Features remote-mode: wipe any grafted shadow content so the
+    // enclosing `<map-layer>`'s aggregated GeoJSON source drops the
+    // grafted features on the next rebuild (triggered by each
+    // grafted feature's `disconnectedCallback` firing). Bumping the
+    // fetch token guards against a mid-flight fetch resurrecting
+    // grafts after teardown.
+    if (this.#featuresRemoteActive) {
+      this.#featuresFetchToken++;
+      if (this.shadowRoot && this.shadowRoot.children.length > 0) {
+        this.shadowRoot.replaceChildren();
+      }
+      this.#featuresRemoteActive = false;
+    }
 
     // Query links live in the viewer's query-click coordinator
     // rather than owning a map-level click listener directly.

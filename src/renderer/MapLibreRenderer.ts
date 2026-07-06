@@ -151,6 +151,26 @@ export class MapLibreRenderer implements MapRenderer {
           sourceProxy,
           sourceItem: item
         });
+      },
+      // Caption tooltip on keyboard focus: mirror the mouse-hover
+      // behaviour so sighted keyboard users see the same
+      // `<map-featurecaption>` overlay screen-reader users get via
+      // the proxy's `aria-label`. Renderer-side suppresses the
+      // tooltip while the content popup is open (parity with the
+      // hover path in `#updateFeaturePopupFromCursor`).
+      (item, lngLat) => {
+        if (item === null || lngLat === null) {
+          this.#featurePopup?.remove();
+          return;
+        }
+        if (this.#featureContentPopup?.isOpen()) return;
+        if (item.caption === '') return;
+        const currentMap = this.#map;
+        if (!currentMap) return;
+        this.#ensureFeaturePopup()
+          .setLngLat(lngLat)
+          .setText(item.caption)
+          .addTo(currentMap);
       }
     );
 

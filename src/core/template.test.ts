@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  evaluateFeaturesTemplate,
   evaluateImageTemplate,
   evaluateQueryTemplate,
   evaluateTileTemplate,
@@ -600,6 +601,111 @@ describe('evaluateQueryTemplate', () => {
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
       expect(result.reason).toMatch(/no `\{name\}` variables/i);
+    }
+  });
+});
+
+describe('evaluateFeaturesTemplate', () => {
+  const view: ViewSnapshot = {
+    widthPx: 800,
+    heightPx: 600,
+    zoom: 4,
+    pcrs: {
+      west: -1000000,
+      south: -500000,
+      east: 2000000,
+      north: 1500000
+    },
+    gcrs: {
+      west: -10,
+      south: -5,
+      east: 20,
+      north: 15
+    }
+  };
+
+  const zoomInp: MapInputDef = { name: 'z', type: 'zoom', min: 0, max: 19 };
+  const widthInp: MapInputDef = { name: 'w', type: 'width' };
+  const heightInp: MapInputDef = { name: 'h', type: 'height' };
+  const gcrsWest: MapInputDef = {
+    name: 'w0',
+    type: 'location',
+    axis: 'longitude',
+    units: 'gcrs',
+    position: 'top-left'
+  };
+  const gcrsEast: MapInputDef = {
+    name: 'e0',
+    type: 'location',
+    axis: 'longitude',
+    units: 'gcrs',
+    position: 'top-right'
+  };
+  const gcrsNorth: MapInputDef = {
+    name: 'n0',
+    type: 'location',
+    axis: 'latitude',
+    units: 'gcrs',
+    position: 'top-left'
+  };
+  const gcrsSouth: MapInputDef = {
+    name: 's0',
+    type: 'location',
+    axis: 'latitude',
+    units: 'gcrs',
+    position: 'bottom-left'
+  };
+
+  it('substitutes the standard rel="image" set (width/height/zoom + gcrs bbox)', () => {
+    const result = evaluateFeaturesTemplate(
+      'https://features.example/mapml?w={w}&h={h}&z={z}&bbox={w0},{s0},{e0},{n0}',
+      [widthInp, heightInp, zoomInp, gcrsWest, gcrsSouth, gcrsEast, gcrsNorth],
+      OSMTILE,
+      view
+    );
+    expect(result).toEqual({
+      kind: 'features',
+      url: 'https://features.example/mapml?w=800&h=600&z=4&bbox=-10,-5,20,15'
+    });
+  });
+
+  it('errors when the tref has no variable tokens at all', () => {
+    const result = evaluateFeaturesTemplate(
+      'https://features.example/mapml?fixed=1',
+      [zoomInp],
+      OSMTILE,
+      view
+    );
+    expect(result.kind).toBe('error');
+    if (result.kind === 'error') {
+      expect(result.reason).toMatch(/no `\{name\}` variables/i);
+    }
+  });
+
+  it('errors when a referenced {token} has no matching <map-input>', () => {
+    const result = evaluateFeaturesTemplate(
+      'https://features.example/mapml?w={w}&missing={q}',
+      [widthInp],
+      OSMTILE,
+      view
+    );
+    expect(result.kind).toBe('error');
+    if (result.kind === 'error') {
+      expect(result.reason).toMatch(/\{q\}/);
+      expect(result.reason).toMatch(/no <map-input/);
+    }
+  });
+
+  it('errors for non-OSMTILE extents', () => {
+    const result = evaluateFeaturesTemplate(
+      'https://features.example/mapml?z={z}',
+      [zoomInp],
+      'GLOBE',
+      view
+    );
+    expect(result.kind).toBe('error');
+    if (result.kind === 'error') {
+      expect(result.reason).toMatch(/GLOBE/);
     }
   });
 });

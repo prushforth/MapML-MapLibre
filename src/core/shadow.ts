@@ -98,3 +98,50 @@ export type ContentRoot = HTMLElement | ShadowRoot;
 export function contentRootOf(host: HTMLElement): ContentRoot {
   return host.shadowRoot ?? host;
 }
+
+/**
+ * Walk up from `start`, crossing shadow-root boundaries, looking at
+ * each ancestor container's *direct* children for a `<map-meta>`
+ * whose `name` attribute matches `name` (case-insensitive). Returns
+ * the first hit, or `null` when the walk reaches the document
+ * without finding one.
+ *
+ * Used by `<map-feature>` to resolve inherited defaults (`cs`,
+ * `zoom`, `extent`, `projection`) — MapML's inheritance model puts
+ * these in `<map-head>` `<map-meta>` on the enclosing container, and
+ * "closest wins" semantics require walking from the feature outward
+ * rather than only checking one specific ancestor. In particular,
+ * grafted `<map-feature>`s inside `<map-link
+ * rel="features">.shadowRoot` need to see the fragment's
+ * `<map-head>` `<map-meta>` (also grafted there) *before* the outer
+ * `<map-layer>`'s.
+ */
+export function findAncestorMeta(start: Element, name: string): Element | null {
+  const lowerName = name.toLowerCase();
+  const inspect = (container: ParentNode): Element | null => {
+    for (const child of container.children) {
+      if (
+        child.tagName.toLowerCase() === 'map-meta' &&
+        (child.getAttribute('name') ?? '').toLowerCase() === lowerName
+      ) {
+        return child;
+      }
+    }
+    return null;
+  };
+  let current: Node | null = start.parentNode;
+  while (current !== null) {
+    if (current instanceof ShadowRoot) {
+      const hit = inspect(current);
+      if (hit) return hit;
+      current = current.host;
+    } else if (current instanceof Element) {
+      const hit = inspect(current);
+      if (hit) return hit;
+      current = current.parentNode;
+    } else {
+      break;
+    }
+  }
+  return null;
+}

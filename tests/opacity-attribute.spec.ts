@@ -114,9 +114,11 @@ test.describe('initial opacity attribute', () => {
       e.setAttribute('opacity', '0.2');
     });
 
-    // The rebuild collapses the layer *and* the nested extent settings.
-    // Re-expand both so the extent's slider becomes reachable.
-    await openSettings('fieldset.mapml-layer-item', page);
+    // The layer + extent settings drawers now persist their expanded
+    // state across `notifyLayersChanged` rebuilds (per MapML.js parity
+    // \u2014 keeps focus + visibility during interactive controls like
+    // `<map-select>`). So we just need to open the nested extent
+    // drawer; the layer drawer is still open from the prior call.
     const extentFieldset = page
       .locator('mapml-viewer')
       .locator('fieldset.mapml-layer-extent');

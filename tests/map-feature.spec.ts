@@ -1470,6 +1470,140 @@ test.describe('<map-feature> keyboard focus', () => {
     });
     expect(display).toBe('none');
   });
+
+  test('focusing a proxy shows the <map-featurecaption> tooltip at the feature centroid (MapML.js parity)', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    const viewer = page.locator('mapml-viewer');
+    const captionPopup = viewer.locator(
+      '.maplibregl-popup.mapml-feature-caption-popup'
+    );
+
+    // Focus the nearest proxy (Ottawa Point, per the fixture centre).
+    await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer');
+      const btn = v?.shadowRoot?.querySelector<HTMLButtonElement>(
+        '.mapml-feature-focus-proxy[tabindex="0"]'
+      );
+      btn?.focus();
+    });
+
+    await expect(captionPopup).toBeVisible();
+    await expect(captionPopup).toHaveText('Ottawa');
+  });
+
+  test('arrow-key navigation updates the caption tooltip to the newly focused feature', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    const viewer = page.locator('mapml-viewer');
+    const captionPopup = viewer.locator(
+      '.maplibregl-popup.mapml-feature-caption-popup'
+    );
+
+    await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer');
+      const btn = v?.shadowRoot?.querySelector<HTMLButtonElement>(
+        '.mapml-feature-focus-proxy[tabindex="0"]'
+      );
+      btn?.focus();
+    });
+    await expect(captionPopup).toHaveText('Ottawa');
+
+    // ArrowDown moves focus to the next proxy \u2014 tooltip text
+    // must follow.
+    await page.keyboard.press('ArrowDown');
+    const secondLabel = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer');
+      const active = v?.shadowRoot?.activeElement as HTMLElement | null;
+      return active?.getAttribute('aria-label') ?? '';
+    });
+    // The caption popup should now show whatever the newly focused
+    // proxy's aria-label is (skip the assertion when the arrow-nav
+    // lands on a caption-less feature; that's a separate concern
+    // covered by the empty-caption test).
+    if (secondLabel !== '') {
+      await expect(captionPopup).toHaveText(secondLabel);
+    }
+  });
+
+  test('focus tooltip retracts on Escape (container loses focus)', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    const viewer = page.locator('mapml-viewer');
+    const captionPopup = viewer.locator(
+      '.maplibregl-popup.mapml-feature-caption-popup'
+    );
+
+    await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer');
+      const btn = v?.shadowRoot?.querySelector<HTMLButtonElement>(
+        '.mapml-feature-focus-proxy[tabindex="0"]'
+      );
+      btn?.focus();
+    });
+    await expect(captionPopup).toBeVisible();
+
+    // Escape moves focus back to the canvas; container-wide focusout
+    // fires the caption callback with null → tooltip retracts.
+    await page.keyboard.press('Escape');
+    await expect(captionPopup).toHaveCount(0);
+  });
+
+  test('focus tooltip is suppressed while the content popup is open', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await waitForFeatureLayerCount(page, 3);
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null)))
+    );
+
+    const viewer = page.locator('mapml-viewer');
+    const captionPopup = viewer.locator(
+      '.maplibregl-popup.mapml-feature-caption-popup'
+    );
+    const contentPopup = viewer.locator(
+      '.maplibregl-popup.mapml-feature-content-popup'
+    );
+
+    // Focus Ottawa \u2014 tooltip appears.
+    await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer');
+      const btn = v?.shadowRoot?.querySelector<HTMLButtonElement>(
+        '.mapml-feature-focus-proxy[tabindex="0"]'
+      );
+      btn?.focus();
+    });
+    await expect(captionPopup).toBeVisible();
+
+    // Enter opens the content popup \u2014 the caption tooltip must
+    // retract (same suppression the hover path already implements).
+    await page.keyboard.press('Enter');
+    await expect(contentPopup).toBeVisible();
+    await expect(captionPopup).toHaveCount(0);
+  });
 });
 
 /**

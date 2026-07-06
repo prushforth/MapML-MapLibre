@@ -65,6 +65,17 @@ export type QueryTemplateEvaluationResult =
   | { kind: 'error'; reason: string };
 
 /**
+ * Result of resolving a `rel="features"` template against the current
+ * map view. `url` is the fully-substituted MapML-fragment URL that
+ * the caller should fetch. The response is expected to be
+ * `text/mapml` (an XML MapML document whose `<map-feature>` /
+ * `<map-tile>` children get grafted into the link's shadow root).
+ */
+export type FeaturesTemplateEvaluationResult =
+  | { kind: 'features'; url: string }
+  | { kind: 'error'; reason: string };
+
+/**
  * A snapshot of the current map view, passed to
  * {@link evaluateImageTemplate} so the URL builder can substitute
  * viewport-dependent values (bbox corners, width, height, zoom).
@@ -512,3 +523,59 @@ function describeUnsupportedQueryInput(input: MapInputDef): string {
   return `<map-input ${attrs}> is not a recognised rel="query" template variable. Supported shapes are the rel="image" set (type="zoom" | type="width" | type="height" | type="location" position="top-left|top-right|bottom-left|bottom-right" axis="easting|northing|longitude|latitude" units="pcrs|gcrs") plus the cursor-relative set (type="location" units="map|tile" axis="i|j", or type="location" without position with units="tilematrix|tcrs|pcrs|gcrs"). Static \`value\` inputs are also passed through.`;
 }
 
+
+/**
+ * Evaluate a `<map-link rel="features">` tref against the current
+ * map view. Recognises exactly the same `<map-input>` shapes as
+ * {@link evaluateImageTemplate} (`width` / `height` / `zoom` /
+ * viewport-corner `location` + static `value`), just returning a
+ * plain URL string \u2014 no coordinates \u2014 because the response is a
+ * MapML fragment fetched over the wire rather than a raster image
+ * pinned to viewport corners.
+ *
+ * Mirrors MapML.js's `TemplatedFeaturesOrTilesLayer._setUpTemplateVars`
+ * + `_onMoveEnd` URL-building pipeline. v1 supports OSMTILE only;
+ * other extents return an error result.
+ */
+export function evaluateFeaturesTemplate(
+  tref: string,
+  inputs: readonly MapInputDef[],
+  extentUnits: MapmlProjection,
+  view: ViewSnapshot
+): FeaturesTemplateEvaluationResult {
+  if (extentUnits !== 'OSMTILE') {
+    return {
+      kind: 'error',
+      reason: `<map-extent units="${extentUnits}"> is not yet supported by the MapLibre renderer; provide a rel="alternate" link in OSMTILE.`
+    };
+  }
+
+  const inputByName = new Map<string, MapInputDef>();
+  for (const i of inputs) inputByName.set(i.name, i);
+
+  const tokens = [...tref.matchAll(TOKEN_RE)].map((m) => m[1]!);
+  if (tokens.length === 0) {
+    return { kind: 'error', reason: 'tref contains no `{name}` variables.' };
+  }
+
+  let url = tref;
+  for (const token of tokens) {
+    const input = inputByName.get(token);
+    if (!input) {
+      return {
+        kind: 'error',
+        reason: `tref references {${token}} but no <map-input name="${token}"> was found in the enclosing <map-extent>.`
+      };
+    }
+    const replacement = imageValueFor(input, view);
+    if (replacement === null) {
+      return {
+        kind: 'error',
+        reason: describeUnsupportedImageInput(input)
+      };
+    }
+    url = url.split(`{${token}}`).join(replacement);
+  }
+
+  return { kind: 'features', url };
+}
