@@ -14,7 +14,7 @@ import {
 } from '../core/mapMeta';
 import { isMapmlProjection, type MapmlProjection } from '../core/projection';
 import { shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
-import type { MapInput } from './map-input';
+import { MapInput } from './map-input';
 import { MapLayer, type LayerExtent } from './map-layer';
 import { MapLink } from './map-link';
 import type { MapMeta } from './map-meta';
@@ -203,12 +203,23 @@ export class MapExtent extends HTMLElement {
    * treats a `<map-select>` as an input whose `value` is `htmlselect.value`.
    */
   getInputs(): MapInputDef[] {
+    // Force-upgrade any not-yet-customised descendants. Needed when
+    // this extent has been grafted from a remote-layer fetch
+    // (`<map-layer src="…">`): the enclosed elements are inserted as
+    // a DocumentFragment and upgraded in document order, so a
+    // `<map-link>` interleaved between sibling `<map-input>`s (as
+    // GeoServer's WMTS capabilities emit — `x`/`y`/`z` inputs, then
+    // the tile link, then `i`/`j` inputs, then the query link) will
+    // have its `connectedCallback` fire — and reach here via
+    // `#applyTile` — before the trailing inputs upgrade. Without this
+    // call the cast below would hit a plain `HTMLElement` and throw
+    // `child.toDefinition is not a function`. Upgrade is idempotent.
+    customElements.upgrade(this);
     const inputs: MapInputDef[] = [];
     for (const child of this.children) {
-      const tag = child.tagName.toLowerCase();
-      if (tag === 'map-input') {
-        inputs.push((child as MapInput).toDefinition());
-      } else if (tag === 'map-select' && child instanceof MapSelect) {
+      if (child instanceof MapInput) {
+        inputs.push(child.toDefinition());
+      } else if (child instanceof MapSelect) {
         inputs.push(child.toDefinition());
       }
     }
