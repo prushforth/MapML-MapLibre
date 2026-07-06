@@ -123,6 +123,19 @@ export class MapLink extends HTMLElement {
     return this.hasAttribute('disabled');
   }
 
+  /**
+   * Reflect a JS write to the `disabled` attribute. Matches
+   * MapML.js's `<map-link>.disabled` setter in `src/map-link.js`.
+   * The subsequent `attributeChangedCallback` tears the link down
+   * (releasing any renderer layer / listener / query registration
+   * / shadow-root graft) and re-runs `#apply()` on the way back to
+   * enabled.
+   */
+  set disabled(value: boolean) {
+    if (value) this.setAttribute('disabled', '');
+    else this.removeAttribute('disabled');
+  }
+
   get viewer(): MapmlViewer | null {
     return (
       this.#owningViewer ??
@@ -411,6 +424,18 @@ export class MapLink extends HTMLElement {
     // Simplest correct strategy: tear down and re-register.
     this.#teardown();
     void this.#apply();
+    // A `rel="features"` link's `disabled` (or `rel`, or `tref`)
+    // toggle changes what the enclosing `<map-layer>`'s aggregated
+    // GeoJSON source should contain: inline light-DOM children of
+    // a now-disabled link must drop out of the source (and re-enter
+    // when re-enabled). The rebuild walker in
+    // `MapLayer.#rebuildFeatures` reads the link's `disabled`
+    // attribute directly, so all we need to do here is nudge the
+    // layer to re-run that walk. Idempotent — no-op if there are
+    // no features under this layer.
+    if (this.rel === 'features') {
+      this.parentLayer?.notifyFeaturesChanged();
+    }
   }
 
   /**

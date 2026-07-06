@@ -559,6 +559,14 @@ export class MapLayer extends HTMLElement {
         if (!child.checked || child.disabled) continue;
         for (const grand of child.children) {
           if (grand instanceof MapLink && grand.rel === 'features') {
+            // Author-set `<map-link rel="features" disabled>`: skip
+            // both the inline light-DOM `<map-feature>` children and
+            // any grafted-from-remote shadow-root children. In remote
+            // mode `#teardown` also wipes the shadow root when the
+            // disabled attribute is added, so the shadow tree is
+            // empty here; the filter is still cheap and correct for
+            // the inline path where the light DOM is authoritative.
+            if (grand.disabled) continue;
             const linkRoot: ParentNode = grand.shadowRoot ?? grand;
             for (const inner of linkRoot.children) {
               if (inner instanceof MapFeature) consumeFeature(inner);
