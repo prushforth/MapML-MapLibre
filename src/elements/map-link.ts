@@ -34,6 +34,18 @@ let nextLinkId = 0;
 const IMAGE_TYPE = /^image\//i;
 
 /**
+ * Absolute-URL matcher for the {@link MapLink.#resolveAgainstBase}
+ * fast path. Matches:
+ *   - `scheme://…` (e.g. `https://tile.example/…`)
+ *   - `//host/…` (protocol-relative)
+ *   - `data:…` / `blob:…` (opaque schemes)
+ *
+ * Anything not matching is treated as a relative reference and gets
+ * resolved against the link's base URL.
+ */
+const ABSOLUTE_URL_RE = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
+
+/**
  * `<map-link>` — minimal skeleton.
  *
  * Initial scope: `rel="tile" type="image/*"` inside a `<map-extent>` whose
@@ -119,6 +131,64 @@ export class MapLink extends HTMLElement {
     return shadowCrossingClosest(
       this,
       (el): el is MapLayer => el instanceof MapLayer
+    );
+  }
+
+  /**
+   * Base URL against which this link's `tref` (and any `href`)
+   * should resolve. For **shadow-hosted links** (i.e. this link
+   * lives inside a `<map-layer src="…">` remote MapML doc), the
+   * base is the remote doc's URL — so relative `tref`s in a
+   * remote doc address the remote server, not the host HTML page.
+   * For **light-DOM links**, the base is this element's own
+   * `baseURI` (the host page).
+   *
+   * Mirrors MapML.js's `getBase()` in `src/map-link.js:920-936`.
+   * The check `getRootNode() instanceof ShadowRoot` is the DOM-
+   * standard way to detect shadow hosting.
+   */
+  #getBaseUrl(): string {
+    const root = this.getRootNode();
+    if (root instanceof ShadowRoot) {
+      const host = root.host as HTMLElement;
+      const src = host.getAttribute('src');
+      if (src) return new URL(src, host.baseURI).href;
+    }
+    return this.baseURI;
+  }
+
+  /**
+   * Resolve a `tref` (possibly relative, possibly containing
+   * `{z}`/`{x}`/`{y}`-style placeholders) against this link's
+   * {@link #getBaseUrl}.
+   *
+   * Two subtleties:
+   *   1. **Absolute URLs are returned as-is.** The WHATWG URL
+   *      parser round-trips `{` → `%7B` even for absolute URLs,
+   *      which would break MapLibre's tile-URL template engine.
+   *      Since an absolute URL doesn't need base resolution, we
+   *      just short-circuit.
+   *   2. **Relative URLs preserve `{…}` placeholders.** Each
+   *      placeholder is temporarily swapped for a URL-safe
+   *      sentinel before `new URL(…)` runs, then swapped back on
+   *      the way out. This keeps `{z}/{x}/{y}` intact for relative
+   *      tile templates in a remote MapML doc.
+   */
+  #resolveAgainstBase(url: string): string {
+    // Fast path: absolute URL (or protocol-relative). Return
+    // unchanged so `{z}` etc. stay literal.
+    if (ABSOLUTE_URL_RE.test(url)) return url;
+    // Relative resolution with placeholder preservation.
+    const placeholders: string[] = [];
+    const marked = url.replace(/\{[^}]+\}/g, (m) => {
+      const key = `__MAPML_PH_${placeholders.length}__`;
+      placeholders.push(m);
+      return key;
+    });
+    const resolved = new URL(marked, this.#getBaseUrl()).href;
+    return resolved.replace(
+      /__MAPML_PH_(\d+)__/g,
+      (_m, idx) => placeholders[Number(idx)]!
     );
   }
 
@@ -376,7 +446,11 @@ export class MapLink extends HTMLElement {
     const zoomMeta = this.parentLayer?.zoomMeta;
     viewer.renderer.addRasterTileLayer({
       id,
-      tiles: [result.url],
+      // Resolve relative trefs against the owning `<map-layer>`'s
+      // `src` when this link is shadow-hosted. Absolute trefs pass
+      // through unchanged. `{z}`/`{x}`/`{y}` placeholders survive
+      // WHATWG URL parsing.
+      tiles: [this.#resolveAgainstBase(result.url)],
       scheme: this.tms ? 'tms' : 'xyz',
       visible: extent.renders,
       ...(attribution !== undefined ? { attribution } : {}),
@@ -446,7 +520,11 @@ export class MapLink extends HTMLElement {
     const attribution = this.#extractAttribution();
     viewer.renderer.addImageLayer({
       id,
-      url: first.url,
+      // Resolve relative trefs against the owning `<map-layer>`'s
+      // `src` when this link is shadow-hosted. `evaluateImageTemplate`
+      // has already fully expanded query-string variables, so no
+      // placeholder concerns here.
+      url: this.#resolveAgainstBase(first.url),
       coordinates: first.coordinates,
       visible: extent.renders,
       ...(attribution !== undefined ? { attribution } : {})
@@ -474,7 +552,7 @@ export class MapLink extends HTMLElement {
         return;
       }
       viewer.renderer.updateImageLayer(id, {
-        url: next.url,
+        url: this.#resolveAgainstBase(next.url),
         coordinates: next.coordinates
       });
     };
@@ -573,12 +651,19 @@ export class MapLink extends HTMLElement {
       return [];
     }
 
+    // Resolve relative trefs against the owning `<map-layer>`'s
+    // `src` when this link is shadow-hosted, else against the host
+    // page. This is what makes `queryFeatureCSFallback`-style
+    // remote docs work: their `tref`s are relative to the remote
+    // doc's URL, not the page's.
+    const url = this.#resolveAgainstBase(resolved.url);
+
     let response: Response;
     try {
-      response = await fetch(resolved.url, { redirect: 'follow' });
+      response = await fetch(url, { redirect: 'follow' });
     } catch (err) {
       console.warn(
-        `<map-link rel="query"> fetch failed for ${resolved.url}: ${
+        `<map-link rel="query"> fetch failed for ${url}: ${
           err instanceof Error ? err.message : String(err)
         }`
       );
@@ -587,7 +672,7 @@ export class MapLink extends HTMLElement {
     if (!this.#connected) return [];
     if (!response.ok) {
       console.warn(
-        `<map-link rel="query"> non-OK response for ${resolved.url}: HTTP ${response.status}`
+        `<map-link rel="query"> non-OK response for ${url}: HTTP ${response.status}`
       );
       return [];
     }

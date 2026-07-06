@@ -863,12 +863,29 @@ ${featureFocusCss}`;
     // MapML.js's `queryable()`, which gates on
     // `layer.checked && !layer.hidden && rel="query"` before
     // enrolling a template in the click dispatch.
+    // DOM order: walk `<map-link>` descendants and filter to the
+    // subset that (a) registered themselves with the coordinator,
+    // (b) satisfy {@link MapLink.isVisible} (tref present, not
+    // disabled, current zoom in-range, bounds overlap the viewport)
+    // and (c) whose owning `<map-extent>.renders` is true
+    // (`checked` on both the extent and the parent `<map-layer>`).
+    // An unchecked extent must not fire its query links even though
+    // MapLibre's `click` event still fires on the canvas — matches
+    // MapML.js's `queryable()`, which gates on
+    // `layer.checked && !layer.hidden && rel="query"` before
+    // enrolling a template in the click dispatch.
+    //
+    // `<map-layer src="…">` grafts extents + links into its shadow
+    // root; we walk each layer's `contentRoot` so shadow-hosted
+    // query links are found alongside inline ones, in DOM order.
     const domLinks: MapLink[] = [];
-    for (const el of this.querySelectorAll<MapLink>('map-link')) {
-      if (!registered.has(el)) continue;
-      if (!el.isVisible()) continue;
-      if (el.parentExtent?.renders !== true) continue;
-      domLinks.push(el);
+    for (const layer of this.#layers) {
+      for (const el of layer.contentRoot.querySelectorAll<MapLink>('map-link')) {
+        if (!registered.has(el)) continue;
+        if (!el.isVisible()) continue;
+        if (el.parentExtent?.renders !== true) continue;
+        domLinks.push(el);
+      }
     }
     if (domLinks.length === 0) return;
 

@@ -110,6 +110,15 @@ export class MapLayer extends HTMLElement {
   #fetchError = false;
 
   /**
+   * Counter for consecutive projection-alternate re-fetches during
+   * one `#loadRemote` chain. Reset on any successful non-alternate
+   * load. Bumped by {@link #selectAlternate}; aborts with a
+   * `console.warn` when it exceeds `#MAX_ALT_REDIRECTS`.
+   */
+  #altRedirects = 0;
+  static readonly #MAX_ALT_REDIRECTS = 3;
+
+  /**
    * Attach the shadow root lazily on the first `src` load rather
    * than eagerly in the constructor. `<map-layer>` without `src`
    * keeps its light-DOM authoring model unchanged — no shadow root
@@ -1116,6 +1125,15 @@ export class MapLayer extends HTMLElement {
     }
     shadow.appendChild(frag);
 
+    // Projection negotiation (Rm.10): if the remote doc declares a
+    // native projection that doesn't match the viewer's, walk its
+    // <map-link rel="alternate" projection="…"> children for a
+    // compatible URL and re-fetch. `#selectAlternate` returns true
+    // when it kicked off a re-fetch, in which case bail out so the
+    // rest of this pass doesn't run — the alternate load will run
+    // its own notify + validate on completion.
+    if (this.#selectAlternate(url)) return;
+
     // Force the layer control (and, indirectly, the LayerControl
     // fieldset for this layer) to redraw with the new label / extent
     // count. `mapml:layerschanged` also propagates so downstream
@@ -1123,6 +1141,9 @@ export class MapLayer extends HTMLElement {
     this.viewer?.notifyLayersChanged();
     // Re-tally disabled state now that extents may have arrived.
     this.validateDisabled();
+    // Successful non-alternate load: reset the redirect counter so a
+    // *subsequent* author-driven `src` change starts from zero.
+    this.#altRedirects = 0;
   }
 
   /**
@@ -1161,6 +1182,122 @@ export class MapLayer extends HTMLElement {
         cancelable: false
       })
     );
+  }
+
+  /**
+   * Read the remote MapML doc's declared projection from its
+   * `<map-head>` \u2014 grafted into the shadow root by this point.
+   * Precedence mirrors MapML.js:
+   *   1. `<map-meta name="projection" content="\u2026">` in the shadow root
+   *      (equivalent to the fetched doc's `<map-head>`).
+   *   2. Fallback: the first `<map-extent units="\u2026">` in the shadow.
+   *
+   * Returns `null` when neither exists \u2014 no projection declared,
+   * no mismatch to detect, negotiation is skipped.
+   */
+  #getRemoteProjection(): string | null {
+    const root = this.shadowRoot;
+    if (!root) return null;
+    for (const child of root.children) {
+      if (
+        child.tagName.toLowerCase() === 'map-meta' &&
+        (child.getAttribute('name') ?? '').toLowerCase() === 'projection'
+      ) {
+        const content = child.getAttribute('content');
+        if (content) return content.trim();
+      }
+    }
+    // Fallback to the first `<map-extent units>` in DOM order.
+    for (const child of root.children) {
+      if (child.tagName.toLowerCase() === 'map-extent') {
+        const units = child.getAttribute('units');
+        if (units) return units.trim();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Projection negotiation. Called by {@link #loadRemote} after the
+   * initial graft. If the remote doc's declared projection differs
+   * from the viewer's projection AND the shadow content declares a
+   * `<map-link rel="alternate" projection="\u2026" href="\u2026">` matching
+   * the viewer's projection, this:
+   *
+   *   1. Resolves the alternate's `href` against `currentSrc` (the
+   *      URL that was just fetched \u2014 matches MapML.js: alternates
+   *      are relative to the current remote doc, not the host page).
+   *   2. Bumps `#altRedirects`; aborts with a warn when the count
+   *      exceeds `#MAX_ALT_REDIRECTS` (guards against a chain of
+   *      alternates each mismatched with no viable target).
+   *   3. Sets `this.src = absoluteAlternateUrl`, which fires
+   *      `attributeChangedCallback('src', \u2026)` and triggers a fresh
+   *      `#loadRemote()` pass.
+   *
+   * Returns `true` when a re-fetch was kicked off (caller bails);
+   * `false` when the doc's projection matches, or no matching
+   * alternate exists (caller finalises the current load with a
+   * console warn \u2014 v1 renders in the native projection, which for
+   * OSMTILE-only support means visibly-wrong tiles). Matches
+   * MapML.js's `selectAlternateOrChangeProjection` at
+   * `src/layer.js:409-433`.
+   */
+  #selectAlternate(currentSrc: string): boolean {
+    const mapProj = this.viewer?.projection;
+    const layerProj = this.#getRemoteProjection();
+    if (!mapProj || !layerProj || layerProj === mapProj) {
+      return false;
+    }
+    // Look for a matching alternate directly under the shadow root
+    // \u2014 matches the fetched doc's `<map-head>` shape.
+    let alternate: HTMLElement | null = null;
+    const root = this.shadowRoot;
+    if (root) {
+      for (const child of root.children) {
+        if (child.tagName.toLowerCase() !== 'map-link') continue;
+        const rel = (child.getAttribute('rel') ?? '').toLowerCase();
+        // MapML uses space-separated rel token lists; upstream's
+        // selector is `[rel~="alternate"]`.
+        if (!rel.split(/\s+/).includes('alternate')) continue;
+        if (child.getAttribute('projection') !== mapProj) continue;
+        const href = child.getAttribute('href');
+        if (href) {
+          alternate = child as HTMLElement;
+          break;
+        }
+      }
+    }
+    if (alternate === null) {
+      console.warn(
+        `<map-layer src>: projection mismatch ` +
+          `(map=${mapProj}, layer=${layerProj}) with no matching ` +
+          `<map-link rel="alternate" projection="${mapProj}">; ` +
+          `rendering in the native projection may produce garbage`
+      );
+      return false;
+    }
+    this.#altRedirects += 1;
+    if (this.#altRedirects > MapLayer.#MAX_ALT_REDIRECTS) {
+      console.warn(
+        `<map-layer src>: alternate re-fetch loop aborted after ` +
+          `${MapLayer.#MAX_ALT_REDIRECTS} redirects starting from ${currentSrc}`
+      );
+      this.#altRedirects = 0;
+      return false;
+    }
+    const href = alternate.getAttribute('href')!;
+    // `currentSrc` may be relative (matches whatever the author put
+    // in the `src` attribute); `new URL(rel, rel)` throws, so
+    // absolutize against `this.baseURI` first.
+    const currentAbsolute = new URL(currentSrc, this.baseURI).href;
+    const absoluteUrl = new URL(href, currentAbsolute).href;
+    // Setting the attribute triggers `attributeChangedCallback`,
+    // which calls `#loadRemote()` for the alternate URL. Do this
+    // *after* incrementing the counter so a same-projection loop
+    // (mismatched alternate → same doc → same mismatch → …)
+    // hits the ceiling.
+    this.setAttribute('src', absoluteUrl);
+    return true;
   }
 }
 

@@ -6,6 +6,32 @@ use absolute-ish paths so they can be opened from this repo's workspace.
 For the upstream test-suite mapping (which MapML.js tests are covered,
 deferred, or out of scope) see [tests-migration.md](tests-migration.md).
 
+## Remote + inline authoring parity — a standing rule
+
+`<map-layer src="…">` is now a supported feature. Every new
+feature landed from here on **MUST work equivalently in both
+authoring modes** — inline light-DOM children of `<map-layer>`,
+*and* the same children grafted into the layer's shadow root from
+a fetched MapML document.
+
+Practical rules (full detail in
+[.github/BEHAVIOURS.md](.github/BEHAVIOURS.md#remote--inline-parity--a-standing-invariant)):
+
+- Walk `layer.contentRoot`, never `layer.children`, when
+  iterating a `<map-layer>`'s MapML descendants.
+- Use `shadowCrossingClosest` / `shadowCrossingClosestByTag`
+  ([src/core/shadow.ts](src/core/shadow.ts)), never
+  `Element.closest()`, for parent lookups from a descendant of a
+  potentially-remote `<map-layer>`.
+- Route relative `tref` / `href` construction through
+  `MapLink.#getBaseUrl()` / `#resolveAgainstBase()` so URLs in a
+  remote doc resolve against the doc's URL, not the host page.
+- Add a Playwright smoke covering the remote-DOM path to
+  [tests/remote-layer.spec.ts](tests/remote-layer.spec.ts) when
+  the feature is user-observable through a `<map-layer src>`.
+- Deferred inline-only pieces go on row Rm.15 in BEHAVIOURS.md;
+  don't ship silent parity gaps.
+
 ## LayerControl — markup port from MapML.js  *(done; gaps below)*
 
 The DOM produced by [src/controls/LayerControl.ts](src/controls/LayerControl.ts)
@@ -816,6 +842,131 @@ Slice scope for v1 remote content:
 Reference: MapML.js's `src/layer.js` shadow-root branches,
 `src/mapml/layers/MapLayer.js` `_extractInternal(…)`, and the
 `static` attribute handling (MapML fragments cached server-side).
+
+## `<map-link rel="tile">` — WMS-GetMap-per-tile variant  *(scheduled; after `rel="features">`, before `<map-style>`)*
+
+MapML's `<map-link rel="tile">` has two shapes on the wire:
+
+1. **Tile-index tref** *(shipped)* — `{z}` / `{col}` / `{row}` template
+   variables backed by `<map-input type="zoom">` +
+   `<map-input type="location" units="tilematrix" axis="column|row">`.
+   Feeds straight into MapLibre's native `{x}/{y}/{z}` raster tile
+   source via [`evaluateTileTemplate`](src/core/template.ts) →
+   [`addRasterTileLayer`](src/renderer/MapLibreRenderer.ts).
+2. **Bbox tref** *(this item)* — each tile URL is a WMS `GetMap`
+   parameterised by a PCRS bbox
+   (`bbox={txmin},{tymin},{txmax},{tymax}`), backed by four
+   viewport-corner inputs of the shape
+   `<map-input type="location" units="tilematrix"
+   axis="easting|northing" position="top-left|top-right|bottom-left">`.
+   Common GeoServer-generated MapML doc shape:
+
+   ```xhtml
+   <map-extent units="OSMTILE" label="USA Population" checked="checked">
+     <map-input name="z" type="zoom" min="0" max="18"/>
+     <map-input name="txmin" type="location" position="top-left"
+                axis="easting"  units="tilematrix" min="…" max="…"/>
+     <map-input name="tymin" type="location" position="bottom-left"
+                axis="northing" units="tilematrix" min="…" max="…"/>
+     <map-input name="txmax" type="location" position="top-right"
+                axis="easting"  units="tilematrix" min="…" max="…"/>
+     <map-input name="tymax" type="location" position="top-left"
+                axis="northing" units="tilematrix" min="…" max="…"/>
+     <map-link rel="tile"  tref="…?bbox={txmin},{tymin},{txmax},{tymax}…"/>
+     <map-input name="i" type="location" axis="i" units="tile"/>
+     <map-input name="j" type="location" axis="j" units="tile"/>
+     <map-link rel="query" tref="…?bbox={txmin},{tymin},{txmax},{tymax}&amp;x={i}&amp;y={j}…"/>
+   </map-extent>
+   ```
+
+Status today: [`maplibreTokenFor()`](src/core/template.ts) only
+recognises shape #1. Shape #2 falls through and
+[`evaluateTileTemplate`](src/core/template.ts) returns
+`kind: 'error'`; `MapLink.#applyTile` warns and installs nothing.
+`rel="query"` with the same bbox tref hits the same wall for its
+per-tile shared variables.
+
+Not architecturally blocked at OSMTILE: [`osmtileTcrsToPcrs`](src/core/crs.ts) /
+[`osmtileTilematrixToPcrs`](src/core/crs.ts) already ship the
+closed-form transform from tile `x/y/z` → PCRS bbox in Web Mercator
+meters. What's missing is the URL-rewriting seam, because MapLibre's
+native raster source only interpolates `{x}/{y}/{z}` inside the
+final tile URL. Standard workaround:
+[`maplibregl.addProtocol`](https://maplibre.org/maplibre-gl-js/docs/API/classes/Map/#addprotocol)
+lets us register a custom scheme (e.g. `mapml-wms://`) whose handler
+is invoked once per tile with the concrete `x/y/z`; the handler
+computes the PCRS bbox, substitutes into the stored tref, fetches,
+and returns the bytes.
+
+Slice scope (all OSMTILE-only; non-OSMTILE inherits the same design
+once proj4 + CRS tables land):
+
+- **Template engine** — extend
+  [`maplibreTokenFor()`](src/core/template.ts) (or add
+  `evaluateBboxTileTemplate`) to recognise
+  `<map-input type="location" units="tilematrix" axis="easting|northing"
+  position="top-left|top-right|bottom-left|bottom-right">`. Instead
+  of `{x}` / `{y}` substitution, emit a wrapper URL of the shape
+  `mapml-wms://<opaque-id>/{z}/{x}/{y}` and stash `{ tref, tokenMap,
+  extentUnits }` in a per-id lookup keyed off the `<map-link>`
+  identity so cache keys are stable across renders.
+- **Renderer** — register a `mapml-wms` protocol handler in
+  [MapLibreRenderer](src/renderer/MapLibreRenderer.ts) on first use.
+  Parse `<opaque-id>` + `z/x/y` from the URL, look up the tref +
+  token-to-corner map, use
+  `osmtileTcrsToPcrs(x*256, y*256, z)` for the `top-left` corner
+  and `((x+1)*256, (y+1)*256, z)` for `bottom-right` to derive
+  `txmin`, `tymin`, `txmax`, `tymax`. Substitute into the tref,
+  `fetch` with `AbortController` bound to the tile request, return
+  `{ data: ArrayBuffer }`.
+- **`MapLink.#applyTile`** — call the new evaluator; if it returns
+  a `mapml-wms://` URL, pass through to `addRasterTileLayer`
+  unchanged. Attribution routes through the same
+  `metadata['mapml:attribution']` slot the `rel="image">` path
+  already uses.
+- **`rel="query"` bbox variant** — smaller companion piece.
+  [`evaluateQueryTemplate`](src/core/template.ts) already supports
+  the viewport-corner shape for `units="pcrs"`. At OSMTILE
+  `units="tilematrix" axis="easting|northing"` refers to the same
+  coordinate space as `units="pcrs"` — add a name-alias branch in
+  `imageValueFor` / `locationEdge` so the four viewport-corner
+  tilematrix inputs resolve to the same PCRS edge readings.
+- **Tests** — Playwright spec at `tests/wms-tile.spec.ts`,
+  fake-host network interception (same pattern as
+  [tests/wms-image.spec.ts](tests/wms-image.spec.ts) /
+  [tests/wms-query.spec.ts](tests/wms-query.spec.ts)). Verify:
+  initial tile requests fire with correct per-tile bboxes for the
+  visible viewport; panning triggers new requests with new bboxes;
+  the paired `rel="query"` click on the same extent substitutes
+  the tile's bbox + cursor `i` / `j`; unsupported `<map-input>`
+  axis/units warn and skip. Flips upstream
+  `layers/templatedTileLayer.test.js` and the WMTS-as-WMS half of
+  `layers/staticTileLayer.test.js` from *partially done* to
+  *covered* at OSMTILE.
+
+Deferred subtleties (noted so they don't re-surprise):
+
+- **`step` attribute** — WMS `GetMap` doesn't rescale for free, so
+  the per-zoom refetch is baseline behaviour (matches upstream
+  `TemplatedTileLayer`). Nothing to defer, unlike `rel="image">`
+  where MapLibre's raster source stretched on zoom.
+- **Cache keys** — MapLibre caches by URL; the opaque-id must be
+  stable across renders of the same `<map-link>`. Use a WeakMap
+  keyed off the element (falls back to a monotonic counter for
+  elements re-grafted via `outerHTML`).
+- **Cross-origin** — WMS servers often set restrictive CORS. Same
+  problem `rel="image">` already has; document once and share the
+  troubleshooting note.
+- **Non-OSMTILE** — same design, but the tile-corner PCRS math
+  needs proj4 + the per-projection CRS tables. Ships with the
+  broader non-OSMTILE unlock.
+
+Reference: `../MapML.js/src/mapml/layers/TemplatedTileLayer.js`
+(the `_setUpTileTemplateVars` + `_getMetaExtent` branches) —
+Leaflet's `L.TileLayer.getTileUrl()` returns an arbitrary string,
+which lets MapML.js do the PCRS-per-tile math inline. Our
+`addProtocol` handler is the MapLibre-shaped equivalent of that
+seam.
 
 ## Out-of-scope reminders (already noted in the porting plan)
 

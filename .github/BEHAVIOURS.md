@@ -3,7 +3,11 @@
 **Status**: work in progress. Seeded with the `rel="query"` section (Q.*)
 as a worked example — the shape will be applied to every other feature
 family (`<map-feature>`, `<map-caption>`, `<map-link rel="image">`,
-LayerControl, etc.) as we sweep back through them.
+LayerControl, etc.) as we sweep back through them. Remote content
+via `<map-layer src="…">` is a supported feature (Rm.* section);
+new features MUST maintain remote + inline parity — see the
+[standing invariant](#remote--inline-parity--a-standing-invariant)
+below.
 
 ## Why this document exists
 
@@ -41,6 +45,55 @@ be able to observe from black-box interaction with the map, along with:
 3. **When investigating a bug**, check whether the behaviour is
    catalogued. If not, add it as part of the fix so the same class
    of bug isn't re-discovered later.
+
+## Remote + inline parity — a standing invariant
+
+`<map-layer src="…">` is a **supported feature** (Slices A + B + C
+shipped; see the `Rm.*` section below). From this point on **every
+new feature MUST work equivalently for both authoring modes**:
+
+- **Inline authoring** — `<map-extent>` / `<map-feature>` /
+  `<map-link>` / `<map-meta>` / `<map-style>` children of a
+  `<map-layer>` in the host page's light DOM.
+- **Remote authoring** — the same children grafted into the
+  `<map-layer>`'s shadow root from a fetched MapML document.
+
+Practical rules for contributors:
+
+- **Children-walking code** must go through `layer.contentRoot`
+  ([src/core/shadow.ts](../src/core/shadow.ts) `contentRootOf`), which
+  returns the shadow root for `<map-layer src>` and the element
+  itself otherwise. Never use `layer.children` or
+  `layer.querySelector(...)` directly for anything that could be
+  authored either way.
+- **Parent-lookup code** must use `shadowCrossingClosest`
+  ([src/core/shadow.ts](../src/core/shadow.ts)) — never
+  `Element.closest()` — because `closest()` stops at shadow
+  boundaries and returns `null` for remote-hosted descendants.
+  `parentLayer` / `parentExtent` getters on `<map-extent>`,
+  `<map-feature>`, and `<map-link>` already do this.
+- **Ancestor caches in `connectedCallback`** should use
+  `shadowCrossingClosestByTag` (pre-upgrade-safe tag walker) rather
+  than `closest()`.
+- **URL construction for `tref` / `href`** must go through
+  `MapLink.#getBaseUrl()` / `#resolveAgainstBase()`
+  ([src/elements/map-link.ts](../src/elements/map-link.ts)) so a
+  relative URL in a remote MapML doc resolves against the doc's own
+  URL, not the host HTML page.
+- **New Playwright tests** should either exercise the feature
+  through a remote fixture explicitly, or reuse the shared inline
+  paths and add a smoke test in [tests/remote-layer.spec.ts](../tests/remote-layer.spec.ts)
+  proving the shadow path still works. The
+  [tests/remote-alternate.spec.ts](../tests/remote-alternate.spec.ts)
+  suite covers the URL-resolution + projection-negotiation edges.
+- **BEHAVIOURS.md entries** should call out any remote-only
+  wrinkles (typically in the Rm.* section, or as a sub-row on the
+  feature-family entry).
+
+Deviations from parity — features that cannot yet work through a
+`<map-layer src>` — are enumerated in row Rm.15 (v1 explicit
+deferrals). Add to that row when you find a new one; don't ship
+inline-only support silently.
 
 ## Format of a behaviour entry
 
@@ -1318,14 +1371,22 @@ when the response doesn't declare its own.
   with map-meta[name=cs]"`
 
 **MapML-MapLibre implementation**:
-- **Not yet implemented.** Blocked on `<map-layer src="…">` remote-
-  content support (next major slice).
+- **Partially covered.** Slice C shipped the shadow-hosted tref
+  base-URL resolution — the core plumbing that makes a remote
+  MapML doc's relative `<map-link rel="query">` fire fetches
+  against the doc's own URL (not the host page). See
+  [Rm.11](#rm11-shadow-hosted-query-map-link-resolves-relative-tref-against-the-remote-doc-url).
+  Still pending: the `<map-meta name="cs">` fallback for query
+  responses that don't declare their own CS (the "CS-fallback"
+  part of the upstream test name). That's an independent
+  follow-on — nothing to do with remote content per se, and it
+  hasn't landed for inline query layers either.
 
 **Status**:
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | queryFeatureCSFallback.test.js |
-| MapML-MapLibre   | **not implemented** | blocked on remote content |
+| MapML-MapLibre   | **partially covered** | Rm.11 shipped the shadow-hosted tref part; CS fallback pending |
 | OpenLayers-port  | pending | |
 
 #### Q.30 Feature geometry rendered as visible highlight during popup
@@ -1840,7 +1901,7 @@ doc's URL, not the host page).
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | zoomChangeProjection.test.js |
-| MapML-MapLibre   | **pending — Slice C** | |
+| MapML-MapLibre   | **covered — Slice C shipped** | [tests/remote-alternate.spec.ts](../tests/remote-alternate.spec.ts) *"Rm.10 projection mismatch triggers alternate re-fetch to a compatible doc"* + *"Rm.10 alternate loop aborts after MAX_ALT_REDIRECTS with a console.warn"*. Implementation: `#selectAlternate` in [src/elements/map-layer.ts](../src/elements/map-layer.ts) walks the shadow root for `<map-link rel~="alternate" projection="…" href>`, absolutises `href` against `this.baseURI` → `currentSrc` → alternate URL, then `setAttribute('src', absoluteUrl)` re-fires the fetch. Loop guard: `#altRedirects` counter with `#MAX_ALT_REDIRECTS = 3` warns + aborts. Reset to 0 on any successful non-alternate load. |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1892,7 +1953,7 @@ remote MapML doc's URL, **not** the host HTML page's `baseURI`.
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | queryFeatureCSFallback.test.js |
-| MapML-MapLibre   | **pending — Slice C** | flips [Q.29](#q29-remote-queryable-layer-via-map-layer-src) to covered |
+| MapML-MapLibre   | **covered — Slice C shipped** | [tests/remote-alternate.spec.ts](../tests/remote-alternate.spec.ts) *"Rm.11 shadow-hosted query `<map-link>` resolves relative tref against the remote doc URL"*. Implementation: `MapLink.#getBaseUrl()` returns the shadow-host `<map-layer src>` URL for shadow-hosted links, else `this.baseURI`. `#resolveAgainstBase()` preserves `{…}` placeholders (WHATWG URL parser would otherwise percent-encode them, breaking MapLibre's tile-URL template). Also flips [Q.29](#q29-remote-queryable-layer-via-map-layer-src) to covered for the tref-resolution part; upstream's `queryFeatureCSFallback.test.js` additionally exercises `<map-meta name="cs">` fallback for query responses that don't declare their own CS, which stays pending (separate follow-on). |
 | OpenLayers-port  | pending | |
 
 ---
@@ -1916,7 +1977,7 @@ not the host page. Also applies to `rel="image"` `tref`s.
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered (behavioural) | |
-| MapML-MapLibre   | **pending — Slice C** | |
+| MapML-MapLibre   | **covered — Slice C shipped** | [tests/remote-alternate.spec.ts](../tests/remote-alternate.spec.ts) *"Rm.12 shadow-hosted tile `<map-link>` resolves relative tref against the remote doc URL"*. Same `#resolveAgainstBase()` machinery as Rm.11; the fast-path for already-absolute URLs (`ABSOLUTE_URL_RE` in map-link.ts) preserves `{z}/{x}/{y}` in author-declared absolute tile trefs (e.g. `https://tile.example/{z}/{x}/{y}.png`). |
 | OpenLayers-port  | pending | |
 
 ---
@@ -2027,7 +2088,7 @@ them for the "slice-completeness gate" methodology:
 | P. | Projection defaults + `rel="alternate"` negotiation | TBD |
 | Q. | `<map-link rel="query">` | **seeded above** |
 | R. | Reload / navigation history | TBD |
-| Rm. | Remote content (`<map-layer src="…">`) | **seeded above** — Slices A + B shipped, Slice C pending |
+| Rm. | Remote content (`<map-layer src="…">`) | **seeded above** — Slices A + B + C shipped |
 | S. | Scale control | TBD |
 | Sc. | Scroll / gesture handling | TBD |
 | T. | `<map-link rel="tile">` (templated raster tiles) | TBD |
