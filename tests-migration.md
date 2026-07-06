@@ -94,7 +94,7 @@ parity for the underlying behaviour.
 | core/projectionChange.test.js | DEFER | pending | | Live projection switching; not on v1 roadmap. |
 | core/projectionDefault.test.js | DONE | done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Viewer defaults to OSMTILE" + "layer renders" effectively covered by our smoke tests. |
 | core/reticle.test.js | PORT | covered | [tests/crosshair.spec.ts](tests/crosshair.spec.ts) | Crosshair reticle + keyboard-triggered query at map centre (Space / Enter). All 4 upstream cases covered plus 9 extra edge cases (mounting, mousedown-clears-focus, blur-clears-focus, parent-layer un-check cascade, hidden-crosshair Space no-op, `preventDefault` scroll guard). See [.github/BEHAVIOURS.md](.github/BEHAVIOURS.md) Q.28.1\u2013Q.28.10 for the behavioural contract. |
-| core/scroll.test.js | PORT | pending | | Map scroll does not scroll document. Quick win; verify MapLibre's wheel handling matches. |
+| core/scroll.test.js | PORT | done | [tests/scroll.spec.ts](tests/scroll.spec.ts) | ArrowRight over the focused map + wheel over the canvas both leave `window.scrollX`/`scrollY` at 0 (upstream parity + MapLibre's stock `preventDefault` on wheel). Includes a spacer-element control case proving the page is scrollable so the zero-scroll assertions aren't vacuous. |
 | core/searchCustomHandler.test.js | DEFER | pending | | SearchButton + custom handler. Whole search feature deferred. |
 | core/searchDefault.test.js | DEFER | pending | | as above. |
 | core/searchDisabled.test.js | DEFER | pending | | as above. |
