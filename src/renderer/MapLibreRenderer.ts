@@ -14,6 +14,10 @@ import type { Locale } from '../i18n/locale';
 import { defaultLocale } from '../i18n/locale';
 import { osmtilePcrsToGcrs, osmtileTilematrixToPcrs } from '../core/crs';
 import type { TileCorner } from '../core/template';
+import {
+  DEFAULT_FEATURE_PAINT,
+  type PaintOverrides
+} from '../core/paintExpressions';
 
 const EMPTY_STYLE = {
   version: 8 as const,
@@ -54,6 +58,17 @@ export class MapLibreRenderer implements MapRenderer {
    * Instantiated on {@link init} and torn down in {@link destroy}.
    */
   #featureFocusIndex: FeatureFocusIndex | undefined;
+
+  /**
+   * Cached per-source paint overrides published by
+   * {@link setFeatureStyle}. Retained so
+   * {@link addOrUpdateFeatureCollection} can re-apply them on the
+   * fill / line / circle sub-layers whenever the source is
+   * (re-)registered — otherwise a `<map-feature>` mutation that
+   * happens *after* the style was published would silently revert
+   * the paint.
+   */
+  #featureStyleOverrides = new Map<string, PaintOverrides>();
 
   /**
    * The proxy element (if any) that opened the currently-visible
@@ -459,6 +474,13 @@ export class MapLibreRenderer implements MapRenderer {
       });
       this.#bindFeatureHoverHandlers(circle);
     }
+    // Re-apply any cached `<map-style>` overrides so a source that
+    // was torn down + re-registered (e.g. because the layer went
+    // empty and then a new `<map-feature>` was pasted in) picks up
+    // the styles the author already declared. No-op when the source
+    // has no pending overrides.
+    const cachedOverrides = this.#featureStyleOverrides.get(id);
+    if (cachedOverrides) this.#applyFeatureStyle(id, cachedOverrides);
   }
 
   removeLayer(id: string): void {
@@ -493,6 +515,12 @@ export class MapLibreRenderer implements MapRenderer {
     // `<map-feature>`. Safe to call even for raster layers — the
     // index simply no-ops when the id has no entries.
     this.#featureFocusIndex?.setFeatureFocusItems(id, []);
+    // Drop any cached paint overrides so a later `<map-layer>` that
+    // happens to reuse the same id doesn't inherit stale styles
+    // (composite ids are monotonic per renderer instance so the
+    // collision is theoretical, but the cache growing unbounded
+    // isn't).
+    this.#featureStyleOverrides.delete(id);
     // Nothing sub-layered survives to fire mouseleave — retract the
     // caption popup + any open content popup so they don't linger
     // over an empty map when the last hovered composite goes away.
@@ -566,6 +594,108 @@ export class MapLibreRenderer implements MapRenderer {
     // `destroy`; callers can safely invoke this before either without
     // getting a runtime error.
     this.#featureFocusIndex?.setFeatureFocusItems(sourceId, items);
+  }
+
+  setFeatureStyle(sourceId: string, overrides: PaintOverrides): void {
+    // Cache the overrides regardless of whether the source is
+    // currently registered — a subsequent
+    // `addOrUpdateFeatureCollection` will re-apply from the cache.
+    // Empty bundles collapse to a removal from the cache so the
+    // fall-back to `DEFAULT_FEATURE_PAINT` becomes permanent (the
+    // author dropped their `<map-style>` block, no need to keep a
+    // stale entry alive).
+    const isEmpty =
+      Object.keys(overrides.fill).length === 0 &&
+      Object.keys(overrides.line).length === 0 &&
+      Object.keys(overrides.circle).length === 0;
+    if (isEmpty) {
+      this.#featureStyleOverrides.delete(sourceId);
+    } else {
+      this.#featureStyleOverrides.set(sourceId, overrides);
+    }
+    this.#applyFeatureStyle(sourceId, overrides);
+  }
+
+  /**
+   * Push each override in `overrides` to the matching sub-layer, and
+   * reset any *un-overridden* paint property back to its baseline
+   * default. Called both by {@link setFeatureStyle} and by
+   * {@link addOrUpdateFeatureCollection} after freshly-registering a
+   * source's sub-layers.
+   */
+  #applyFeatureStyle(sourceId: string, overrides: PaintOverrides): void {
+    const map = this.#map;
+    if (!map) return;
+    const { fill, line, circle } = featureSubLayerIds(sourceId);
+    if (map.getLayer(fill)) {
+      map.setPaintProperty(
+        fill,
+        'fill-color',
+        overrides.fill['fill-color'] ?? DEFAULT_FEATURE_PAINT['fill-color']
+      );
+      map.setPaintProperty(
+        fill,
+        'fill-opacity',
+        overrides.fill['fill-opacity'] ?? DEFAULT_FEATURE_PAINT['fill-opacity']
+      );
+    }
+    if (map.getLayer(line)) {
+      map.setPaintProperty(
+        line,
+        'line-color',
+        overrides.line['line-color'] ?? DEFAULT_FEATURE_PAINT['line-color']
+      );
+      map.setPaintProperty(
+        line,
+        'line-opacity',
+        overrides.line['line-opacity'] ?? DEFAULT_FEATURE_PAINT['line-opacity']
+      );
+      map.setPaintProperty(
+        line,
+        'line-width',
+        overrides.line['line-width'] ?? DEFAULT_FEATURE_PAINT['line-width']
+      );
+      // `line-dasharray` has no meaningful baseline (undefined → solid
+      // line). Skip the reset when neither side provides a value so
+      // MapLibre keeps its own default.
+      if (overrides.line['line-dasharray'] !== undefined) {
+        map.setPaintProperty(
+          line,
+          'line-dasharray',
+          overrides.line['line-dasharray']
+        );
+      }
+    }
+    if (map.getLayer(circle)) {
+      map.setPaintProperty(
+        circle,
+        'circle-color',
+        overrides.circle['circle-color'] ?? DEFAULT_FEATURE_PAINT['circle-color']
+      );
+      map.setPaintProperty(
+        circle,
+        'circle-radius',
+        overrides.circle['circle-radius'] ?? DEFAULT_FEATURE_PAINT['circle-radius']
+      );
+      map.setPaintProperty(
+        circle,
+        'circle-stroke-color',
+        overrides.circle['circle-stroke-color'] ??
+          DEFAULT_FEATURE_PAINT['circle-stroke-color']
+      );
+      map.setPaintProperty(
+        circle,
+        'circle-stroke-width',
+        overrides.circle['circle-stroke-width'] ??
+          DEFAULT_FEATURE_PAINT['circle-stroke-width']
+      );
+      map.setPaintProperty(
+        circle,
+        'circle-stroke-opacity',
+        overrides.circle['circle-stroke-opacity'] ??
+          DEFAULT_FEATURE_PAINT['circle-stroke-opacity']
+      );
+    }
   }
 
   openContentPopup({

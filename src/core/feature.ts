@@ -166,7 +166,25 @@ function ringsFromPolygonElement(polygon: Element): [number, number][][] {
  * `<map-polygon>` per polygon (each with its own `<map-coordinates>`).
  */
 export function shapesFromGeometry(geometry: Element): FeatureShape[] {
-  const out: FeatureShape[] = [];
+  return shapesFromGeometryWithSource(geometry).map((entry) => entry.shape);
+}
+
+/**
+ * Same DOM walk as {@link shapesFromGeometry}, but also returns the
+ * source element each shape came from. The source element is the
+ * direct child of `<map-geometry>` (`<map-polygon>`, `<map-linestring>`,
+ * `<map-multipoint>`, …) — the node MapML.js authors historically
+ * decorate with a `class` attribute for CSS styling (Leaflet renders
+ * one SVG element per geometry child and copies the `class` onto it).
+ *
+ * `<map-style>` compilation reads the class from these source elements
+ * so a `<map-polygon class="a">` under a `<map-feature>` picks up
+ * `.a { fill: red }` rules, matching MapML.js behaviour.
+ */
+export function shapesFromGeometryWithSource(
+  geometry: Element
+): Array<{ shape: FeatureShape; source: Element }> {
+  const out: Array<{ shape: FeatureShape; source: Element }> = [];
   for (const shape of Array.from(geometry.children)) {
     const tag = shape.tagName.toLowerCase();
     if (
@@ -180,18 +198,30 @@ export function shapesFromGeometry(geometry: Element): FeatureShape[] {
       }
       if (flat.length < 2) continue;
       if (tag === 'map-point') {
-        out.push({ kind: 'Point', coordinates: [flat[0]!, flat[1]!] });
+        out.push({
+          shape: { kind: 'Point', coordinates: [flat[0]!, flat[1]!] },
+          source: shape
+        });
       } else if (tag === 'map-linestring') {
         if (flat.length < 4) continue;
-        out.push({ kind: 'LineString', coordinates: pairs(flat) });
+        out.push({
+          shape: { kind: 'LineString', coordinates: pairs(flat) },
+          source: shape
+        });
       } else {
         // map-multipoint: every pair is one point.
-        out.push({ kind: 'MultiPoint', coordinates: pairs(flat) });
+        out.push({
+          shape: { kind: 'MultiPoint', coordinates: pairs(flat) },
+          source: shape
+        });
       }
     } else if (tag === 'map-polygon') {
       const rings = ringsFromPolygonElement(shape);
       if (rings.length === 0) continue;
-      out.push({ kind: 'Polygon', coordinates: rings });
+      out.push({
+        shape: { kind: 'Polygon', coordinates: rings },
+        source: shape
+      });
     } else if (tag === 'map-multilinestring') {
       const lines: [number, number][][] = [];
       for (const c of shape.querySelectorAll('map-coordinates')) {
@@ -199,7 +229,10 @@ export function shapesFromGeometry(geometry: Element): FeatureShape[] {
         if (line.length >= 2) lines.push(line);
       }
       if (lines.length === 0) continue;
-      out.push({ kind: 'MultiLineString', coordinates: lines });
+      out.push({
+        shape: { kind: 'MultiLineString', coordinates: lines },
+        source: shape
+      });
     } else if (tag === 'map-multipolygon') {
       const polys: [number, number][][][] = [];
       // Iterate direct <map-polygon> children so nested geometries in
@@ -211,7 +244,10 @@ export function shapesFromGeometry(geometry: Element): FeatureShape[] {
         polys.push(rings);
       }
       if (polys.length === 0) continue;
-      out.push({ kind: 'MultiPolygon', coordinates: polys });
+      out.push({
+        shape: { kind: 'MultiPolygon', coordinates: polys },
+        source: shape
+      });
     }
   }
   return out;

@@ -6,6 +6,7 @@ import { MapInput } from './elements/map-input';
 import { MapLink } from './elements/map-link';
 import { MapMeta } from './elements/map-meta';
 import { MapSelect } from './elements/map-select';
+import { MapStyle } from './elements/map-style';
 import { MapTitle } from './elements/map-title';
 import { MapCaption } from './elements/map-caption';
 
@@ -18,6 +19,7 @@ export {
   MapLink,
   MapMeta,
   MapSelect,
+  MapStyle,
   MapTitle,
   MapCaption
 };
@@ -115,6 +117,7 @@ if (typeof customElements !== 'undefined') {
   define('map-input', MapInput);
   define('map-meta', MapMeta);
   define('map-select', MapSelect);
+  define('map-style', MapStyle);
   define('map-title', MapTitle);
   define('map-caption', MapCaption);
   define('map-link', MapLink);

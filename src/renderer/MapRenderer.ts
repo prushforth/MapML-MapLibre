@@ -2,6 +2,7 @@ import type { MapmlProjection } from '../core/projection';
 import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from './FeatureFocusIndex';
 import type { TileCorner } from '../core/template';
+import type { PaintOverrides } from '../core/paintExpressions';
 
 export type { FeatureFocusItem } from './FeatureFocusIndex';
 
@@ -256,6 +257,30 @@ export interface MapRenderer {
    * geometry backing may safely no-op this method.
    */
   setFeatureFocusItems(sourceId: string, items: readonly FeatureFocusItem[]): void;
+
+  /**
+   * Apply a bundle of paint-property overrides to the fill / line /
+   * circle sub-layers of a composite feature source. Callers pass the
+   * output of
+   * {@link ../core/paintExpressions.compilePaintOverrides}; the
+   * renderer forwards each entry to `map.setPaintProperty(subId,
+   * prop, expr)`. Properties absent from the bundle are reset to the
+   * renderer's baseline defaults (kept in sync with
+   * `DEFAULT_FEATURE_PAINT` in
+   * `../core/paintExpressions.ts`), so removing a `<map-style>` block
+   * restores the pre-style look without teardown.
+   *
+   * No-op when `sourceId` has no registered feature sub-layers
+   * (matches `setLayerOpacity` / `setLayerVisibility` semantics for
+   * an unknown id). Registered layers acquired *after* this call
+   * inherit the last-applied overrides via the same wiring.
+   *
+   * Not part of the initial renderer contract — added when
+   * `<map-style>` landed. Non-MapLibre renderers can no-op this
+   * method if their feature painting is driven by a different
+   * mechanism (e.g. SVG-CSS in a hypothetical Leaflet port).
+   */
+  setFeatureStyle(sourceId: string, overrides: PaintOverrides): void;
 
   /**
    * Open a content popup at `lngLat` with a sequence of feature-shaped

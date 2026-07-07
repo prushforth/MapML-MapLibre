@@ -8,6 +8,7 @@ import {
 import {
   parseGeometryCS,
   shapesFromGeometry,
+  shapesFromGeometryWithSource,
   shapesToGeoJson,
   shapesToPcrsBounds,
   type FeatureCS,
@@ -229,15 +230,39 @@ export class MapFeature extends HTMLElement {
   /**
    * GeoJSON `Feature`s (in GCRS `[lon, lat]`, ready for MapLibre) that
    * this element contributes to its owning layer's aggregated source.
-   * Each shape becomes one `Feature`; caption + min/max/zoom ride along
-   * as `properties` so downstream renderers / event handlers can key
-   * off them.
+   * Each `<map-geometry>` child (`<map-polygon>`, `<map-linestring>`,
+   * `<map-multipolygon>`, …) becomes one `Feature`; caption + min /
+   * max / zoom ride along as `properties` so downstream renderers /
+   * event handlers can key off them.
+   *
+   * Per-shape `class` handling: the `class` attribute is read off the
+   * geometry-child element (`<map-polygon class="a">`) because that's
+   * where MapML.js authors have historically placed it — MapML.js
+   * renders one SVG element per geometry child and Leaflet applies
+   * the class there. `<map-feature class="…">` is honoured as a
+   * fallback for authors who class the containing element instead.
+   *
+   * `<map-multipolygon>` / `<map-multilinestring>` are single-shape
+   * emitters even though they contain multiple `<map-polygon>` /
+   * `<map-coordinates>` children — MapLibre's data-driven `class`
+   * paint is per-feature, not per-ring. When the parent multi-*
+   * element carries no class of its own, we hoist the first child's
+   * class onto the emitted feature. This matches every real-world
+   * MapML doc I've seen (Alabama / Alaska / Wisconsin in the
+   * choropleth demos all class every `<map-polygon>` inside a
+   * `<map-multipolygon>` identically, and the intent is clearly
+   * "paint the whole multi-polygon this colour").
    */
   toGeoJsonFeatures(): GeoJSON.Feature[] {
-    const shapes = this.shapes;
-    if (shapes.length === 0) return [];
+    const geometry = this.querySelector(':scope > map-geometry');
+    if (geometry === null) return [];
+    const shapesWithSource = shapesFromGeometryWithSource(geometry);
+    if (shapesWithSource.length === 0) return [];
     const projection = this.viewer?.projection ?? 'OSMTILE';
-    const properties: Record<string, unknown> = {
+    // Shared properties across every emitted shape from this feature.
+    // Per-shape `class` is added below; everything else (caption,
+    // min/max/zoom, centroid, propertiesHtml) is feature-scoped.
+    const sharedProperties: Record<string, unknown> = {
       // The MapML.js FeatureLayer decorates each rendered feature with
       // its native zoom + range for downstream tooling; expose the
       // same on the GeoJSON so consumers can filter without re-reading
@@ -247,16 +272,17 @@ export class MapFeature extends HTMLElement {
       zoom: this.zoom
     };
     const caption = this.featureCaption;
-    if (caption !== '') properties.caption = caption;
+    if (caption !== '') sharedProperties.caption = caption;
     // `<map-properties>` HTML rides along as `propertiesHtml`; the
     // renderer inserts it into a click-popup when the user clicks the
     // feature (matches MapML.js's `options.properties` path in
     // `MapFeatureLayer.createGeometry`). Feature-popup content is only
     // built when this key is present + non-empty.
     const propertiesHtml = this.propertiesHtml.trim();
-    if (propertiesHtml !== '') properties.propertiesHtml = propertiesHtml;
+    if (propertiesHtml !== '') sharedProperties.propertiesHtml = propertiesHtml;
     // Bake the feature's centroid (in GCRS) so the click-popup's
     // "Zoom to here" link can pan without re-reading the DOM.
+    const shapes = shapesWithSource.map((s) => s.shape);
     const pcrs = shapesToPcrsBounds(shapes, this.cs, projection);
     if (pcrs !== null) {
       const cx = (pcrs.min[0] + pcrs.max[0]) / 2;
@@ -265,10 +291,29 @@ export class MapFeature extends HTMLElement {
       // will land their own PCRS→GCRS transform here alongside the
       // rest of the CRS wiring.
       const [lng, lat] = osmtilePcrsToGcrs(cx, cy);
-      properties.centerLng = lng;
-      properties.centerLat = lat;
+      sharedProperties.centerLng = lng;
+      sharedProperties.centerLat = lat;
     }
-    return shapesToGeoJson(shapes, this.cs, projection, properties);
+    // Feature-level fallback class: honoured only when the geometry-
+    // child element carries no class of its own.
+    const featureClassTokens = readClassTokens(this);
+    const out: GeoJSON.Feature[] = [];
+    for (const { shape, source } of shapesWithSource) {
+      const perShape: Record<string, unknown> = { ...sharedProperties };
+      const tokens =
+        readClassTokens(source) ??
+        readClassTokens(firstClassBearingChild(source)) ??
+        featureClassTokens;
+      if (tokens !== null) {
+        perShape.className = tokens.join(' ');
+        perShape.classNames = tokens;
+      }
+      // Emit exactly one Feature via `shapesToGeoJson` on a single-
+      // element shape list so the projection + CS conversion stays
+      // in one place.
+      out.push(...shapesToGeoJson([shape], this.cs, projection, perShape));
+    }
+    return out;
   }
 
   /**
@@ -415,4 +460,34 @@ export class MapFeature extends HTMLElement {
     // batched attribute writes fold into a single source update.
     this.#owningLayer?.notifyFeaturesChanged();
   }
+}
+
+/**
+ * Whitespace-split `class` attribute of `el` (or `null` when the
+ * element is nullish, missing the attribute, or has only whitespace
+ * tokens). Kept as a module-local helper so
+ * {@link MapFeature.toGeoJsonFeatures} can read classes off multiple
+ * DOM anchors uniformly (the geometry-child element, its first class-
+ * bearing descendant, and the `<map-feature>` itself).
+ */
+function readClassTokens(el: Element | null): string[] | null {
+  if (el === null) return null;
+  const raw = el.getAttribute('class');
+  if (raw === null) return null;
+  const tokens = raw.trim().split(/\s+/).filter((t) => t !== '');
+  return tokens.length > 0 ? tokens : null;
+}
+
+/**
+ * Return the first direct-child element of `parent` that carries a
+ * non-empty `class` attribute. Used as a fallback for `<map-multi*>`
+ * elements whose class is authored on their child `<map-polygon>` /
+ * `<map-linestring>` / `<map-point>` rather than on the multi-*
+ * wrapper. Returns `null` when nothing matches.
+ */
+function firstClassBearingChild(parent: Element): Element | null {
+  for (const child of Array.from(parent.children)) {
+    if (readClassTokens(child) !== null) return child;
+  }
+  return null;
 }

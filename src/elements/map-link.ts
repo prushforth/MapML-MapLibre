@@ -58,7 +58,7 @@ const ABSOLUTE_URL_RE = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
  * `self`, `license`, `stylesheet`, …) are recognised but currently no-ops.
  */
 export class MapLink extends HTMLElement {
-  static readonly observedAttributes = ['rel', 'tref', 'type', 'tms', 'disabled'] as const;
+  static readonly observedAttributes = ['rel', 'tref', 'type', 'tms', 'disabled', 'href'] as const;
 
   #registeredId: string | undefined;
   #connected = false;
@@ -92,6 +92,33 @@ export class MapLink extends HTMLElement {
    * actually installed a graft.
    */
   #featuresRemoteActive = false;
+
+  /**
+   * Contributor handle registered with the owning `<map-layer>`'s
+   * style aggregator (see
+   * {@link ../elements/map-layer.MapLayer.registerStyle}) while
+   * this link is running as `rel="stylesheet"`. The `cssText` field
+   * is mutated in place on fetch success so the layer sees fresh
+   * text without needing a re-register — matches the
+   * MutationObserver-driven update path used by `<map-style>`.
+   *
+   * `null` when the link is not (or no longer) a stylesheet. Set in
+   * `#applyStylesheet`, cleared in `#teardown`.
+   */
+  #stylesheetContributor: { cssText: string; isActive: boolean } | null = null;
+  /**
+   * The `<map-layer>` we registered the stylesheet contributor with.
+   * Captured at register time so `#teardown` can unregister even
+   * when the link has since been detached from its ancestor chain.
+   */
+  #stylesheetOwner: MapLayer | null = null;
+  /**
+   * Monotonic token for the current in-flight `rel="stylesheet"`
+   * fetch. Same pattern as `#featuresFetchToken` — bumped on every
+   * new fetch; a resolving fetch that finds the token has moved
+   * discards its response rather than overwriting a newer one.
+   */
+  #stylesheetFetchToken = 0;
   /**
    * Captured at connect-time. By the time `disconnectedCallback` runs the
    * link is already detached from its ancestor chain, so `closest()` would
@@ -106,6 +133,10 @@ export class MapLink extends HTMLElement {
 
   get tref(): string {
     return this.getAttribute('tref') ?? '';
+  }
+
+  get href(): string {
+    return this.getAttribute('href') ?? '';
   }
 
   get type(): string {
@@ -474,6 +505,10 @@ export class MapLink extends HTMLElement {
       await this.#applyFeatures(viewer);
       return;
     }
+    if (rel === 'stylesheet') {
+      await this.#applyStylesheet();
+      return;
+    }
     // Other rel values are not yet supported by this renderer skeleton.
   }
 
@@ -765,6 +800,22 @@ export class MapLink extends HTMLElement {
     const map = viewer.renderer.map;
     if (!map) return;
 
+    // Re-validate the extent's disabled state BEFORE the initial
+    // fetch. The extent may have been flagged `disabled` back when
+    // it ran its own `connectedCallback` — at that point its
+    // `<map-link>` children (including this one) hadn't upgraded
+    // yet, so `#anyTemplateVisible()` walked raw HTMLElements whose
+    // `isVisible()` was `undefined`. Now that we're upgraded, a
+    // re-run picks us up and clears the stale `disabled` state
+    // before `#fetchFeaturesForView` reads `extent.renders`.
+    // Without this the initial fetch is skipped and features only
+    // appear after the first user pan (moveend re-runs
+    // `#anyTemplateVisible()` via the viewer's `#revalidateDisabled`
+    // handler). The equivalent seam in MapML.js is
+    // `TemplatedFeaturesOrTilesLayer._onAdd` calling `_validateDisabled`
+    // on install.
+    extent.validateDisabled();
+
     // Initial fetch against the current viewport. Failing to resolve
     // the template up-front is a warn-and-skip: we still install the
     // moveend listener in case the author adds inputs live.
@@ -778,8 +829,6 @@ export class MapLink extends HTMLElement {
     };
     this.#moveendListener = listener;
     map.on('moveend', listener);
-
-    extent.validateDisabled();
   }
 
   /**
@@ -1040,6 +1089,99 @@ export class MapLink extends HTMLElement {
     );
   }
 
+  /**
+   * Track D — `<map-link rel="stylesheet" href="…">`. Fetches the CSS
+   * text at `href` and registers a
+   * {@link ../elements/map-layer.StyleContributor} with the enclosing
+   * `<map-layer>`'s style aggregator, so the compiled rules feed the
+   * same paint-expression pipeline as inline `<map-style>` blocks.
+   * DOM styling (Track A) also applies — MapLibre's fetch response
+   * is mirrored into a `<style>` in the viewer shadow root by the
+   * layer's aggregator, so popup / control CSS in the stylesheet
+   * works too (via the compiled ruleset falling through to unknown-
+   * property paths, which are silently dropped for paint but still
+   * present in the mirrored `<style>`).
+   *
+   * The contributor object is retained across fetch cycles: on
+   * `href` change we bump `#stylesheetFetchToken`, re-fetch, and
+   * mutate the same contributor in place — so the layer doesn't
+   * see a register/unregister flap. Registration happens on the
+   * first successful fetch; contribution is inactive (`isActive =
+   * false`) until then, matching the "no styles applied until the
+   * stylesheet has actually loaded" `<link rel="stylesheet">`
+   * baseline behaviour.
+   *
+   * Concurrency: same monotonic-token guard as `rel="features"`.
+   * Errors log a warning and leave the previous contribution in
+   * place (idempotent — a subsequent successful fetch overwrites
+   * the stale text).
+   */
+  async #applyStylesheet(): Promise<void> {
+    const href = this.href;
+    if (href === '') {
+      console.warn(
+        '<map-link rel="stylesheet">: missing `href` attribute; nothing to fetch.'
+      );
+      return;
+    }
+    // Walk up to the enclosing `<map-layer>`. Missing → the link is
+    // used out-of-context; log and bail. Direct-child-of-viewer
+    // authoring isn't in scope for v1 — style scoping is per-layer.
+    const owner = this.parentLayer;
+    if (owner === null) {
+      console.warn(
+        '<map-link rel="stylesheet">: no enclosing <map-layer>; ' +
+          'stylesheet is scoped to a layer\'s features + shadow-root DOM.'
+      );
+      return;
+    }
+    // Register a fresh contributor if we don't already have one.
+    // (Re-using the same object across href changes means the
+    // layer's aggregator sees the mutated `cssText` without a
+    // register / unregister flap.)
+    if (this.#stylesheetContributor === null) {
+      this.#stylesheetContributor = { cssText: '', isActive: false };
+      this.#stylesheetOwner = owner;
+      owner.registerStyle(this.#stylesheetContributor);
+    } else if (this.#stylesheetOwner !== owner) {
+      // Owner changed (rare — link re-parented). Unregister from
+      // the old owner and register with the new.
+      this.#stylesheetOwner?.unregisterStyle(this.#stylesheetContributor);
+      this.#stylesheetOwner = owner;
+      owner.registerStyle(this.#stylesheetContributor);
+    }
+
+    const token = ++this.#stylesheetFetchToken;
+    const resolvedUrl = this.#resolveAgainstBase(href);
+    let text: string;
+    try {
+      const response = await fetch(resolvedUrl);
+      if (!response.ok) {
+        console.warn(
+          `<map-link rel="stylesheet" href="${href}">: HTTP ${response.status}; ignoring.`
+        );
+        return;
+      }
+      text = await response.text();
+    } catch (err) {
+      console.warn(
+        `<map-link rel="stylesheet" href="${href}">: fetch failed — ${
+          (err as Error).message ?? String(err)
+        }`
+      );
+      return;
+    }
+    // Newer fetch already started (href changed, or link torn down
+    // + re-applied). Discard our response — the newer call owns
+    // the contributor now.
+    if (token !== this.#stylesheetFetchToken) return;
+    if (!this.#connected || this.#stylesheetContributor === null) return;
+
+    this.#stylesheetContributor.cssText = text;
+    this.#stylesheetContributor.isActive = true;
+    this.#stylesheetOwner?.notifyStylesChanged();
+  }
+
   #teardown(): void {
     const viewer = this.viewer ?? this.#owningViewer;
     const map = viewer?.renderer.map;
@@ -1074,6 +1216,18 @@ export class MapLink extends HTMLElement {
     if (this.#registeredAsQueryLink) {
       viewer?.unregisterQueryLink(this);
       this.#registeredAsQueryLink = false;
+    }
+
+    // Stylesheet contributor: bump the fetch token so any in-flight
+    // fetch discards its response, unregister from the layer's style
+    // aggregator, and drop our references. `notifyStylesChanged` is
+    // called by `unregisterStyle`, so the aggregator recompiles
+    // without our rules on the next microtask.
+    if (this.#stylesheetContributor !== null) {
+      this.#stylesheetFetchToken++;
+      this.#stylesheetOwner?.unregisterStyle(this.#stylesheetContributor);
+      this.#stylesheetContributor = null;
+      this.#stylesheetOwner = null;
     }
 
     const extent = this.parentExtent ?? this.#owningExtent;

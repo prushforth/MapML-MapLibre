@@ -1,0 +1,167 @@
+import { describe, expect, it } from 'vitest';
+import {
+  compilePaintOverrides,
+  DEFAULT_FEATURE_PAINT
+} from './paintExpressions';
+import type { CompiledRule } from './mapStyleCompiler';
+
+const rule = (
+  classNames: string[],
+  ...decls: Array<[string, string]>
+): CompiledRule => ({
+  classNames,
+  declarations: decls.map(([property, value]) => ({ property, value }))
+});
+
+describe('compilePaintOverrides', () => {
+  it('returns empty overrides for an empty rule list', () => {
+    expect(compilePaintOverrides([])).toEqual({
+      fill: {},
+      line: {},
+      circle: {}
+    });
+  });
+
+  it('maps `fill:` to a `fill-color` case expression on the fill sub-layer', () => {
+    const out = compilePaintOverrides([rule(['a'], ['fill', '#800026'])]);
+    expect(out.fill['fill-color']).toEqual([
+      'case',
+      ['in', 'a', ['coalesce', ['get', 'classNames'], ['literal', []]]],
+      '#800026',
+      DEFAULT_FEATURE_PAINT['fill-color']
+    ]);
+    expect(out.line).toEqual({});
+    expect(out.circle).toEqual({});
+  });
+
+  it('maps `stroke:` to both `line-color` and `circle-stroke-color`', () => {
+    const out = compilePaintOverrides([rule(['a'], ['stroke', 'white'])]);
+    expect(out.line['line-color']).toBeDefined();
+    expect(out.circle['circle-stroke-color']).toBeDefined();
+    expect(out.fill).toEqual({});
+  });
+
+  it('maps `stroke-width:` to both line and circle stroke widths', () => {
+    const out = compilePaintOverrides([rule(['a'], ['stroke-width', '3'])]);
+    expect(out.line['line-width']).toBeDefined();
+    expect(out.circle['circle-stroke-width']).toBeDefined();
+  });
+
+  it('maps `r:` to `circle-radius`', () => {
+    const out = compilePaintOverrides([rule(['a'], ['r', '7'])]);
+    expect(out.circle['circle-radius']).toEqual([
+      'case',
+      ['in', 'a', ['coalesce', ['get', 'classNames'], ['literal', []]]],
+      7,
+      DEFAULT_FEATURE_PAINT['circle-radius']
+    ]);
+  });
+
+  it('drops unknown CSS properties silently', () => {
+    const out = compilePaintOverrides([
+      rule(['a'], ['font-family', 'sans-serif'])
+    ]);
+    expect(out).toEqual({ fill: {}, line: {}, circle: {} });
+  });
+
+  it('emits a multi-class `all-in` predicate for compound selectors', () => {
+    const out = compilePaintOverrides([rule(['a', 'b'], ['fill', 'red'])]);
+    const expr = out.fill['fill-color'] as unknown[];
+    expect(expr[1]).toEqual([
+      'all',
+      ['in', 'a', ['coalesce', ['get', 'classNames'], ['literal', []]]],
+      ['in', 'b', ['coalesce', ['get', 'classNames'], ['literal', []]]]
+    ]);
+  });
+
+  it('later rules override earlier rules for the same selector + property', () => {
+    const out = compilePaintOverrides([
+      rule(['a'], ['fill', 'red']),
+      rule(['a'], ['fill', 'blue'])
+    ]);
+    const expr = out.fill['fill-color'] as unknown[];
+    // Case-branch value for `.a` should be `blue` (later declaration wins).
+    expect(expr).toEqual([
+      'case',
+      ['in', 'a', ['coalesce', ['get', 'classNames'], ['literal', []]]],
+      'blue',
+      DEFAULT_FEATURE_PAINT['fill-color']
+    ]);
+  });
+
+  it('enumerates multiple selectors in DOM order', () => {
+    const out = compilePaintOverrides([
+      rule(['a'], ['fill', '#a00']),
+      rule(['b'], ['fill', '#0a0']),
+      rule(['c'], ['fill', '#00a'])
+    ]);
+    const expr = out.fill['fill-color'] as unknown[];
+    // ["case", pred_a, "#a00", pred_b, "#0a0", pred_c, "#00a", <default>]
+    expect(expr[0]).toBe('case');
+    expect(expr[2]).toBe('#a00');
+    expect(expr[4]).toBe('#0a0');
+    expect(expr[6]).toBe('#00a');
+    expect(expr[7]).toBe(DEFAULT_FEATURE_PAINT['fill-color']);
+  });
+
+  it('emits a visually-solid literal as the line-dasharray fallback', () => {
+    // MapLibre rejects `null` inside a paint expression for
+    // `array<number>`-typed properties (`line-dasharray`). The
+    // compiler substitutes a single one-million-line-width dash so
+    // un-classed features render effectively solid.
+    const out = compilePaintOverrides([
+      rule(['a'], ['stroke-dasharray', '3 4'])
+    ]);
+    const expr = out.line['line-dasharray'] as unknown[];
+    expect(expr[expr.length - 1]).toEqual(['literal', [1_000_000]]);
+  });
+
+  it('parses unit-suffixed numeric values (`3px`, `.5em`)', () => {
+    const out = compilePaintOverrides([
+      rule(['a'], ['stroke-width', '3px']),
+      rule(['b'], ['fill-opacity', '.5em'])
+    ]);
+    const strokeCase = out.line['line-width'] as unknown[];
+    const fillOpCase = out.fill['fill-opacity'] as unknown[];
+    expect(strokeCase[2]).toBe(3);
+    expect(fillOpCase[2]).toBe(0.5);
+  });
+
+  it('parses dasharray as a number array wrapped in a `literal`', () => {
+    const out = compilePaintOverrides([
+      rule(['a'], ['stroke-dasharray', '3 4 5'])
+    ]);
+    const expr = out.line['line-dasharray'] as unknown[];
+    expect(expr[2]).toEqual(['literal', [3, 4, 5]]);
+  });
+
+  it('accepts comma-separated dasharray values', () => {
+    const out = compilePaintOverrides([
+      rule(['a'], ['stroke-dasharray', '3,4,5'])
+    ]);
+    const expr = out.line['line-dasharray'] as unknown[];
+    expect(expr[2]).toEqual(['literal', [3, 4, 5]]);
+  });
+
+  it('drops declarations with `inherit`/`initial`/`unset` colour values', () => {
+    const out = compilePaintOverrides([
+      rule(['a'], ['fill', 'inherit']),
+      rule(['b'], ['stroke', 'initial'])
+    ]);
+    expect(out.fill).toEqual({});
+    expect(out.line).toEqual({});
+  });
+
+  it('treats `color:` as an alias for `circle-color`', () => {
+    const out = compilePaintOverrides([rule(['a'], ['color', 'red'])]);
+    expect(out.circle['circle-color']).toBeDefined();
+    expect(out.fill['fill-color']).toBeUndefined();
+  });
+
+  it('does not conflate rules from different sub-layer domains', () => {
+    // A rule that only writes `fill` shouldn't touch line/circle.
+    const out = compilePaintOverrides([rule(['poly'], ['fill', 'red'])]);
+    expect(out.line).toEqual({});
+    expect(out.circle).toEqual({});
+  });
+});

@@ -27,12 +27,14 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "css-tree": "^3.2.1",
     "maplibre-gl": "^5.0.0",
     "pmtiles": "^3.0.0",
     "proj4": "^2.11.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",
+    "@types/css-tree": "^2.3.11",
     "@types/node": "^26.0.1",
     "@types/proj4": "^2.5.5",
     "playwright": "^1.61.1",

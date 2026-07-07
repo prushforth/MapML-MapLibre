@@ -435,4 +435,132 @@ test.describe('<map-link rel="features">', () => {
     });
     expect(vis).toEqual({ fill: 'none', line: 'none', circle: 'none' });
   });
+
+  test('remote mode inside a <map-layer src="…"> shadow graft: initial features render without needing a moveend (upgrade-race regression)', async ({
+    page
+  }) => {
+    // Regression: when a `<map-link rel="features" tref="…">` arrives
+    // via a `<map-layer src="…">` shadow graft, the enclosing
+    // `<map-extent>` upgrades before its `<map-link>` children.
+    // The extent's `connectedCallback` runs `#validateDisabled`
+    // which walks link children via `isVisible()` — but on unUpgraded
+    // links that method is `undefined`, so the extent flags itself
+    // `disabled` for a tick. If `#applyFeatures` then runs the
+    // initial fetch while the extent still claims `disabled`, the
+    // fetch short-circuits and features only appear after the first
+    // moveend re-validates. This test asserts the fetch DOES fire
+    // and features DO render on initial load, no moveend required.
+
+    const featuresHost = 'features-race.example.test';
+    const layerHost = 'remote-layer-race.example.test';
+
+    await page.route(`**/${featuresHost}/**`, (route: Route) => {
+      const url = new URL(route.request().url());
+      const z = url.searchParams.get('z') ?? '?';
+      route.fulfill({
+        status: 200,
+        contentType: 'text/mapml',
+        body: buildMapmlFragment(z)
+      });
+    });
+
+    // A minimal remote MapML doc that mirrors the shape of a real
+    // GeoServer `mapmlusefeatures=true` response: `<map-extent>`
+    // containing `<map-input>` set + a single `<map-link
+    // rel="features" tref="…">`.
+    const remoteDoc = `<?xml version="1.0" encoding="UTF-8"?>
+<mapml- xmlns="http://www.w3.org/1999/xhtml">
+  <map-head>
+    <map-title>Remote layer wrapping remote features</map-title>
+  </map-head>
+  <map-body>
+    <map-extent units="OSMTILE" checked="checked">
+      <map-input name="z" type="zoom" min="0" max="18"/>
+      <map-input name="w" type="width"/>
+      <map-input name="h" type="height"/>
+      <map-input name="xmin" type="location" units="gcrs" axis="longitude" position="top-left"/>
+      <map-input name="ymin" type="location" units="gcrs" axis="latitude" position="bottom-left"/>
+      <map-input name="xmax" type="location" units="gcrs" axis="longitude" position="bottom-right"/>
+      <map-input name="ymax" type="location" units="gcrs" axis="latitude" position="top-right"/>
+      <map-link rel="features" tref="https://${featuresHost}/mapml?w={w}&amp;h={h}&amp;z={z}&amp;bbox={xmin},{ymin},{xmax},{ymax}"/>
+    </map-extent>
+  </map-body>
+</mapml->`;
+
+    await page.route(`**/${layerHost}/**`, (route: Route) => {
+      route.fulfill({
+        status: 200,
+        contentType: 'text/mapml',
+        body: remoteDoc
+      });
+    });
+
+    // Track outbound feature-doc requests so we can prove the
+    // initial fetch fired (rather than only firing after moveend).
+    const featureReqs: string[] = [];
+    page.on('request', (req: Request) => {
+      const u = req.url();
+      if (u.includes(featuresHost)) featureReqs.push(u);
+    });
+
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+
+    // Sanity: our synthetic doc parses as XML in the browser context
+    // (catches template-literal escaping bugs before we blame the race).
+    const parseOk = await page.evaluate((body) => {
+      const doc = new DOMParser().parseFromString(body, 'text/xml');
+      const err = doc.querySelector('parsererror');
+      return err === null ? 'ok' : err.textContent ?? 'unknown parse error';
+    }, remoteDoc);
+    expect(parseOk).toBe('ok');
+
+    // Programmatically add the remote layer — matches the paste path
+    // (`viewer.insertAdjacentHTML('beforeend', '<map-layer src="…">')`).
+    await page.evaluate((src) => {
+      const viewer = document.querySelector('mapml-viewer')!;
+      viewer.insertAdjacentHTML(
+        'beforeend',
+        `<map-layer data-testid="lyr-remote-features-race" src="${src}" checked></map-layer>`
+      );
+    }, `https://${layerHost}/states.mapml`);
+
+    // The features fetch must fire without any user interaction. If
+    // the race regresses, this poll times out — the fetch would only
+    // happen after the first user pan. Timeout is generous (10s) to
+    // absorb the chain: layer fetch → parse → graft → link upgrade →
+    // extent revalidate → link fetch.
+    await expect
+      .poll(() => featureReqs.length, { timeout: 10000 })
+      .toBeGreaterThan(0);
+
+    // And features should actually render into the layer's
+    // aggregated source.
+    await page.waitForFunction(
+      () => {
+        const v = document.querySelector('mapml-viewer') as unknown as {
+          renderer: {
+            map: {
+              getStyle(): { layers: Array<{ id: string }> };
+              getSource(id: string): {
+                serialize?(): { data?: { features?: unknown[] } };
+              } | undefined;
+            };
+          };
+        };
+        // Find any composite feature source that has our remote-
+        // fragment features in it.
+        for (const layer of v.renderer.map.getStyle().layers) {
+          const m = /^(map-features-\d+):fill$/.exec(layer.id);
+          if (!m) continue;
+          const src = v.renderer.map.getSource(m[1]!);
+          const feats = src?.serialize?.().data?.features ?? [];
+          if (feats.length >= 3) return true;
+        }
+        return false;
+      },
+      undefined,
+      { timeout: 10000 }
+    );
+  });
 });

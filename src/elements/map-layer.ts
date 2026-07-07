@@ -28,6 +28,22 @@ import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import { installDragToReorder } from '../controls/layerControlDrag';
 import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from '../renderer/FeatureFocusIndex';
+import {
+  compileMapStyle,
+  type CompiledRule
+} from '../core/mapStyleCompiler';
+import { compilePaintOverrides } from '../core/paintExpressions';
+
+/**
+ * Contract satisfied by every element that contributes CSS text to
+ * a `<map-layer>`'s aggregated style. Currently just `<map-style>`;
+ * `<map-link rel="stylesheet">` will implement the same shape once
+ * Track D lands.
+ */
+export interface StyleContributor {
+  readonly cssText: string;
+  readonly isActive: boolean;
+}
 
 /**
  * Extent surface for `<map-layer>` \u2014 the same multi-CRS envelope
@@ -99,6 +115,23 @@ export class MapLayer extends HTMLElement {
   #featureLayerId: string | null = null;
   /** Microtask coalescing flag for {@link notifyFeaturesChanged}. */
   #featuresChangeScheduled = false;
+
+  /**
+   * `<map-style>` (and future `<map-link rel="stylesheet">`)
+   * contributors under this layer's subtree. Each contributor
+   * registers on connect and unregisters on disconnect; the layer
+   * aggregates their compiled rules and pushes a
+   * {@link PaintOverrides} bundle to the renderer via
+   * {@link ../renderer/MapRenderer.setFeatureStyle}.
+   *
+   * Insertion order matches registration order, which (for elements
+   * connected during initial parse) matches DOM order — CSS cascade
+   * "later wins for equal specificity" falls out naturally from the
+   * compiled `["case", …]` walking the rules in registration order.
+   */
+  #styles = new Set<StyleContributor>();
+  /** Microtask coalescing flag for {@link notifyStylesChanged}. */
+  #stylesChangeScheduled = false;
 
   /**
    * Monotonic token for the current in-flight remote fetch. Every new
@@ -428,6 +461,73 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
+   * Register a `<map-style>` (or other {@link StyleContributor})
+   * whose rules should feed this layer's aggregated paint. Called
+   * from the contributor's `connectedCallback`. Schedules a
+   * paint-only rebuild via {@link notifyStylesChanged}.
+   */
+  registerStyle(style: StyleContributor): void {
+    if (this.#styles.has(style)) return;
+    this.#styles.add(style);
+    this.notifyStylesChanged();
+  }
+
+  /**
+   * Unregister a style contributor. Called from the contributor's
+   * `disconnectedCallback`. Schedules a paint-only rebuild so the
+   * layer drops the contribution.
+   */
+  unregisterStyle(style: StyleContributor): void {
+    if (!this.#styles.delete(style)) return;
+    this.notifyStylesChanged();
+  }
+
+  /**
+   * Coalesced style-rebuild trigger. Any `<map-style>` register /
+   * unregister / textContent-mutation calls this; multiple calls in
+   * the same synchronous block fold into one paint-property push on
+   * the next microtask. Matches the shape of
+   * {@link notifyFeaturesChanged}.
+   */
+  notifyStylesChanged(): void {
+    if (this.#stylesChangeScheduled) return;
+    this.#stylesChangeScheduled = true;
+    queueMicrotask(() => {
+      this.#stylesChangeScheduled = false;
+      void this.#rebuildStyles();
+    });
+  }
+
+  /**
+   * Compile every active style contributor and push the aggregated
+   * paint overrides to the renderer. Runs at most once per
+   * microtask (see {@link notifyStylesChanged}).
+   *
+   * No-op until the aggregated feature source exists — an author
+   * `<map-style>` block that lands before any `<map-feature>` still
+   * gets remembered here and will be re-applied on the next
+   * `#rebuildFeatures` because the renderer caches the last
+   * `setFeatureStyle` bundle per source id.
+   */
+  async #rebuildStyles(): Promise<void> {
+    const viewer = this.viewer;
+    if (!viewer) return;
+    await viewer.whenReady();
+    // Layer may have disconnected while we awaited the initial load.
+    if (!this.isConnected || this.viewer !== viewer) return;
+    if (this.#featureLayerId === null) return;
+    const rules: CompiledRule[] = [];
+    for (const style of this.#styles) {
+      if (!style.isActive) continue;
+      const compiled = compileMapStyle(style.cssText);
+      for (const w of compiled.warnings) console.warn(w);
+      rules.push(...compiled.rules);
+    }
+    const overrides = compilePaintOverrides(rules);
+    viewer.renderer.setFeatureStyle(this.#featureLayerId, overrides);
+  }
+
+  /**
    * Coalesced rebuild trigger. Any feature register / unregister /
    * mutation calls this; multiple calls in the same synchronous block
    * (e.g. HTML-parser insertion of a `<map-layer>` with many
@@ -598,6 +698,13 @@ export class MapLayer extends HTMLElement {
       // Freshly-registered composite: notify the layer control so an
       // otherwise-empty layer flips to "has content".
       this.viewer?.notifyLayersChanged();
+      // First feature ever on this layer: any `<map-style>` block
+      // that registered before a feature landed now has a source id
+      // to target. Schedule a paint-only rebuild so the initial
+      // upload lands with the author's styles applied on the same
+      // frame — otherwise the map would flash the default `#3388ff`
+      // before the follow-up microtask painted over it.
+      if (this.#styles.size > 0) this.notifyStylesChanged();
     }
     const layerId = this.#featureLayerId;
     for (const item of focusItems) item.sourceId = layerId;
