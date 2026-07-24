@@ -62,7 +62,7 @@ let nextHandleId = 0;
  *   3. Compiles active `<map-style>` contributors into
  *      `PaintOverrides` and pushes via `handle.setStyle`.
  *   4. Publishes focus item drafts via `handle.setFocusItems` — gated
- *      on `effectiveVisible()` so unchecked / disabled groups clear
+ *      on `effectiveRendered()` so unchecked / disabled groups clear
  *      their proxies from the tab order.
  *   5. Pushes the current `attribution` string (may be `undefined`).
  *
@@ -85,7 +85,7 @@ export class FeatureAggregatorGroup extends MapmlLayerGroup {
     // Republish focus items on effective-visibility flip: the visible
     // set of focus proxies must match the visible layer state, and
     // the primitive doesn't know about focus items — only we do.
-    this.onEffectiveVisibleChange(() => {
+    this.onEffectiveRenderedChange(() => {
       if (this.#handle !== null) this.invalidate();
     });
   }
@@ -186,7 +186,7 @@ export class FeatureAggregatorGroup extends MapmlLayerGroup {
     // publish an empty list so keyboard-focus proxies come out of
     // the tab order.
     const focusItems: FocusItemDraft[] = [];
-    if (this.effectiveVisible()) {
+    if (this.effectiveRendered()) {
       for (const f of this.#features) {
         const draft = f.toFocusItemDraft?.();
         if (draft !== undefined && draft !== null) focusItems.push(draft);

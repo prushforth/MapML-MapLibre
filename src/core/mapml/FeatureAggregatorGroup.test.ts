@@ -200,9 +200,9 @@ describe('FeatureAggregatorGroup — LayerGroup composition', () => {
   it('inherits MapmlLayerGroup checked/disabled/hidden semantics', () => {
     const { agg } = makeAggregator();
     agg.setChecked(false);
-    expect(agg.effectiveVisible()).toBe(false);
+    expect(agg.effectiveRendered()).toBe(false);
     agg.setChecked(true);
     agg.setDisabled(true);
-    expect(agg.effectiveVisible()).toBe(false);
+    expect(agg.effectiveRendered()).toBe(false);
   });
 });

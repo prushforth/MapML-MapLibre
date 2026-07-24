@@ -26,7 +26,7 @@ describe('LayerGroup integration — multi-level trees', () => {
     expect(l1.moveAboveLog).toEqual([l3]);
   });
 
-  it('visibility flip on a middle group updates exactly its descendants', () => {
+  it('rendered-state flip on a middle group updates exactly its descendants', () => {
     const root = new LayerGroup('root');
     const mid = new LayerGroup('mid');
     const sibling = new LayerGroup('sibling');
@@ -39,7 +39,7 @@ describe('LayerGroup integration — multi-level trees', () => {
     mLeaf1.visibleLog.length = 0;
     mLeaf2.visibleLog.length = 0;
     sLeaf.visibleLog.length = 0;
-    mid.setVisible(false);
+    mid.setRendered(false);
     expect(mLeaf1.visibleLog).toEqual([false]);
     expect(mLeaf2.visibleLog).toEqual([false]);
     expect(sLeaf.visibleLog).toEqual([]); // untouched

@@ -50,10 +50,10 @@ describe('LayerGroup — construction', () => {
     expect(g.root()).toBe(g);
   });
 
-  it('honours options.visible / options.opacity at construction', () => {
-    const g = new LayerGroup('g', { visible: false, opacity: 0.5 });
-    expect(g.isVisible()).toBe(false);
-    expect(g.effectiveVisible()).toBe(false);
+  it('honours options.rendered / options.opacity at construction', () => {
+    const g = new LayerGroup('g', { rendered: false, opacity: 0.5 });
+    expect(g.isRendered()).toBe(false);
+    expect(g.effectiveRendered()).toBe(false);
     expect(g.getOpacity()).toBe(0.5);
     expect(g.effectiveOpacity()).toBe(0.5);
   });
@@ -188,8 +188,8 @@ describe('LayerGroup — iteration', () => {
   });
 });
 
-describe('LayerGroup — visibility cascade', () => {
-  it('setVisible(false) on root turns off every descendant leaf exactly once', () => {
+describe('LayerGroup — rendered-state cascade', () => {
+  it('setRendered(false) on root pushes setVisible(false) to every descendant leaf exactly once', () => {
     const root = new LayerGroup('root');
     const inner = new LayerGroup('inner');
     const a = fakeLeaf('a');
@@ -197,56 +197,56 @@ describe('LayerGroup — visibility cascade', () => {
     root.addLayer(inner);
     inner.addLayer(a);
     inner.addLayer(b);
-    // Baseline: adding leaves under a visible ancestor pushes the initial value.
+    // Baseline: adding leaves under a rendered ancestor pushes the initial value.
     a.visibleCalls.length = 0;
     b.visibleCalls.length = 0;
-    root.setVisible(false);
+    root.setRendered(false);
     expect(a.visibleCalls).toEqual([false]);
     expect(b.visibleCalls).toEqual([false]);
   });
 
-  it('child.effectiveVisible() ANDs own state with every ancestor', () => {
+  it('child.effectiveRendered() ANDs own state with every ancestor', () => {
     const root = new LayerGroup('root');
     const child = new LayerGroup('child');
     root.addLayer(child);
-    root.setVisible(false);
-    child.setVisible(true);
-    expect(child.isVisible()).toBe(true);
-    expect(child.effectiveVisible()).toBe(false);
+    root.setRendered(false);
+    child.setRendered(true);
+    expect(child.isRendered()).toBe(true);
+    expect(child.effectiveRendered()).toBe(false);
   });
 
-  it('flipping a hidden ancestor visible causes descendants to see setVisible(true)', () => {
-    const root = new LayerGroup('root', { visible: false });
+  it('flipping an un-rendered ancestor rendered=true causes descendants to see setVisible(true)', () => {
+    const root = new LayerGroup('root', { rendered: false });
     const inner = new LayerGroup('inner');
     const leaf = fakeLeaf('leaf');
     root.addLayer(inner);
     inner.addLayer(leaf);
-    // On attach under a hidden root, the leaf sees setVisible(false).
+    // On attach under an un-rendered root, the leaf sees setVisible(false).
     expect(leaf.visibleCalls[leaf.visibleCalls.length - 1]).toBe(false);
-    root.setVisible(true);
+    root.setRendered(true);
     expect(leaf.visibleCalls[leaf.visibleCalls.length - 1]).toBe(true);
   });
 
-  it('onEffectiveVisibleChange fires only when the effective value flips', () => {
+  it('onEffectiveRenderedChange fires only when the effective value flips', () => {
     const root = new LayerGroup('root');
     const child = new LayerGroup('child');
     root.addLayer(child);
     const spy = vi.fn();
-    child.onEffectiveVisibleChange(spy);
+    child.onEffectiveRenderedChange(spy);
     // Own state changes but effective stays true — no fire.
-    child.setVisible(true);
+    child.setRendered(true);
     expect(spy).not.toHaveBeenCalled();
     // Ancestor flip changes effective — fires.
-    root.setVisible(false);
+    root.setRendered(false);
     expect(spy).toHaveBeenCalledWith(false);
     expect(spy).toHaveBeenCalledTimes(1);
     // Redundant re-setting doesn't fire.
-    root.setVisible(false);
+    root.setRendered(false);
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it('a newly-attached leaf receives the ancestor-effective visibility immediately', () => {
-    const root = new LayerGroup('root', { visible: false });
+  it('a newly-attached leaf receives the ancestor-effective rendered-state immediately', () => {
+    const root = new LayerGroup('root', { rendered: false });
     const leaf = fakeLeaf('leaf');
     root.addLayer(leaf);
     expect(leaf.visibleCalls).toEqual([false]);
@@ -376,14 +376,14 @@ describe('LayerGroup — reorder', () => {
   });
 });
 
-describe('LayerGroup — composite RendererLayer', () => {
-  it('a LayerGroup itself satisfies the RendererLayer contract', () => {
+describe('LayerGroup — composite tree ops', () => {
+  it('setRendered cascades from a group to its leaves', () => {
     const g = new LayerGroup('g');
     const leaf = fakeLeaf('leaf');
     g.addLayer(leaf);
     // These calls should not throw and should cascade through the group.
     leaf.visibleCalls.length = 0;
-    g.setVisible(false);
+    g.setRendered(false);
     expect(leaf.visibleCalls).toEqual([false]);
   });
 

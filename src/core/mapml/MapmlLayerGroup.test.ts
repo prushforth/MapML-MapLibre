@@ -9,7 +9,7 @@ describe('MapmlLayerGroup — construction defaults', () => {
     expect(g.isDisabled()).toBe(false);
     expect(g.isHidden()).toBe(false);
     expect(g.isEmpty()).toBe(true);
-    expect(g.effectiveVisible()).toBe(true);
+    expect(g.effectiveRendered()).toBe(true);
   });
 
   it('honours initial checked / disabled / hidden options', () => {
@@ -24,43 +24,43 @@ describe('MapmlLayerGroup — construction defaults', () => {
   });
 });
 
-describe('MapmlLayerGroup — MapML visibility semantics', () => {
-  it('effectiveVisible() = checked && !disabled && ancestor.effectiveVisible()', () => {
+describe('MapmlLayerGroup — MapML rendered-state semantics', () => {
+  it('effectiveRendered() = checked && !disabled && ancestor.effectiveRendered()', () => {
     const parent = new MapmlLayerGroup('p');
     const child = new MapmlLayerGroup('c');
     parent.addLayer(child);
 
-    // Baseline: both checked, neither disabled → visible.
-    expect(child.effectiveVisible()).toBe(true);
+    // Baseline: both checked, neither disabled → rendered.
+    expect(child.effectiveRendered()).toBe(true);
 
-    // Own unchecked → invisible.
+    // Own unchecked → not rendered.
     child.setChecked(false);
-    expect(child.effectiveVisible()).toBe(false);
+    expect(child.effectiveRendered()).toBe(false);
     child.setChecked(true);
 
-    // Own disabled → invisible.
+    // Own disabled → not rendered.
     child.setDisabled(true);
-    expect(child.effectiveVisible()).toBe(false);
+    expect(child.effectiveRendered()).toBe(false);
     child.setDisabled(false);
 
-    // Ancestor unchecked → invisible.
+    // Ancestor unchecked → not rendered.
     parent.setChecked(false);
-    expect(child.effectiveVisible()).toBe(false);
+    expect(child.effectiveRendered()).toBe(false);
     parent.setChecked(true);
 
-    // Ancestor disabled → invisible.
+    // Ancestor disabled → not rendered.
     parent.setDisabled(true);
-    expect(child.effectiveVisible()).toBe(false);
+    expect(child.effectiveRendered()).toBe(false);
   });
 
-  it('hidden does NOT affect effectiveVisible() (MapML spec)', () => {
+  it('hidden does NOT affect effectiveRendered() (MapML spec)', () => {
     const g = new MapmlLayerGroup('g');
     g.setHidden(true);
-    expect(g.effectiveVisible()).toBe(true);
+    expect(g.effectiveRendered()).toBe(true);
     // Even nested — a hidden ancestor still renders its descendants.
     const child = new MapmlLayerGroup('c');
     g.addLayer(child);
-    expect(child.effectiveVisible()).toBe(true);
+    expect(child.effectiveRendered()).toBe(true);
   });
 
   it('setChecked(false) pushes setVisible(false) to every descendant leaf', () => {
@@ -93,10 +93,10 @@ describe('MapmlLayerGroup — MapML visibility semantics', () => {
     expect(leaf.visibleLog).toEqual([]);
   });
 
-  it('onEffectiveVisibleChange fires on checked/disabled flip, NOT on hidden flip', () => {
+  it('onEffectiveRenderedChange fires on checked/disabled flip, NOT on hidden flip', () => {
     const g = new MapmlLayerGroup('g');
     const spy = vi.fn();
-    g.onEffectiveVisibleChange(spy);
+    g.onEffectiveRenderedChange(spy);
 
     g.setChecked(false);
     expect(spy).toHaveBeenLastCalledWith(false);

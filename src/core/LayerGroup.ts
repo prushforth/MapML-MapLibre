@@ -1,6 +1,6 @@
 /**
  * Framework-agnostic ordered container of renderer layers, with
- * cascading visibility + opacity and the "child index === z-position"
+ * cascading rendered-state + opacity and the "child index === z-position"
  * invariant that MapML.js relies on Leaflet's `L.LayerGroup` for.
  *
  * The primitive knows nothing about MapLibre, DOM, or the MapML
@@ -8,25 +8,35 @@
  * A concrete `RendererLayer` handle is produced per-kind by the
  * `MapRenderer` factory in Stage 5; Stage 1 tests satisfy the contract
  * with hand-rolled spies.
+ *
+ * TERMINOLOGY:
+ *   - `LayerGroup.setRendered(bool)` / `isRendered` / `effectiveRendered`
+ *     — the on/off *toggle* semantic: is this group in the render list?
+ *     Composed via `AND` up the ancestor chain. Matches
+ *     `<map-extent>.renders` in the port today; distinct from
+ *     MapML.js's `<map-link>.isVisible()` which is a viewport-
+ *     intersection predicate (that concept stays on `<map-link>`).
+ *   - `RendererLayer.setVisible(bool)` — the *native renderer* push,
+ *     e.g. MapLibre's `layout.visibility: 'visible' | 'none'`. Fires
+ *     only when the group's `effectiveRendered` flips.
+ *
+ * `LayerGroup` deliberately does NOT implement `RendererLayer` — the
+ * two concepts are separate and the union `GroupChild` handles the
+ * composite pattern via `instanceof LayerGroup` discrimination.
  */
 
 /** Opaque callback returned by every `on…` subscription. */
 export type Unsubscribe = () => void;
 
 /**
- * Contract every leaf in the tree satisfies. A `LayerGroup` is itself
- * a `RendererLayer` (composite pattern) so nested groups compose
- * naturally without the outer group knowing the difference between
- * a leaf and a subtree.
+ * Contract every *leaf* in the tree satisfies. Groups are a separate
+ * type (`LayerGroup`) — the composite pattern uses the `GroupChild`
+ * union rather than interface subtyping, so leaf-only ops like
+ * `setVisible` stay leaf-only.
  */
 export interface RendererLayer {
   readonly id: string;
-  readonly kind:
-    | 'raster-tile'
-    | 'wms-tile'
-    | 'image'
-    | 'feature-collection'
-    | 'group';
+  readonly kind: 'raster-tile' | 'wms-tile' | 'image' | 'feature-collection';
   setVisible(visible: boolean): void;
   setOpacity(opacity: number): void;
   moveAbove(below?: RendererLayer): void;
@@ -36,7 +46,7 @@ export interface RendererLayer {
 export type GroupChild = LayerGroup | RendererLayer;
 
 export interface LayerGroupOptions {
-  visible?: boolean;
+  rendered?: boolean;
   opacity?: number;
 }
 
@@ -48,17 +58,16 @@ function clampOpacity(o: number): number {
 }
 
 /**
- * A helper the group uses to reach its children's *effective* value
- * calculation regardless of whether the child is a leaf `RendererLayer`
- * (own value === effective value) or a nested `LayerGroup` (own value
- * multiplied / ANDed with the group's own ancestors).
- *
+ * A helper the group uses to distinguish leaves from nested groups.
  * Leaves don't track ancestors — they just apply whatever push the
  * group hands them via `setVisible` / `setOpacity`. Groups compute
  * their own effective value from their `#parent` chain.
+ *
+ * Uses `instanceof` so subclasses of `LayerGroup` (`MapmlLayerGroup`,
+ * `FeatureAggregatorGroup`, and any future ones) all match.
  */
 function isGroup(child: GroupChild): child is LayerGroup {
-  return child.kind === 'group';
+  return child instanceof LayerGroup;
 }
 
 /**
@@ -72,31 +81,39 @@ function isGroup(child: GroupChild): child is LayerGroup {
  */
 const leafParent = new WeakMap<RendererLayer, LayerGroup>();
 
-export class LayerGroup implements RendererLayer {
+export class LayerGroup {
   readonly id: string;
+  /**
+   * Discriminator so consumers iterating `.children()` can tell a
+   * group from a leaf without importing the class. Deliberately
+   * distinct from any `RendererLayer.kind` value; leaves have
+   * concrete kinds like `'raster-tile'` while groups are always
+   * `'group'`. `instanceof LayerGroup` is the preferred discriminator
+   * inside this module; the `.kind` field is the public alternative.
+   */
   readonly kind = 'group' as const;
 
   #children: GroupChild[] = [];
   #parent: LayerGroup | null = null;
-  #visible: boolean;
+  #rendered: boolean;
   #opacity: number;
-  /** Snapshot of `effectiveVisible()` we last pushed to leaves / fired. */
-  #lastEffectiveVisible: boolean;
+  /** Snapshot of `effectiveRendered()` we last pushed to leaves / fired. */
+  #lastEffectiveRendered: boolean;
   /** Snapshot of `effectiveOpacity()` we last pushed to leaves / fired. */
   #lastEffectiveOpacity: number;
 
   #addListeners = new Set<(child: GroupChild) => void>();
   #removeListeners = new Set<(child: GroupChild) => void>();
   #reorderListeners = new Set<() => void>();
-  #effectiveVisibleListeners = new Set<(v: boolean) => void>();
+  #effectiveRenderedListeners = new Set<(v: boolean) => void>();
   #effectiveOpacityListeners = new Set<(o: number) => void>();
 
   constructor(id: string, options: LayerGroupOptions = {}) {
     this.id = id;
-    this.#visible = options.visible ?? true;
+    this.#rendered = options.rendered ?? true;
     this.#opacity = clampOpacity(options.opacity ?? 1);
     // Root-of-tree defaults: no ancestor, so effective = own.
-    this.#lastEffectiveVisible = this.#visible;
+    this.#lastEffectiveRendered = this.#rendered;
     this.#lastEffectiveOpacity = this.#opacity;
   }
 
@@ -218,22 +235,29 @@ export class LayerGroup implements RendererLayer {
     for (const c of this.#children) fn(c);
   }
 
-  // ── visibility ──────────────────────────────────────────────────
+  // ── rendered-state (toggle cascade) ───────────────────────
 
-  isVisible(): boolean {
-    return this.#visible;
+  /** Own state; ignore ancestors. See `effectiveRendered` for the composed value. */
+  isRendered(): boolean {
+    return this.#rendered;
   }
 
-  effectiveVisible(): boolean {
-    if (!this.#visible) return false;
+  /**
+   * `AND`-composed with every ancestor's own `#rendered`. When any
+   * ancestor is toggled off the whole subtree comes out of the
+   * render list, regardless of what descendants say about
+   * themselves.
+   */
+  effectiveRendered(): boolean {
+    if (!this.#rendered) return false;
     if (this.#parent === null) return true;
-    return this.#parent.effectiveVisible();
+    return this.#parent.effectiveRendered();
   }
 
-  setVisible(visible: boolean): void {
-    if (this.#visible === visible) return;
-    this.#visible = visible;
-    this.#recomputeEffectiveVisible();
+  setRendered(rendered: boolean): void {
+    if (this.#rendered === rendered) return;
+    this.#rendered = rendered;
+    this.#recomputeEffectiveRendered();
   }
 
   // ── opacity ─────────────────────────────────────────────────────
@@ -295,11 +319,16 @@ export class LayerGroup implements RendererLayer {
     this.reorder(current);
   }
 
-  // ── composite RendererLayer surface ─────────────────────────────
+  // ── composite tree ops (a group is a movable / removable block) ──
 
+  /**
+   * Restack every leaf in this group so the entire subtree sits
+   * contiguously above `below` (or at the top when `below` is
+   * omitted). Groups aren't renderer-stacked themselves — only
+   * their leaves are — so the semantic "move this subtree" cashes
+   * out as a per-leaf `moveAbove` cascade.
+   */
   moveAbove(below?: RendererLayer): void {
-    // Cascade to leaves in DOM order, keeping the group as a
-    // contiguous block above `below`.
     let anchor = below;
     for (const leaf of this.leaves()) {
       leaf.moveAbove(anchor);
@@ -350,10 +379,10 @@ export class LayerGroup implements RendererLayer {
     };
   }
 
-  onEffectiveVisibleChange(fn: (v: boolean) => void): Unsubscribe {
-    this.#effectiveVisibleListeners.add(fn);
+  onEffectiveRenderedChange(fn: (v: boolean) => void): Unsubscribe {
+    this.#effectiveRenderedListeners.add(fn);
     return () => {
-      this.#effectiveVisibleListeners.delete(fn);
+      this.#effectiveRenderedListeners.delete(fn);
     };
   }
 
@@ -367,18 +396,18 @@ export class LayerGroup implements RendererLayer {
   // ── internals ───────────────────────────────────────────────────
 
   /**
-   * Push the current effective visibility + opacity onto a
+   * Push the current effective rendered-state + opacity onto a
    * freshly-attached child so it lands in the correct state
    * immediately (no lag until the next explicit set).
    */
   #pushEffectiveToChild(child: GroupChild): void {
-    const v = this.effectiveVisible();
+    const v = this.effectiveRendered();
     const o = this.effectiveOpacity();
     if (isGroup(child)) {
       // The child group's own state is preserved; only its cached
       // effective snapshot needs updating so its own descendants
       // land in the composed state.
-      child.#recomputeEffectiveVisible();
+      child.#recomputeEffectiveRendered();
       child.#recomputeEffectiveOpacity();
     } else {
       child.setVisible(v);
@@ -386,10 +415,10 @@ export class LayerGroup implements RendererLayer {
     }
   }
 
-  #recomputeEffectiveVisible(): void {
-    const next = this.effectiveVisible();
-    const changed = next !== this.#lastEffectiveVisible;
-    this.#lastEffectiveVisible = next;
+  #recomputeEffectiveRendered(): void {
+    const next = this.effectiveRendered();
+    const changed = next !== this.#lastEffectiveRendered;
+    this.#lastEffectiveRendered = next;
     // Cascade to descendants only when *our* effective flipped —
     // otherwise leaves would receive redundant setVisible calls and
     // spy-based tests would see false positives. Group children
@@ -397,25 +426,25 @@ export class LayerGroup implements RendererLayer {
     // independently even if ours didn't.
     for (const c of this.#children) {
       if (isGroup(c)) {
-        c.#recomputeEffectiveVisible();
+        c.#recomputeEffectiveRendered();
       } else if (changed) {
         c.setVisible(next);
       }
     }
     if (changed) {
-      for (const l of this.#effectiveVisibleListeners) l(next);
+      for (const l of this.#effectiveRenderedListeners) l(next);
     }
   }
 
   /**
    * Subclass hook. Concrete subclasses that add extra axes to
-   * `effectiveVisible()` (e.g. `MapmlLayerGroup`'s `checked` /
+   * `effectiveRendered()` (e.g. `MapmlLayerGroup`'s `checked` /
    * `disabled`) call this after mutating their own axis to trigger
    * the leaf cascade + change-event fire. Not part of the public
    * API — underscore prefix marks it internal-to-the-hierarchy.
    */
-  protected _recomputeEffectiveVisible(): void {
-    this.#recomputeEffectiveVisible();
+  protected _recomputeEffectiveRendered(): void {
+    this.#recomputeEffectiveRendered();
   }
 
   #recomputeEffectiveOpacity(): void {
