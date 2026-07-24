@@ -223,18 +223,15 @@ export class MapExtent extends HTMLElement {
    * treats a `<map-select>` as an input whose `value` is `htmlselect.value`.
    */
   getInputs(): MapInputDef[] {
-    // Force-upgrade any not-yet-customised descendants. Needed when
-    // this extent has been grafted from a remote-layer fetch
-    // (`<map-layer src="…">`): the enclosed elements are inserted as
-    // a DocumentFragment and upgraded in document order, so a
-    // `<map-link>` interleaved between sibling `<map-input>`s (as
-    // GeoServer's WMTS capabilities emit — `x`/`y`/`z` inputs, then
-    // the tile link, then `i`/`j` inputs, then the query link) will
-    // have its `connectedCallback` fire — and reach here via
-    // `#applyTile` — before the trailing inputs upgrade. Without this
-    // call the cast below would hit a plain `HTMLElement` and throw
-    // `child.toDefinition is not a function`. Upgrade is idempotent.
-    customElements.upgrade(this);
+    // MapML elements adopted from a remote doc carry the xhtml
+    // namespace and auto-upgrade at insertion time (see
+    // `MapLayer.#loadRemote`), so we do NOT need to force-upgrade
+    // descendants here. An earlier version called
+    // `customElements.upgrade(this)` as a safety net, but that
+    // synchronously fires connectedCallback on sibling `<map-link>`s
+    // that the HTML parser has not yet reached, which inverts the
+    // order in which tile links register their renderer handles
+    // (labels PNG ends up beneath imagery JPG, etc.).
     const inputs: MapInputDef[] = [];
     for (const child of this.children) {
       if (child instanceof MapInput) {
@@ -794,7 +791,7 @@ export class MapExtent extends HTMLElement {
     settingsIconHost.appendChild(settingsGearSvg());
     settingsBtn.appendChild(settingsIconHost);
     settingsBtn.addEventListener('click', () => {
-      const willOpen = settings.hidden;
+      const willOpen = Boolean(settings.hidden);
       settings.hidden = !willOpen;
       this.#settingsExpanded = willOpen;
       settingsBtn.setAttribute('aria-expanded', String(willOpen));
