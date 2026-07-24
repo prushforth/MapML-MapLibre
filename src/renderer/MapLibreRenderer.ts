@@ -329,6 +329,18 @@ export class MapLibreRenderer implements MapRenderer {
 
   // ── Legacy id-keyed adapters (deleted in Stage 9) ─────────────────
 
+  /**
+   * Look up the handle previously stored by an id-keyed `add…Layer`
+   * adapter. Used by transitional element shims
+   * (`<map-extent>.registerChildLayer`, `<map-layer>.registerChildLayer`)
+   * to translate id-based inputs into the handle-based `LayerGroup` API.
+   * Returns `undefined` for an unknown id, matching MapLibre's own
+   * lookup semantics.
+   */
+  getHandle(id: string): RendererLayer | undefined {
+    return this.#legacyHandles.get(id);
+  }
+
   addRasterTileLayer(options: RasterTileLayerOptions): void {
     if (this.#legacyHandles.has(options.id)) return; // idempotent
     const handle = this.createRasterTileLayer(options);

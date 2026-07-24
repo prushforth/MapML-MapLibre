@@ -220,6 +220,14 @@ export interface MapRenderer {
     options: FeatureCollectionLayerOptions
   ): FeatureRendererLayer;
 
+  /**
+   * Look up the handle previously stored by an id-keyed `add…Layer`
+   * adapter. Used by transitional element shims (`<map-extent>.registerChildLayer`
+   * etc.) to forward id-based inputs into the handle-based `LayerGroup`
+   * API. Deleted in Stage 9 alongside the id-keyed adapters.
+   */
+  getHandle(id: string): RendererLayer | undefined;
+
   // ── legacy id-keyed API (element-side callers, Stages 0–7) ──────
   //
   // Kept during element migration so `<map-link>` / `<map-layer>` /
