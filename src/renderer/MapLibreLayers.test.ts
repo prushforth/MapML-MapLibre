@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { FakeMapLibreMap } from './testing/FakeMapLibreMap';
 import type {
   RasterTileLayerOptions,
@@ -11,6 +11,15 @@ import {
   MapLibreImageHandle,
   mapmlWmsTileRegistry
 } from './MapLibreLayers';
+
+// `mapmlWmsTileRegistry` is a module-global (shared with the WMS
+// protocol handler across all renderer instances). Clear it after
+// every test so entries from one test don't leak into the next —
+// simpler than requiring every WMS test to call `handle.remove()`
+// manually.
+afterEach(() => {
+  mapmlWmsTileRegistry.clear();
+});
 
 // ─── MapLibreRasterTileHandle ───────────────────────────────────────
 
@@ -135,10 +144,10 @@ function wmsOptions(overrides: Partial<WmsTileLayerOptions> = {}): WmsTileLayerO
     id: 'w1',
     templateUrl: 'https://example.test/wms?bbox={txmin},{tymin},{txmax},{tymax}',
     cornerMap: {
-      txmin: 'top-left-easting',
-      tymin: 'bottom-right-northing',
-      txmax: 'bottom-right-easting',
-      tymax: 'top-left-northing'
+      txmin: 'west',
+      tymin: 'south',
+      txmax: 'east',
+      tymax: 'north'
     },
     unitsForCorners: 'pcrs',
     ...overrides
@@ -309,18 +318,5 @@ describe('MapLibreImageHandle', () => {
     h.remove();
     expect(map.getLayer('i1')).toBeUndefined();
     expect(map.getSource('i1')).toBeUndefined();
-  });
-});
-
-// Guard against test pollution — mapmlWmsTileRegistry is a module-
-// global. Each test in this file cleans up via `handle.remove()`;
-// this final assertion catches any orphans.
-describe('MapLibreLayers — module-level state hygiene', () => {
-  it('WMS registry has no orphan entries once tests finish', () => {
-    // Snapshot count; if this file's tests left orphans behind, the
-    // count would be > 0 after the earlier `remove()` calls. Uses vi
-    // to keep the reference alive in the test module scope.
-    void vi;
-    expect(mapmlWmsTileRegistry.size).toBe(0);
   });
 });
