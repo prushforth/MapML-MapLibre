@@ -399,9 +399,15 @@ export class MapExtent extends HTMLElement {
     for (const child of this.#group.children()) yield child.id;
   }
 
-  /** Force renderer visibility of this extent's child layers to match {@link MapExtent.renders}. */
+  /**
+   * Force this extent's own group-rendered state to reflect its
+   * `checked && !disabled` axes. Layer-level `checked` is composed
+   * automatically via the tree cascade (this group is a child of
+   * the owning layer's group), so it must NOT be consulted here —
+   * doing so would double-count the layer's contribution.
+   */
   refreshVisibility(): void {
-    this.#group.setRendered(this.renders);
+    this.#group.setRendered(this.checked && !this.disabled);
   }
 
   /**
@@ -494,24 +500,29 @@ export class MapExtent extends HTMLElement {
       this,
       'map-layer'
     ) as MapLayer | null;
-    // Attach this extent's group as a sibling under `renderer.root`.
-    // Kept flat (not nested under the layer's group) to preserve the
-    // "layer opacity overrides extent opacity" semantic — nesting
-    // would cause MapLibre's opacity to multiply through the tree,
-    // which no existing test expects.
-    const root = this.#owningViewer?.renderer.root;
-    if (root && !root.hasLayer(this.#group)) {
-      root.addLayer(this.#group);
+    // Attach this extent's group as a child of the owning layer's
+    // group so opacity + rendered-state compose multiplicatively
+    // through the tree — matches MapML.js Leaflet's DOM-based CSS
+    // opacity nesting (`layer._container > extent._container > tile`
+    // where CSS opacity composes as a product). No owning layer
+    // (rare / detached extent) → fall back to root so the extent is
+    // still visible.
+    const owningGroup =
+      this.#owningLayer?.group ?? this.#owningViewer?.renderer.root;
+    if (owningGroup && !owningGroup.hasLayer(this.#group)) {
+      owningGroup.addLayer(this.#group);
     }
     // Compute the projection-mismatch disabled state now that we have
     // a reference to the viewer. Also nudges the owning layer to
     // re-tally its extents so its own `disabled` state stays in sync.
     this.#validateDisabled();
     this.#owningLayer?.validateDisabled();
-    // Sync the group's rendered axis with our current renders state
-    // so leaves attached later inherit the correct value. Cheap; a
-    // no-op when `renders` matches the group's default (true).
-    this.#group.setRendered(this.renders);
+    // Sync the group's rendered axis with our own state so leaves
+    // attached later inherit correctly. NOTE: layer-level checked is
+    // NOT consulted here — the tree cascade handles that via the
+    // owning layer's group.setRendered(). We only carry the extent's
+    // own axes.
+    this.#group.setRendered(this.checked && !this.disabled);
   }
 
   disconnectedCallback(): void {
@@ -528,11 +539,16 @@ export class MapExtent extends HTMLElement {
     // disabled extent from an otherwise-disabled layer would leave
     // the layer stuck in the disabled state.
     const layer = this.#owningLayer;
-    // Detach the group from `renderer.root` before we lose the
-    // viewer reference. Any handles still in the group are torn down
-    // via `<map-link>`'s own disconnect path (fires before ours
-    // because links are descendants), so the group is empty here.
-    this.#owningViewer?.renderer.root.removeLayer(this.#group);
+    // Detach the group from its parent (usually the owning layer's
+    // group; falls back to renderer.root for the rare orphan-extent
+    // case). Any handles still in the group are torn down via
+    // `<map-link>`'s own disconnect path (fires before ours because
+    // links are descendants), so the group is empty here.
+    const owningGroup =
+      layer?.group ?? this.#owningViewer?.renderer.root;
+    if (owningGroup && owningGroup.hasLayer(this.#group)) {
+      owningGroup.removeLayer(this.#group);
+    }
     // The extent's child <map-link>s have already torn themselves down via
     // their own disconnectedCallback, but if this extent had no child links
     // the viewer still needs to refresh the layer control.

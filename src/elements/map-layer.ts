@@ -28,6 +28,12 @@ import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import { installDragToReorder } from '../controls/layerControlDrag';
 import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from '../renderer/FeatureFocusIndex';
+// Explicit `import type * as GeoJSON` (rather than relying on the
+// UMD `export as namespace GeoJSON` global) so VS Code's TS server
+// with `verbatimModuleSyntax: true` reliably resolves the namespace
+// inside this module. CLI tsc succeeds either way; the editor is
+// stricter about ambient globals inside modules.
+import type * as GeoJSON from 'geojson';
 import {
   compileMapStyle,
   type CompiledRule
@@ -430,19 +436,14 @@ export class MapLayer extends HTMLElement {
 
   /**
    * Set opacity (0..1) for every renderer layer registered under this
-   * `<map-layer>`. Fans out to each `<map-extent>` (which cascades
-   * through its own group), and cascades to this layer's own direct-
-   * child leaves + feature composite via `#group.setOpacity`.
+   * `<map-layer>`. Under the tree-native cascade, extent groups are
+   * children of this layer's group, so a single `#group.setOpacity`
+   * multiplies through each extent's own opacity (and each extent's
+   * own leaves) — matching MapML.js Leaflet's DOM-CSS opacity
+   * nesting behaviour (layer=0.5, extent=0.5 → 0.25 effective).
    */
   setOpacity(value: number): void {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
-    // Extent groups aren't children of this layer's group — walk DOM
-    // and forward the value manually. Each extent's setOpacity
-    // cascades to its own leaves.
-    for (const ext of this.#extents()) {
-      ext.setOpacity(clamped);
-    }
-    // Direct-child leaves + feature composite: cascade via the group.
     this.#group.setOpacity(clamped);
   }
 
@@ -454,17 +455,6 @@ export class MapLayer extends HTMLElement {
    */
   get group(): LayerGroup {
     return this.#group;
-  }
-
-  /**
-   * Iterate direct-child `<map-extent>` elements, in DOM order.
-   * Handles both the inline (light-DOM) and remote (`src`-hosted,
-   * shadow-DOM) authoring paths transparently via `contentRoot`.
-   * Public so `MapmlViewer.applyLayerReorder` can walk extent
-   * groups without shadow-DOM knowledge.
-   */
-  *extents(): IterableIterator<MapExtent> {
-    for (const ext of this.#extents()) yield ext;
   }
 
   /**
@@ -787,32 +777,19 @@ export class MapLayer extends HTMLElement {
     // no explicit setOpacity call needed here.
   }
 
-  /** True if any extent has at least one registered renderer layer. */
+  /** True if the layer has at least one registered renderer leaf (anywhere in the tree). */
   get hasRenderableContent(): boolean {
-    if (!this.#group.isEmpty()) return true;
-    for (const ext of this.#extents()) {
-      if ((ext as MapExtentWithCount).childLayerCount > 0) return true;
-    }
-    return false;
+    return !this.#group.isEmpty();
   }
 
   /**
    * Iterate every renderer layer id owned by this `<map-layer>`, in
-   * the historical order: extents first (each contributing its
-   * {@link MapExtent.childLayerIds}), then this layer's own group
-   * leaves (direct-child links + feature composite). Consumed by
-   * {@link MapmlViewer.applyLayerReorder} to re-stack MapLibre
-   * layers after a drag-to-reorder.
+   * DOM order. Under the tree-native cascade, `#group.leaves()`
+   * recurses through extent sub-groups automatically, so a single
+   * walk suffices. Consumed by {@link MapmlViewer.applyLayerReorder}
+   * to re-stack MapLibre layers after a drag-to-reorder.
    */
   *renderedLayerIds(): IterableIterator<string> {
-    for (const ext of this.#extents()) {
-      // The MapExtent typed-index cast below matches how #extents()
-      // yields upstream — `childLayerIds` is defined on the same
-      // element even though it's not on the structural interface.
-      const ids = (ext as unknown as { childLayerIds(): Iterable<string> })
-        .childLayerIds();
-      for (const id of ids) yield id;
-    }
     for (const leaf of this.#group.leaves()) yield leaf.id;
   }
 
@@ -882,11 +859,11 @@ export class MapLayer extends HTMLElement {
     if (this.hasAttribute('data-moving')) return;
     this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
     this.#owningViewer?.registerLayer(this);
-    // Attach this layer's group as a sibling under `renderer.root`.
-    // Kept flat with extent groups (siblings under root, not nested)
-    // to preserve the "layer opacity overrides extent opacity"
-    // semantic — nesting would cause MapLibre's opacity to multiply
-    // through the tree, changing behaviour vs. `main`.
+    // Attach this layer's group as a child of `renderer.root`.
+    // Child extent groups attach themselves under this group (see
+    // `MapExtent.connectedCallback`) so opacity + rendered-state
+    // compose multiplicatively through the tree — matches MapML.js
+    // Leaflet's DOM/CSS opacity nesting semantic.
     const root = this.#owningViewer?.renderer.root;
     if (root && !root.hasLayer(this.#group)) {
       root.addLayer(this.#group);
@@ -971,13 +948,11 @@ export class MapLayer extends HTMLElement {
       return;
     }
     if (name === 'checked') {
-      // Fan out per extent: each extent owns its own group cascade.
-      for (const ext of this.#extents()) {
-        ext.refreshVisibility();
-      }
-      // Cascade through our own group to direct-child leaves + the
-      // feature composite handle (both live in `#group` — extents
-      // do not).
+      // Single group.setRendered call cascades through this layer's
+      // group → each child extent's group → each extent's leaves,
+      // AND to this layer's own direct-child leaves + feature
+      // composite. No manual per-extent fan-out needed under the
+      // tree-native cascade.
       this.#group.setRendered(this.checked);
       // Keep the focus-index in sync with `checked`. Rebuilding the
       // aggregated GeoJSON is a no-op reupload (features haven't
@@ -1060,7 +1035,7 @@ export class MapLayer extends HTMLElement {
     return shouldBeDisabled;
   }
 
-  *#extents(): IterableIterator<MapExtent & MapExtentWithCount> {
+  *#extents(): IterableIterator<MapExtent> {
     // `contentRoot` transparently handles the remote-content case:
     // for a `<map-layer src="…">` (Slice B onwards) the extents live
     // in the shadow root; for inline authoring they live in the
@@ -1071,7 +1046,7 @@ export class MapLayer extends HTMLElement {
       // during HTML-parser insertion when the parent's callbacks fire
       // before the children's customElements upgrade reactions run).
       if (child instanceof MapExtent) {
-        yield child as MapExtent & MapExtentWithCount;
+        yield child;
       }
     }
   }
@@ -1158,7 +1133,10 @@ export class MapLayer extends HTMLElement {
     settingsIconHost.appendChild(settingsGearSvg());
     settingsBtn.appendChild(settingsIconHost);
     settingsBtn.addEventListener('click', () => {
-      const willOpen = settings.hidden;
+      // Coerce to `boolean` — newer DOM lib.d.ts types `hidden` as
+      // `boolean | 'until-found'`; we only ever set it to `true` /
+      // `false` here so this is safe.
+      const willOpen = !!settings.hidden;
       settings.hidden = !willOpen;
       this.#settingsExpanded = willOpen;
       settingsBtn.setAttribute('aria-expanded', String(willOpen));
@@ -1538,10 +1516,4 @@ export class MapLayer extends HTMLElement {
     this.setAttribute('src', absoluteUrl);
     return true;
   }
-}
-
-/** Structural view of MapExtent for visibility fan-out without an import cycle. */
-interface MapExtentWithCount {
-  refreshVisibility(): void;
-  readonly childLayerCount: number;
 }

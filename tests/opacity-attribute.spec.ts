@@ -75,11 +75,14 @@ test.describe('initial opacity attribute', () => {
     await expect(slider).toHaveValue('0.7');
   });
 
-  test('<map-extent opacity> is applied to the raster layer at parse time', async ({ page }) => {
+  test('<map-extent opacity> composes multiplicatively with <map-layer opacity> at parse time', async ({ page }) => {
     await page.goto(FIXTURE);
-    // Wait until a `map-link-…` renderer layer is registered, then read its
-    // paint property. The <map-extent> is the innermost writer so its value
-    // (0.7) wins over the <map-layer>'s 0.4.
+    // Layer + extent opacities compose multiplicatively via the
+    // LayerGroup tree cascade (matches MapML.js Leaflet's CSS
+    // opacity nesting: `layer._container > extent._container >
+    // tile-image` where CSS opacity is a product through the DOM).
+    // Fixture has layer=0.4, extent=0.7 → effective raster-opacity
+    // is 0.4 × 0.7 = 0.28.
     await expect
       .poll(
         () =>
@@ -99,7 +102,7 @@ test.describe('initial opacity attribute', () => {
           }),
         { timeout: 5000 }
       )
-      .toBeCloseTo(0.7, 5);
+      .toBeCloseTo(0.28, 5);
   });
 
   test('setAttribute("opacity", …) after load updates slider and renderer', async ({ page }) => {
@@ -130,7 +133,8 @@ test.describe('initial opacity attribute', () => {
       .locator(':scope > .mapml-layer-item-details input[type="range"]');
     await expect(slider).toHaveValue('0.2');
 
-    // Renderer paint property tracks the attribute change.
+    // Renderer paint property = layer.opacity × extent.opacity
+    // = 0.4 × 0.2 = 0.08 (multiplicative composition).
     await expect
       .poll(() =>
         page.evaluate(() => {
@@ -148,7 +152,7 @@ test.describe('initial opacity attribute', () => {
           return map.getPaintProperty(raster.id, 'raster-opacity') as number | undefined;
         })
       )
-      .toBeCloseTo(0.2, 5);
+      .toBeCloseTo(0.08, 5);
   });
 });
 

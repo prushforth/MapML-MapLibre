@@ -36,7 +36,6 @@ import { type Locale, getViewerLocale } from '../i18n/locale';
 import type { QueryFeatureProperties } from '../core/queryResponse';
 import type { MapLayer } from './map-layer';
 import type { MapExtent } from './map-extent';
-import type { LayerGroup } from '../core/LayerGroup';
 import type { MapLink } from './map-link';
 import type { MapMeta } from './map-meta';
 import type { MapCaption } from './map-caption';
@@ -1204,11 +1203,12 @@ ${featureFocusCss}`;
     // The cached `#layers` array wasn't touched by register/unregister
     // during the move; resort it from the fresh DOM order.
     this.#resortLayers();
-    // Restack via a single `root.reorder(...)` call — the cascade
-    // walks every leaf in the new DOM order and calls `moveAbove`
-    // on each. Replaces the per-id `moveLayer` loop that Stage 5
-    // adapters relied on.
-    this.#renderer.root.reorder(this.#flatGroupOrder());
+    // Restack via a single `root.reorder(...)` call — the group
+    // cascade walks every leaf in the tree (each layer group +
+    // its child extent groups + their handles) in the new order
+    // and calls `moveAbove` on each. Extent groups are children of
+    // their owning layer groups, so we only reorder root here.
+    this.#renderer.root.reorder(this.#layers.map((l) => l.group));
     this.notifyLayersChanged();
   }
 
@@ -1225,33 +1225,11 @@ ${featureFocusCss}`;
       owningLayer.appendChild(extent);
       extent.removeAttribute('data-moving');
     }
-    // Restack via `root.reorder` — extent groups are siblings under
-    // root, so the whole flat order needs a refresh even though only
-    // extents within `owningLayer` changed. `#flatGroupOrder()` picks
-    // up the new DOM order automatically.
-    this.#renderer.root.reorder(this.#flatGroupOrder());
+    // Reorder the extent groups within their owning layer's group.
+    // The layer group's own reorder cascade restacks each extent's
+    // leaves in the new DOM order.
+    owningLayer.group.reorder(newOrder.map((e) => e.group));
     this.notifyLayersChanged();
-  }
-
-  /**
-   * Compute the flat DOM-ordered list of every `<map-layer>.group`
-   * and `<map-extent>.group` currently attached to `renderer.root`.
-   * Used by the two reorder methods so a single `root.reorder(…)`
-   * cascade suffices to restack the whole MapLibre layer stack.
-   *
-   * Order: for each layer in `this.#layers` (already DOM-sorted by
-   * `#resortLayers`), yields the layer's group followed by each of
-   * its extents' groups in DOM order.
-   */
-  #flatGroupOrder(): LayerGroup[] {
-    const flat: LayerGroup[] = [];
-    for (const layer of this.#layers) {
-      flat.push(layer.group);
-      for (const ext of layer.extents()) {
-        flat.push(ext.group);
-      }
-    }
-    return flat;
   }
 
   /** Resort `#layers` by document position, without mutating membership. */
