@@ -390,21 +390,32 @@ export class LayerGroup implements RendererLayer {
     const next = this.effectiveVisible();
     const changed = next !== this.#lastEffectiveVisible;
     this.#lastEffectiveVisible = next;
-    // Even when *our own* effective didn't change, a descendant
-    // group's may have (if its own `#visible` toggled). We
-    // cascade unconditionally when this method is called via a
-    // `setVisible`, because that's what our fire-once-per-flip
-    // contract asks for.
+    // Cascade to descendants only when *our* effective flipped —
+    // otherwise leaves would receive redundant setVisible calls and
+    // spy-based tests would see false positives. Group children
+    // always recurse because their own axes may have changed
+    // independently even if ours didn't.
     for (const c of this.#children) {
       if (isGroup(c)) {
         c.#recomputeEffectiveVisible();
-      } else {
+      } else if (changed) {
         c.setVisible(next);
       }
     }
     if (changed) {
       for (const l of this.#effectiveVisibleListeners) l(next);
     }
+  }
+
+  /**
+   * Subclass hook. Concrete subclasses that add extra axes to
+   * `effectiveVisible()` (e.g. `MapmlLayerGroup`'s `checked` /
+   * `disabled`) call this after mutating their own axis to trigger
+   * the leaf cascade + change-event fire. Not part of the public
+   * API — underscore prefix marks it internal-to-the-hierarchy.
+   */
+  protected _recomputeEffectiveVisible(): void {
+    this.#recomputeEffectiveVisible();
   }
 
   #recomputeEffectiveOpacity(): void {
@@ -414,7 +425,7 @@ export class LayerGroup implements RendererLayer {
     for (const c of this.#children) {
       if (isGroup(c)) {
         c.#recomputeEffectiveOpacity();
-      } else {
+      } else if (changed) {
         c.setOpacity(next);
       }
     }
