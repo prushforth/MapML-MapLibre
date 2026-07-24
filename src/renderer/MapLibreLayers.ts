@@ -1,7 +1,15 @@
 import type maplibregl from 'maplibre-gl';
 
 import type { RendererLayer } from '../core/LayerGroup';
-import type { ImageRendererLayer } from '../core/RendererHandles';
+import type {
+  FeatureRendererLayer,
+  FocusItemDraft,
+  ImageRendererLayer
+} from '../core/RendererHandles';
+import {
+  DEFAULT_FEATURE_PAINT,
+  type PaintOverrides
+} from '../core/paintExpressions';
 import type { MapLibreMapLike } from './mapLibreMap';
 import {
   ensureMapmlWmsTileProtocol,
@@ -9,14 +17,15 @@ import {
   mapmlWmsTileRegistry
 } from './mapLibreWmsProtocol';
 import type {
+  FeatureCollectionLayerOptions,
   ImageLayerOptions,
   ImageLayerUpdate,
   RasterTileLayerOptions,
   WmsTileLayerOptions
 } from './MapRenderer';
 
-// Re-export the WMS registry so tests + adapter code can inspect it
-// without importing the protocol module directly.
+// Re-export for tests + adapter code that would otherwise reach into
+// the internal helpers.
 export { mapmlWmsTileRegistry } from './mapLibreWmsProtocol';
 
 /**
@@ -313,5 +322,372 @@ export class MapLibreImageHandle implements ImageRendererLayer {
   remove(): void {
     if (this.#map.getLayer(this.id)) this.#map.removeLayer(this.id);
     if (this.#map.getSource(this.id)) this.#map.removeSource(this.id);
+  }
+}
+
+// ─── Feature composite (fill / line / circle sub-layers) ──────────
+
+/**
+ * Sub-layer ids derived from a composite feature-collection `id`. Each
+ * concrete MapLibre layer suffixes its geometry role (`:fill`, `:line`,
+ * `:circle`) so the composite `id` alone identifies the source and the
+ * whole stack; the caller never needs to know the sub-layer names.
+ */
+export function featureSubLayerIds(
+  id: string
+): { fill: string; line: string; circle: string } {
+  return {
+    fill: `${id}:fill`,
+    line: `${id}:line`,
+    circle: `${id}:circle`
+  };
+}
+
+/**
+ * Wrap a geometry-role filter with per-feature zoom gating. Each
+ * `<map-feature>` bakes its resolved `min` / `max` into its GeoJSON
+ * `properties`, so a data-driven filter reproduces MapML.js's
+ * per-feature `_checkRender` gate. MapLibre re-evaluates filters that
+ * reference `["zoom"]` at every integer zoom crossing.
+ */
+function featureZoomFilter(
+  geomFilter: maplibregl.ExpressionSpecification
+): maplibregl.ExpressionSpecification {
+  return [
+    'all',
+    geomFilter,
+    ['>=', ['zoom'], ['get', 'min']],
+    ['<=', ['zoom'], ['get', 'max']]
+  ];
+}
+
+const EMPTY_OVERRIDES: PaintOverrides = { fill: {}, line: {}, circle: {} };
+
+/**
+ * Environment passed into every `MapLibreFeatureHandle` so it can
+ * delegate cross-cutting concerns (hover / click event handling,
+ * keyboard-focus publication, "last composite gone" cleanup) back to
+ * the owning renderer without importing it.
+ */
+export interface FeatureHandleEnvironment {
+  onFeatureEnter: (e: maplibregl.MapLayerMouseEvent) => void;
+  onFeatureMove: (e: maplibregl.MapLayerMouseEvent) => void;
+  onFeatureLeave: (e: maplibregl.MapLayerMouseEvent) => void;
+  onFeatureClick: (e: maplibregl.MapLayerMouseEvent) => void;
+  /**
+   * Publisher for keyboard-focus items. Called with `(sourceId,
+   * items)` on every `setFocusItems` and with `(sourceId, [])` on
+   * `remove` so proxies drop out of the tab order. Optional so
+   * unit tests that don't exercise focus can skip it.
+   */
+  publishFocusItems?: (
+    sourceId: string,
+    items: readonly FocusItemDraft[]
+  ) => void;
+  /**
+   * Fired after `remove()` if the map no longer carries any composite
+   * feature sub-layer (`*:fill|:line|:circle`). Renderers use this to
+   * retract shared hover / content popups that would otherwise linger
+   * over an empty map.
+   */
+  onLastCompositeRemoved?: () => void;
+}
+
+function clampOpacity(o: number): number {
+  if (!Number.isFinite(o)) return 1;
+  if (o < 0) return 0;
+  if (o > 1) return 1;
+  return o;
+}
+
+/**
+ * `<map-layer>`'s aggregated GeoJSON composite. One geojson source
+ * shared by three sub-layers (fill / line / circle), each with its
+ * own geometry-role + zoom-range filter and its own hover / click
+ * bindings.
+ *
+ * `topStackingId` is the circle sub-layer id — circle is drawn on
+ * top of line, which is drawn on top of fill (painter order).
+ */
+export class MapLibreFeatureHandle implements FeatureRendererLayer {
+  readonly id: string;
+  readonly kind = 'feature-collection' as const;
+  readonly topStackingId: string;
+  #map: MapLibreMapLike;
+  #env: FeatureHandleEnvironment;
+  #sub: { fill: string; line: string; circle: string };
+  #cachedStyle: PaintOverrides = EMPTY_OVERRIDES;
+  /** Track binding tuples so `off()` can pass the exact-same handler reference. */
+  #bindings: Array<{
+    type: string;
+    layerId: string;
+    listener: (e: maplibregl.MapLayerMouseEvent) => void;
+  }> = [];
+
+  constructor(
+    map: MapLibreMapLike,
+    env: FeatureHandleEnvironment,
+    options: FeatureCollectionLayerOptions
+  ) {
+    this.#map = map;
+    this.#env = env;
+    this.id = options.id;
+    this.#sub = featureSubLayerIds(this.id);
+    this.topStackingId = this.#sub.circle;
+
+    const { data, visible = true, attribution } = options;
+    const source: maplibregl.GeoJSONSourceSpecification = {
+      type: 'geojson',
+      data,
+      ...(attribution !== undefined ? { attribution } : {})
+    };
+    map.addSource(this.id, source);
+
+    const visLayout = {
+      visibility: (visible ? 'visible' : 'none') as 'visible' | 'none'
+    };
+    // Painter-order: fills at the bottom, then strokes, then points on
+    // top. Every filter accepts BOTH the singular geometry type and its
+    // `Multi*` sibling (a GeoJSON source's `['geometry-type']` returns
+    // the exact author-emitted type — no Multi* collapse).
+    map.addLayer({
+      id: this.#sub.fill,
+      source: this.id,
+      type: 'fill',
+      filter: featureZoomFilter([
+        'in',
+        ['geometry-type'],
+        ['literal', ['Polygon', 'MultiPolygon']]
+      ]),
+      paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.2 },
+      layout: visLayout
+    });
+    map.addLayer({
+      id: this.#sub.line,
+      source: this.id,
+      type: 'line',
+      filter: featureZoomFilter([
+        'in',
+        ['geometry-type'],
+        ['literal', ['LineString', 'MultiLineString', 'Polygon', 'MultiPolygon']]
+      ]),
+      paint: { 'line-color': '#3388ff', 'line-width': 3, 'line-opacity': 1 },
+      layout: { ...visLayout, 'line-join': 'round', 'line-cap': 'round' }
+    });
+    map.addLayer({
+      id: this.#sub.circle,
+      source: this.id,
+      type: 'circle',
+      filter: featureZoomFilter([
+        'in',
+        ['geometry-type'],
+        ['literal', ['Point', 'MultiPoint']]
+      ]),
+      paint: {
+        'circle-color': '#3388ff',
+        'circle-radius': 5,
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2
+      },
+      layout: visLayout
+    });
+
+    // Bind hover / click handlers to every sub-layer. MapLibre keys
+    // listeners by (event, layerId, handler) so we track the exact
+    // handler triple to allow precise `off()` on remove.
+    for (const layerId of [this.#sub.fill, this.#sub.line, this.#sub.circle]) {
+      this.#bind('mouseenter', layerId, env.onFeatureEnter);
+      this.#bind('mousemove', layerId, env.onFeatureMove);
+      this.#bind('mouseleave', layerId, env.onFeatureLeave);
+      this.#bind('click', layerId, env.onFeatureClick);
+    }
+  }
+
+  setData(data: GeoJSON.FeatureCollection): void {
+    const source = this.#map.getSource(this.id);
+    if (!source) return;
+    const geojson = source as maplibregl.GeoJSONSource;
+    geojson.setData(data);
+    // Re-apply cached style so a mid-cycle setData doesn't leave the
+    // sub-layers on their defaults. MapLibre preserves paint through
+    // setData in practice, but a future refactor that tears down +
+    // re-adds sub-layers on data change would silently revert; the
+    // re-apply is cheap insurance.
+    this.setStyle(this.#cachedStyle);
+  }
+
+  setStyle(overrides: PaintOverrides): void {
+    this.#cachedStyle = overrides;
+    const { fill, line, circle } = this.#sub;
+    const map = this.#map;
+
+    if (map.getLayer(fill)) {
+      map.setPaintProperty(
+        fill,
+        'fill-color',
+        overrides.fill['fill-color'] ?? DEFAULT_FEATURE_PAINT['fill-color']
+      );
+      map.setPaintProperty(
+        fill,
+        'fill-opacity',
+        overrides.fill['fill-opacity'] ?? DEFAULT_FEATURE_PAINT['fill-opacity']
+      );
+    }
+    if (map.getLayer(line)) {
+      map.setPaintProperty(
+        line,
+        'line-color',
+        overrides.line['line-color'] ?? DEFAULT_FEATURE_PAINT['line-color']
+      );
+      map.setPaintProperty(
+        line,
+        'line-opacity',
+        overrides.line['line-opacity'] ?? DEFAULT_FEATURE_PAINT['line-opacity']
+      );
+      map.setPaintProperty(
+        line,
+        'line-width',
+        overrides.line['line-width'] ?? DEFAULT_FEATURE_PAINT['line-width']
+      );
+      // `line-dasharray` has no meaningful baseline (undefined → solid).
+      // Only push when the override provides a value — otherwise let
+      // MapLibre keep its own default.
+      if (overrides.line['line-dasharray'] !== undefined) {
+        map.setPaintProperty(
+          line,
+          'line-dasharray',
+          overrides.line['line-dasharray']
+        );
+      }
+    }
+    if (map.getLayer(circle)) {
+      map.setPaintProperty(
+        circle,
+        'circle-color',
+        overrides.circle['circle-color'] ?? DEFAULT_FEATURE_PAINT['circle-color']
+      );
+      map.setPaintProperty(
+        circle,
+        'circle-radius',
+        overrides.circle['circle-radius'] ?? DEFAULT_FEATURE_PAINT['circle-radius']
+      );
+      map.setPaintProperty(
+        circle,
+        'circle-stroke-color',
+        overrides.circle['circle-stroke-color'] ??
+          DEFAULT_FEATURE_PAINT['circle-stroke-color']
+      );
+      map.setPaintProperty(
+        circle,
+        'circle-stroke-width',
+        overrides.circle['circle-stroke-width'] ??
+          DEFAULT_FEATURE_PAINT['circle-stroke-width']
+      );
+      map.setPaintProperty(
+        circle,
+        'circle-stroke-opacity',
+        overrides.circle['circle-stroke-opacity'] ??
+          DEFAULT_FEATURE_PAINT['circle-stroke-opacity']
+      );
+    }
+  }
+
+  setFocusItems(items: readonly FocusItemDraft[]): void {
+    this.#env.publishFocusItems?.(this.id, items);
+  }
+
+  setAttribution(_attribution: string | undefined): void {
+    // MapLibre doesn't expose a stable live-update API for source
+    // attribution; the initial value from `options.attribution` is
+    // baked into the source spec at construction. Callers should pass
+    // attribution in `FeatureCollectionLayerOptions` at construction
+    // whenever possible.
+    void _attribution;
+  }
+
+  setVisible(visible: boolean): void {
+    const value = visible ? 'visible' : 'none';
+    for (const sub of [this.#sub.fill, this.#sub.line, this.#sub.circle]) {
+      if (this.#map.getLayer(sub)) {
+        this.#map.setLayoutProperty(sub, 'visibility', value);
+      }
+    }
+  }
+
+  setOpacity(opacity: number): void {
+    const clamped = clampOpacity(opacity);
+    const { fill, line, circle } = this.#sub;
+    const map = this.#map;
+    // Polygon fills keep their baseline 20% translucency and scale
+    // down with the requested opacity, so authors setting
+    // `opacity="0.5"` on a `<map-layer>` end up with 10% polygon
+    // fill (matches MapML.js's default FeatureLayer style).
+    if (map.getLayer(fill)) {
+      map.setPaintProperty(fill, 'fill-opacity', clamped * 0.2);
+    }
+    if (map.getLayer(line)) {
+      map.setPaintProperty(line, 'line-opacity', clamped);
+    }
+    if (map.getLayer(circle)) {
+      map.setPaintProperty(circle, 'circle-opacity', clamped);
+      map.setPaintProperty(circle, 'circle-stroke-opacity', clamped);
+    }
+  }
+
+  moveAbove(below?: RendererLayer): void {
+    // Composite move: fill first (positioned above `below`), then
+    // line above fill, then circle above line. Result: fill/line/
+    // circle sit contiguously above `below`'s top-most sub-layer,
+    // preserving painter order.
+    const { fill, line, circle } = this.#sub;
+    if (!this.#map.getLayer(fill)) return;
+    const anchorId =
+      below === undefined
+        ? undefined
+        : beforeIdForMoveAbove(this.#map, fill, below.topStackingId);
+    this.#map.moveLayer(fill, anchorId);
+    if (this.#map.getLayer(line)) {
+      const nextAnchor = beforeIdForMoveAbove(this.#map, line, fill);
+      this.#map.moveLayer(line, nextAnchor);
+    }
+    if (this.#map.getLayer(circle)) {
+      const nextAnchor = beforeIdForMoveAbove(this.#map, circle, line);
+      this.#map.moveLayer(circle, nextAnchor);
+    }
+  }
+
+  remove(): void {
+    // Unbind hover / click handlers before dropping the layers so
+    // MapLibre doesn't fire a stale mouseleave against a removed
+    // sub-layer.
+    for (const b of this.#bindings) {
+      this.#map.off(b.type, b.layerId, b.listener);
+    }
+    this.#bindings.length = 0;
+    for (const sub of [this.#sub.fill, this.#sub.line, this.#sub.circle]) {
+      if (this.#map.getLayer(sub)) this.#map.removeLayer(sub);
+    }
+    if (this.#map.getSource(this.id)) this.#map.removeSource(this.id);
+    // Drop keyboard-focus proxies for this composite so Tab doesn't
+    // land on a stale entry pointing at a removed feature.
+    this.#env.publishFocusItems?.(this.id, []);
+    // If the map now carries no composite sub-layers at all, let the
+    // renderer retract shared popups / etc.
+    if (
+      !this.#map.getStyle().layers.some((l) => /:(fill|line|circle)$/.test(l.id))
+    ) {
+      this.#env.onLastCompositeRemoved?.();
+    }
+  }
+
+  // ── internals ───────────────────────────────────────────────────
+
+  #bind(
+    type: string,
+    layerId: string,
+    listener: (e: maplibregl.MapLayerMouseEvent) => void
+  ): void {
+    this.#map.on(type, layerId, listener);
+    this.#bindings.push({ type, layerId, listener });
   }
 }
