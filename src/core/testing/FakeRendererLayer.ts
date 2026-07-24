@@ -13,6 +13,7 @@ import type { RendererLayer } from '../LayerGroup';
 export class FakeRendererLayer implements RendererLayer {
   readonly id: string;
   readonly kind: RendererLayer['kind'];
+  readonly topStackingId: string;
 
   readonly visibleLog: boolean[] = [];
   readonly opacityLog: number[] = [];
@@ -22,6 +23,7 @@ export class FakeRendererLayer implements RendererLayer {
   constructor(id: string, kind: RendererLayer['kind'] = 'raster-tile') {
     this.id = id;
     this.kind = kind;
+    this.topStackingId = id;
   }
 
   setVisible(visible: boolean): void {

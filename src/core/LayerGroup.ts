@@ -37,6 +37,18 @@ export type Unsubscribe = () => void;
 export interface RendererLayer {
   readonly id: string;
   readonly kind: 'raster-tile' | 'wms-tile' | 'image' | 'feature-collection';
+  /**
+   * MapLibre-side stacking anchor: the id of the real renderer layer
+   * that sits at the top of this handle's stack. For simple handles
+   * (raster / wms / image) this equals `id`. For composite handles
+   * (feature-collection with fill / line / circle sub-layers) this
+   * is the top-most sub-layer's id.
+   *
+   * Used by `moveAbove` implementations to know which concrete
+   * layer to insert *above* when the caller passes a composite as
+   * the anchor.
+   */
+  readonly topStackingId: string;
   setVisible(visible: boolean): void;
   setOpacity(opacity: number): void;
   moveAbove(below?: RendererLayer): void;

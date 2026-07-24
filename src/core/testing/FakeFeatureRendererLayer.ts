@@ -12,6 +12,7 @@ import type {
 export class FakeFeatureRendererLayer implements FeatureRendererLayer {
   readonly id: string;
   readonly kind = 'feature-collection' as const;
+  readonly topStackingId: string;
 
   readonly visibleLog: boolean[] = [];
   readonly opacityLog: number[] = [];
@@ -25,6 +26,10 @@ export class FakeFeatureRendererLayer implements FeatureRendererLayer {
 
   constructor(id: string) {
     this.id = id;
+    // Fake handles model the composite by using `${id}:top` as the
+    // stacking anchor — satisfies the interface contract without
+    // committing to any specific sub-layer naming scheme.
+    this.topStackingId = `${id}:top`;
   }
 
   setVisible(v: boolean): void {

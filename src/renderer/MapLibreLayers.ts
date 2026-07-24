@@ -35,10 +35,10 @@ export { mapmlWmsTileRegistry } from './mapLibreWmsProtocol';
 function beforeIdForMoveAbove(
   map: MapLibreMapLike,
   movingId: string,
-  belowId: string
+  belowStackingId: string
 ): string | undefined {
   const layers = map.getStyle().layers;
-  const belowIdx = layers.findIndex((l) => l.id === belowId);
+  const belowIdx = layers.findIndex((l) => l.id === belowStackingId);
   if (belowIdx < 0) return undefined;
   for (let i = belowIdx + 1; i < layers.length; i++) {
     const candidate = layers[i]!.id;
@@ -72,11 +72,13 @@ function beforeIdForMoveAbove(
 export class MapLibreRasterTileHandle implements RendererLayer {
   readonly id: string;
   readonly kind = 'raster-tile' as const;
+  readonly topStackingId: string;
   #map: MapLibreMapLike;
 
   constructor(map: MapLibreMapLike, options: RasterTileLayerOptions) {
     this.#map = map;
     this.id = options.id;
+    this.topStackingId = options.id;
     const {
       tiles,
       tileSize = 256,
@@ -125,7 +127,7 @@ export class MapLibreRasterTileHandle implements RendererLayer {
     const beforeId =
       below === undefined
         ? undefined
-        : beforeIdForMoveAbove(this.#map, this.id, below.id);
+        : beforeIdForMoveAbove(this.#map, this.id, below.topStackingId);
     this.#map.moveLayer(this.id, beforeId);
   }
 
@@ -144,11 +146,13 @@ export class MapLibreRasterTileHandle implements RendererLayer {
 export class MapLibreWmsTileHandle implements RendererLayer {
   readonly id: string;
   readonly kind = 'wms-tile' as const;
+  readonly topStackingId: string;
   #map: MapLibreMapLike;
 
   constructor(map: MapLibreMapLike, options: WmsTileLayerOptions) {
     this.#map = map;
     this.id = options.id;
+    this.topStackingId = options.id;
     const {
       templateUrl,
       cornerMap,
@@ -216,7 +220,7 @@ export class MapLibreWmsTileHandle implements RendererLayer {
     const beforeId =
       below === undefined
         ? undefined
-        : beforeIdForMoveAbove(this.#map, this.id, below.id);
+        : beforeIdForMoveAbove(this.#map, this.id, below.topStackingId);
     this.#map.moveLayer(this.id, beforeId);
   }
 
@@ -241,11 +245,13 @@ export class MapLibreWmsTileHandle implements RendererLayer {
 export class MapLibreImageHandle implements ImageRendererLayer {
   readonly id: string;
   readonly kind = 'image' as const;
+  readonly topStackingId: string;
   #map: MapLibreMapLike;
 
   constructor(map: MapLibreMapLike, options: ImageLayerOptions) {
     this.#map = map;
     this.id = options.id;
+    this.topStackingId = options.id;
     const { url, coordinates, visible = true, attribution } = options;
 
     const source: maplibregl.ImageSourceSpecification = {
@@ -287,7 +293,7 @@ export class MapLibreImageHandle implements ImageRendererLayer {
     const beforeId =
       below === undefined
         ? undefined
-        : beforeIdForMoveAbove(this.#map, this.id, below.id);
+        : beforeIdForMoveAbove(this.#map, this.id, below.topStackingId);
     this.#map.moveLayer(this.id, beforeId);
   }
 

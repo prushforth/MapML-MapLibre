@@ -15,6 +15,7 @@ function fakeLeaf(id: string): RendererLayer & {
   const leaf = {
     id,
     kind: 'raster-tile' as const,
+    topStackingId: id,
     visibleCalls: [] as boolean[],
     opacityCalls: [] as number[],
     moveAboveCalls: [] as Array<RendererLayer | undefined>,
