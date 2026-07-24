@@ -24,6 +24,8 @@ import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 import { MapExtent } from './map-extent';
 import { MapLayer } from './map-layer';
 import type { MapmlViewer } from './mapml-viewer';
+import type { RendererLayer } from '../core/LayerGroup';
+import type { ImageRendererLayer } from '../core/RendererHandles';
 
 let nextLinkId = 0;
 
@@ -60,7 +62,21 @@ const ABSOLUTE_URL_RE = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
 export class MapLink extends HTMLElement {
   static readonly observedAttributes = ['rel', 'tref', 'type', 'tms', 'disabled', 'href'] as const;
 
+  /**
+   * Renderer-side layer id we registered under. Retained for logging
+   * / debugging and for the transitional `#registeredId` field's
+   * historical semantics; the primary handle reference lives on
+   * {@link #handle}.
+   */
   #registeredId: string | undefined;
+  /**
+   * The `RendererLayer` handle created by the renderer's factory when
+   * this link applies a `rel="tile"` / `rel="image"`. Owned by this
+   * link; the extent's `LayerGroup` holds a reference too via
+   * `extent.group.addLayer(handle)`. On teardown we detach from the
+   * group and call `handle.remove()` to tear down the MapLibre state.
+   */
+  #handle: RendererLayer | undefined;
   #connected = false;
   /**
    * Bound `moveend` listener for `rel="image"` links. Retained so
@@ -558,7 +574,7 @@ export class MapLink extends HTMLElement {
       // the same units (mixing `units="pcrs"` with `units="gcrs"`
       // on the same tref would produce nonsensical bboxes).
       const unitsForCorners = this.#wmsTileUnits(result.cornerMap, extent);
-      viewer.renderer.addWmsTileLayer({
+      this.#handle = viewer.renderer.createWmsTileLayer({
         id,
         templateUrl: this.#resolveAgainstBase(result.templateUrl),
         cornerMap: result.cornerMap,
@@ -571,7 +587,7 @@ export class MapLink extends HTMLElement {
           : {})
       });
     } else {
-      viewer.renderer.addRasterTileLayer({
+      this.#handle = viewer.renderer.createRasterTileLayer({
         id,
         // Resolve relative trefs against the owning `<map-layer>`'s
         // `src` when this link is shadow-hosted. Absolute trefs pass
@@ -588,7 +604,12 @@ export class MapLink extends HTMLElement {
     }
 
     this.#registeredId = id;
-    extent.registerChildLayer(id);
+    // Add the handle to the extent's group. The group's cascade
+    // pushes the current effective rendered + opacity onto the
+    // handle immediately via `#pushEffectiveToChild`. Also notifies
+    // the layer control that this extent now has content.
+    extent.group.addLayer(this.#handle);
+    extent.viewer?.notifyLayersChanged();
 
     // Now that this template is registered and would answer
     // `isVisible()` truthfully, re-run the parent extent's disabled
@@ -646,7 +667,7 @@ export class MapLink extends HTMLElement {
 
     const id = `map-link-${++nextLinkId}`;
     const attribution = this.#extractAttribution();
-    viewer.renderer.addImageLayer({
+    const imageHandle = viewer.renderer.createImageLayer({
       id,
       // Resolve relative trefs against the owning `<map-layer>`'s
       // `src` when this link is shadow-hosted. `evaluateImageTemplate`
@@ -657,9 +678,11 @@ export class MapLink extends HTMLElement {
       visible: extent.renders,
       ...(attribution !== undefined ? { attribution } : {})
     });
+    this.#handle = imageHandle;
 
     this.#registeredId = id;
-    extent.registerChildLayer(id);
+    extent.group.addLayer(imageHandle);
+    extent.viewer?.notifyLayersChanged();
 
     // Re-resolve on every viewport change. The listener holds `this`
     // via a bound arrow; the reference is stored on `#moveendListener`
@@ -679,7 +702,7 @@ export class MapLink extends HTMLElement {
         console.warn(`<map-link rel="image">: ${next.reason}`);
         return;
       }
-      viewer.renderer.updateImageLayer(id, {
+      imageHandle.update({
         url: this.#resolveAgainstBase(next.url),
         coordinates: next.coordinates
       });
@@ -1232,13 +1255,19 @@ export class MapLink extends HTMLElement {
 
     const extent = this.parentExtent ?? this.#owningExtent;
 
-    if (this.#registeredId) {
-      const id = this.#registeredId;
+    if (this.#handle !== undefined) {
+      const handle = this.#handle;
+      this.#handle = undefined;
       this.#registeredId = undefined;
-      viewer?.renderer.removeLayer(id);
-      extent?.unregisterChildLayer(id);
+      // Detach from the extent's group first so no stale reference
+      // remains to a dead handle, then tear down the underlying
+      // MapLibre state. Both are idempotent; safe if the extent has
+      // already disposed of the group.
+      extent?.group.removeLayer(handle);
+      handle.remove();
+      extent?.viewer?.notifyLayersChanged();
     }
-    // Mirror of the `#apply()` revalidation \u2014 removing the last
+    // Mirror of the `#apply()` revalidation — removing the last
     // visible template on an extent should flip it (and its owning
     // layer) back to disabled without waiting for the next `moveend`.
     extent?.validateDisabled();

@@ -457,6 +457,17 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
+   * Iterate direct-child `<map-extent>` elements, in DOM order.
+   * Handles both the inline (light-DOM) and remote (`src`-hosted,
+   * shadow-DOM) authoring paths transparently via `contentRoot`.
+   * Public so `MapmlViewer.applyLayerReorder` can walk extent
+   * groups without shadow-DOM knowledge.
+   */
+  *extents(): IterableIterator<MapExtent> {
+    for (const ext of this.#extents()) yield ext;
+  }
+
+  /**
    * Register a `<map-link>` child that lives directly under this
    * `<map-layer>` (no `<map-extent>` ancestor — rare / legacy path).
    * Looks up the handle stored by the renderer's id-keyed adapter
@@ -871,6 +882,19 @@ export class MapLayer extends HTMLElement {
     if (this.hasAttribute('data-moving')) return;
     this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
     this.#owningViewer?.registerLayer(this);
+    // Attach this layer's group as a sibling under `renderer.root`.
+    // Kept flat with extent groups (siblings under root, not nested)
+    // to preserve the "layer opacity overrides extent opacity"
+    // semantic — nesting would cause MapLibre's opacity to multiply
+    // through the tree, changing behaviour vs. `main`.
+    const root = this.#owningViewer?.renderer.root;
+    if (root && !root.hasLayer(this.#group)) {
+      root.addLayer(this.#group);
+    }
+    // Sync the group's rendered axis with `checked` so any handles
+    // that get added later inherit the correct visibility. The
+    // group's `#pushEffectiveToChild` will do the right thing.
+    this.#group.setRendered(this.checked);
     // Extents that upgraded before this layer already called
     // validateDisabled on us during their own connect; run one more
     // pass now that we're fully wired so a layer with no extents
@@ -913,6 +937,12 @@ export class MapLayer extends HTMLElement {
       this.#featureHandle = null;
     }
     this.#features.clear();
+    // Detach this layer's group from `renderer.root` before we lose
+    // the viewer reference. Any remaining handles in the group are
+    // torn down by their `<map-link>` disconnect (which fires before
+    // this callback since links are descendants), so the group is
+    // typically empty here.
+    this.#owningViewer?.renderer.root.removeLayer(this.#group);
     this.#owningViewer?.unregisterLayer(this);
     this.#owningViewer = null;
   }

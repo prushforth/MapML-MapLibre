@@ -90,6 +90,16 @@ export class MapExtent extends HTMLElement {
    */
   #writingDisabled = false;
 
+  /**
+   * Public getter for this extent's internal `LayerGroup`. Exposed so
+   * `<map-link>` (from Stage 8 onwards) can push handles directly via
+   * `extent.group.addLayer(handle)`, and `MapmlViewer`'s reorder
+   * pipeline can restack this extent's leaves via `group.reorder(…)`.
+   */
+  get group(): LayerGroup {
+    return this.#group;
+  }
+
   get viewer(): MapmlViewer | null {
     // Shadow-crossing lookup so a remote-hosted extent (Slice B
     // onwards, inside `<map-layer src="…">`'s shadow root) can still
@@ -484,11 +494,24 @@ export class MapExtent extends HTMLElement {
       this,
       'map-layer'
     ) as MapLayer | null;
+    // Attach this extent's group as a sibling under `renderer.root`.
+    // Kept flat (not nested under the layer's group) to preserve the
+    // "layer opacity overrides extent opacity" semantic — nesting
+    // would cause MapLibre's opacity to multiply through the tree,
+    // which no existing test expects.
+    const root = this.#owningViewer?.renderer.root;
+    if (root && !root.hasLayer(this.#group)) {
+      root.addLayer(this.#group);
+    }
     // Compute the projection-mismatch disabled state now that we have
     // a reference to the viewer. Also nudges the owning layer to
     // re-tally its extents so its own `disabled` state stays in sync.
     this.#validateDisabled();
     this.#owningLayer?.validateDisabled();
+    // Sync the group's rendered axis with our current renders state
+    // so leaves attached later inherit the correct value. Cheap; a
+    // no-op when `renders` matches the group's default (true).
+    this.#group.setRendered(this.renders);
   }
 
   disconnectedCallback(): void {
@@ -505,6 +528,11 @@ export class MapExtent extends HTMLElement {
     // disabled extent from an otherwise-disabled layer would leave
     // the layer stuck in the disabled state.
     const layer = this.#owningLayer;
+    // Detach the group from `renderer.root` before we lose the
+    // viewer reference. Any handles still in the group are torn down
+    // via `<map-link>`'s own disconnect path (fires before ours
+    // because links are descendants), so the group is empty here.
+    this.#owningViewer?.renderer.root.removeLayer(this.#group);
     // The extent's child <map-link>s have already torn themselves down via
     // their own disconnectedCallback, but if this extent had no child links
     // the viewer still needs to refresh the layer control.
