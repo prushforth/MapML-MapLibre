@@ -33,6 +33,11 @@ import {
   type CompiledRule
 } from '../core/mapStyleCompiler';
 import { compilePaintOverrides } from '../core/paintExpressions';
+import { LayerGroup } from '../core/LayerGroup';
+import type { FeatureRendererLayer } from '../core/RendererHandles';
+
+/** Monotonic id source for `<map-layer>`'s internal `LayerGroup`. */
+let nextLayerGroupId = 0;
 
 /**
  * Contract satisfied by every element that contributes CSS text to
@@ -72,9 +77,33 @@ let nextFeatureLayerId = 0;
 export class MapLayer extends HTMLElement {
   static readonly observedAttributes = ['checked', 'label', 'hidden', 'opacity', 'disabled', 'src'] as const;
 
-  /** Child ids registered without going through a `<map-extent>` (rare; legacy path). */
-  #directChildIds = new Set<string>();
-  #opacity = 1;
+  /**
+   * Internal `LayerGroup` that owns:
+   *   - direct-child renderer leaves registered via {@link registerChildLayer}
+   *     (the `<map-link>`s directly under this `<map-layer>` with no
+   *     `<map-extent>` ancestor — a rare / legacy authoring path);
+   *   - the aggregated feature-collection composite handle
+   *     ({@link #featureHandle}) when at least one `<map-feature>`
+   *     is registered.
+   *
+   * `<map-extent>` groups are NOT children of this group — extents
+   * self-manage their own group and its visibility via
+   * `refreshVisibility()`; this element still fans out to them
+   * manually in `setOpacity` / `attributeChangedCallback('checked')`.
+   * Stage 8 revisits whether extent groups should slot in here for
+   * a fully tree-native cascade.
+   */
+  #group = new LayerGroup(`map-layer-${++nextLayerGroupId}`);
+
+  /**
+   * Handle for this layer's aggregated GeoJSON feature composite.
+   * `null` until the first `<map-feature>` register triggers a
+   * non-empty rebuild in {@link #rebuildFeatures}. Torn down + set
+   * back to `null` when the last feature leaves. Owned directly
+   * (bypasses `renderer.#legacyHandles`) — nobody looks up feature
+   * composites by id anymore.
+   */
+  #featureHandle: FeatureRendererLayer | null = null;
   /**
    * Whether the layer-control settings drawer is expanded. Persisted
    * on the element so a mid-interaction rebuild (e.g. `<map-select>`
@@ -106,13 +135,6 @@ export class MapLayer extends HTMLElement {
    * MapML.js's `MapFeatureLayer` (one Leaflet layer per `<map-layer>`).
    */
   #features = new Set<MapFeature>();
-  /**
-   * Stable composite id for the per-layer GeoJSON feature-collection
-   * source. Assigned lazily on the first feature register so layers
-   * with only tile children don't allocate one. Persists across
-   * feature adds / removes; only reset when the layer disconnects.
-   */
-  #featureLayerId: string | null = null;
   /** Microtask coalescing flag for {@link notifyFeaturesChanged}. */
   #featuresChangeScheduled = false;
 
@@ -391,7 +413,7 @@ export class MapLayer extends HTMLElement {
   }
 
   get opacity(): number {
-    return this.#opacity;
+    return this.#group.getOpacity();
   }
 
   /**
@@ -408,34 +430,54 @@ export class MapLayer extends HTMLElement {
 
   /**
    * Set opacity (0..1) for every renderer layer registered under this
-   * `<map-layer>`. Internally fans out to each `<map-extent>` child via
-   * its own `setOpacity`, plus any layer-direct ids.
+   * `<map-layer>`. Fans out to each `<map-extent>` (which cascades
+   * through its own group), and cascades to this layer's own direct-
+   * child leaves + feature composite via `#group.setOpacity`.
    */
   setOpacity(value: number): void {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
-    this.#opacity = clamped;
+    // Extent groups aren't children of this layer's group — walk DOM
+    // and forward the value manually. Each extent's setOpacity
+    // cascades to its own leaves.
     for (const ext of this.#extents()) {
       ext.setOpacity(clamped);
     }
-    const renderer = this.viewer?.renderer;
-    if (renderer) {
-      for (const id of this.#directChildIds) {
-        renderer.setLayerOpacity(id, clamped);
-      }
-    }
+    // Direct-child leaves + feature composite: cascade via the group.
+    this.#group.setOpacity(clamped);
   }
 
   /**
-   * Tracked so that visibility propagation reaches links that are
-   * direct children (no `<map-extent>` ancestor). `<map-extent>` also
-   * calls this so the LayerControl knows the layer is non-empty.
+   * Public getter for this layer's internal `LayerGroup`. Exposed so
+   * `MapmlViewer.applyLayerReorder` can restack renderer layers by
+   * reordering group children (Stage 8). Prefer this over the
+   * transitional `renderedLayerIds()` iterator for new code.
+   */
+  get group(): LayerGroup {
+    return this.#group;
+  }
+
+  /**
+   * Register a `<map-link>` child that lives directly under this
+   * `<map-layer>` (no `<map-extent>` ancestor — rare / legacy path).
+   * Looks up the handle stored by the renderer's id-keyed adapter
+   * and adds it to {@link #group}. `<map-extent>` also calls this
+   * for legacy compatibility, but its own extent-scoped group is
+   * the primary storage for extent-scoped links; see Stage 8.
    */
   registerChildLayer(id: string): void {
-    this.#directChildIds.add(id);
+    const handle = this.viewer?.renderer.getHandle(id);
+    if (handle === undefined) return;
+    if (this.#group.hasLayer(handle)) return;
+    this.#group.addLayer(handle);
   }
 
   unregisterChildLayer(id: string): void {
-    this.#directChildIds.delete(id);
+    for (const leaf of this.#group.children()) {
+      if (leaf.id === id) {
+        this.#group.removeLayer(leaf);
+        break;
+      }
+    }
   }
 
   /**
@@ -515,7 +557,7 @@ export class MapLayer extends HTMLElement {
     await viewer.whenReady();
     // Layer may have disconnected while we awaited the initial load.
     if (!this.isConnected || this.viewer !== viewer) return;
-    if (this.#featureLayerId === null) return;
+    if (this.#featureHandle === null) return;
     const rules: CompiledRule[] = [];
     for (const style of this.#styles) {
       if (!style.isActive) continue;
@@ -524,7 +566,7 @@ export class MapLayer extends HTMLElement {
       rules.push(...compiled.rules);
     }
     const overrides = compilePaintOverrides(rules);
-    viewer.renderer.setFeatureStyle(this.#featureLayerId, overrides);
+    this.#featureHandle.setStyle(overrides);
   }
 
   /**
@@ -545,11 +587,12 @@ export class MapLayer extends HTMLElement {
 
   /**
    * Build the FeatureCollection from every direct-child
-   * `<map-feature>` and push it to the renderer. Registers the
-   * composite id with `#directChildIds` on first upload so
-   * visibility / opacity fan-out from `<map-layer>`'s own attribute
-   * handlers reaches the feature stack. Tears down the composite when
-   * the last feature is removed.
+   * `<map-feature>` and push it to the renderer. Lazy-creates the
+   * composite handle in `#featureHandle` on first upload and slots
+   * it into `#group` so opacity / rendered-state cascade from
+   * `<map-layer>`'s own attribute handlers reaches the feature
+   * stack via the group. Tears down the composite when the last
+   * feature is removed.
    *
    * `whenReady()` guards the initial upload against the "Style is not
    * done loading" MapLibre error: `<map-feature>`s attached during
@@ -684,17 +727,29 @@ export class MapLayer extends HTMLElement {
       f.id = i;
     });
     if (features.length === 0) {
-      if (this.#featureLayerId !== null) {
-        renderer.removeLayer(this.#featureLayerId);
-        this.#directChildIds.delete(this.#featureLayerId);
-        this.#featureLayerId = null;
+      if (this.#featureHandle !== null) {
+        // Detach from the group first so we don't leak a dead handle
+        // reference; `handle.remove()` tears down the MapLibre
+        // sources / layers.
+        this.#group.removeLayer(this.#featureHandle);
+        this.#featureHandle.remove();
+        this.#featureHandle = null;
         this.viewer?.notifyLayersChanged();
       }
       return;
     }
-    if (this.#featureLayerId === null) {
-      this.#featureLayerId = `map-features-${++nextFeatureLayerId}`;
-      this.#directChildIds.add(this.#featureLayerId);
+    if (this.#featureHandle === null) {
+      // First non-empty rebuild: lazy-create the composite handle
+      // via the renderer factory and slot it into our group. The
+      // group's `#pushEffectiveToChild` then applies the layer's
+      // current effective opacity + rendered-state to it.
+      const id = `map-features-${++nextFeatureLayerId}`;
+      this.#featureHandle = renderer.createFeatureCollectionLayer({
+        id,
+        data: { type: 'FeatureCollection', features: [] },
+        visible: this.checked
+      });
+      this.#group.addLayer(this.#featureHandle);
       // Freshly-registered composite: notify the layer control so an
       // otherwise-empty layer flips to "has content".
       this.viewer?.notifyLayersChanged();
@@ -706,33 +761,24 @@ export class MapLayer extends HTMLElement {
       // before the follow-up microtask painted over it.
       if (this.#styles.size > 0) this.notifyStylesChanged();
     }
-    const layerId = this.#featureLayerId;
+    const layerId = this.#featureHandle.id;
     for (const item of focusItems) item.sourceId = layerId;
     const collection: GeoJSON.FeatureCollection = {
       type: 'FeatureCollection',
       features
     };
-    renderer.addOrUpdateFeatureCollection({
-      id: layerId,
-      data: collection,
-      visible: this.checked
-    });
+    this.#featureHandle.setData(collection);
     // Publish focus proxies for the keyboard-index pipeline. Empty
     // when the layer is currently unchecked (`visible: false`); the
     // proxies come back on toggle-on via a follow-up rebuild.
-    renderer.setFeatureFocusItems(layerId, this.checked ? focusItems : []);
-    // Apply any non-default layer opacity to the freshly-registered
-    // sub-layers. `setOpacity` fans out to every direct-child id, so
-    // this handles both first-upload and re-upload cases.
-    if (this.#opacity !== 1) {
-      renderer.setLayerOpacity(layerId, this.#opacity);
-    }
+    this.#featureHandle.setFocusItems(this.checked ? focusItems : []);
+    // Opacity is already applied by the group's cascade on addLayer;
+    // no explicit setOpacity call needed here.
   }
 
   /** True if any extent has at least one registered renderer layer. */
   get hasRenderableContent(): boolean {
-    if (this.#directChildIds.size > 0) return true;
-    if (this.#features.size > 0) return true;
+    if (!this.#group.isEmpty()) return true;
     for (const ext of this.#extents()) {
       if ((ext as MapExtentWithCount).childLayerCount > 0) return true;
     }
@@ -741,9 +787,10 @@ export class MapLayer extends HTMLElement {
 
   /**
    * Iterate every renderer layer id owned by this `<map-layer>`, in
-   * DOM order: extents first (each contributing its
-   * {@link MapExtent.childLayerIds}), then any direct-child ids. Used
-   * by {@link MapmlViewer.applyLayerReorder} to re-stack MapLibre
+   * the historical order: extents first (each contributing its
+   * {@link MapExtent.childLayerIds}), then this layer's own group
+   * leaves (direct-child links + feature composite). Consumed by
+   * {@link MapmlViewer.applyLayerReorder} to re-stack MapLibre
    * layers after a drag-to-reorder.
    */
   *renderedLayerIds(): IterableIterator<string> {
@@ -755,7 +802,7 @@ export class MapLayer extends HTMLElement {
         .childLayerIds();
       for (const id of ids) yield id;
     }
-    for (const id of this.#directChildIds) yield id;
+    for (const leaf of this.#group.leaves()) yield leaf.id;
   }
 
   /**
@@ -860,10 +907,10 @@ export class MapLayer extends HTMLElement {
     // this layer); the microtask, however, aborts on `!isConnected`.
     // Handle the cleanup here so the composite doesn't leak in the
     // renderer.
-    if (this.#featureLayerId !== null) {
-      this.#owningViewer?.renderer.removeLayer(this.#featureLayerId);
-      this.#directChildIds.delete(this.#featureLayerId);
-      this.#featureLayerId = null;
+    if (this.#featureHandle !== null) {
+      this.#group.removeLayer(this.#featureHandle);
+      this.#featureHandle.remove();
+      this.#featureHandle = null;
     }
     this.#features.clear();
     this.#owningViewer?.unregisterLayer(this);
@@ -894,17 +941,14 @@ export class MapLayer extends HTMLElement {
       return;
     }
     if (name === 'checked') {
-      const renderer = this.viewer?.renderer;
-      if (renderer) {
-        // Fan out per extent: extent owns the precise per-id list.
-        for (const ext of this.#extents()) {
-          ext.refreshVisibility();
-        }
-        // And any layer-direct ids (no extent ancestor).
-        for (const id of this.#directChildIds) {
-          renderer.setLayerVisibility(id, this.checked);
-        }
+      // Fan out per extent: each extent owns its own group cascade.
+      for (const ext of this.#extents()) {
+        ext.refreshVisibility();
       }
+      // Cascade through our own group to direct-child leaves + the
+      // feature composite handle (both live in `#group` — extents
+      // do not).
+      this.#group.setRendered(this.checked);
       // Keep the focus-index in sync with `checked`. Rebuilding the
       // aggregated GeoJSON is a no-op reupload (features haven't
       // changed), but the rebuild also republishes the focus items
@@ -943,8 +987,8 @@ export class MapLayer extends HTMLElement {
       const parsed = newValue === null ? 1 : Number(newValue);
       this.setOpacity(Number.isFinite(parsed) ? parsed : 1);
       // Rebuild the layer control so the slider's `value` reflects the
-      // new opacity (the slider is initialised from `#opacity` when the
-      // fieldset is built).
+      // new opacity (the slider is initialised from `#group.getOpacity()`
+      // when the fieldset is built).
       this.viewer?.notifyLayersChanged();
     }
   }
@@ -1107,7 +1151,7 @@ export class MapLayer extends HTMLElement {
     opacitySlider.min = '0';
     opacitySlider.max = '1';
     opacitySlider.step = '0.1';
-    opacitySlider.value = String(this.#opacity);
+    opacitySlider.value = String(this.#group.getOpacity());
     opacitySlider.setAttribute('aria-labelledby', summaryId);
     opacitySlider.addEventListener('input', () => {
       this.setOpacity(Number(opacitySlider.value));
@@ -1218,10 +1262,10 @@ export class MapLayer extends HTMLElement {
     // shadow content that included `<map-feature>` won't clean up
     // via its own `disconnectedCallback` because we've already
     // replaced the shadow children (mutation observer batches this).
-    if (this.#featureLayerId !== null) {
-      this.#owningViewer?.renderer.removeLayer(this.#featureLayerId);
-      this.#directChildIds.delete(this.#featureLayerId);
-      this.#featureLayerId = null;
+    if (this.#featureHandle !== null) {
+      this.#group.removeLayer(this.#featureHandle);
+      this.#featureHandle.remove();
+      this.#featureHandle = null;
     }
     this.#features.clear();
     // Rebuild the layer control (the fieldset now shows no extents).
@@ -1319,10 +1363,10 @@ export class MapLayer extends HTMLElement {
     // Bump the token so any in-flight fetch bails out on resolve.
     this.#remoteLoadToken++;
     if (this.shadowRoot) this.shadowRoot.replaceChildren();
-    if (this.#featureLayerId !== null) {
-      this.#owningViewer?.renderer.removeLayer(this.#featureLayerId);
-      this.#directChildIds.delete(this.#featureLayerId);
-      this.#featureLayerId = null;
+    if (this.#featureHandle !== null) {
+      this.#group.removeLayer(this.#featureHandle);
+      this.#featureHandle.remove();
+      this.#featureHandle = null;
     }
     this.#features.clear();
     this.#fetchError = false;
