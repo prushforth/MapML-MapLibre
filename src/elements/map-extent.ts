@@ -23,9 +23,9 @@ import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import { installDragToReorder } from '../controls/layerControlDrag';
 import type { Locale } from '../i18n/locale';
-import { LayerGroup } from '../core/LayerGroup';
+import { MapmlLayerGroup } from '../core/mapml/MapmlLayerGroup';
 
-/** Monotonic id source for `MapExtent`'s internal `LayerGroup`. */
+/** Monotonic id source for `MapExtent`'s internal `MapmlLayerGroup`. */
 let nextExtentGroupId = 0;
 
 /**
@@ -54,17 +54,24 @@ export class MapExtent extends HTMLElement {
   ] as const;
 
   /**
-   * Internal `LayerGroup` that owns this extent's `RendererLayer`
-   * handles. Replaces the earlier `#childLayerIds: Set<string>` +
-   * `#opacity: number` pair — the group holds handles directly, and
-   * the group's cascade drives visibility + opacity on the handles.
+   * Internal {@link MapmlLayerGroup} that owns this extent's
+   * `RendererLayer` handles. Replaces the earlier `#childLayerIds:
+   * Set<string>` + `#opacity: number` pair — the group holds handles
+   * directly, and the group's cascade drives visibility + opacity on
+   * the handles.
+   *
+   * `MapmlLayerGroup.effectiveRendered()` ANDs `checked && !disabled`
+   * against every ancestor's own `checked && !disabled`, so the
+   * `<map-layer>` → `<map-extent>` → leaf composition happens through
+   * the tree cascade automatically — no manual `checked && !disabled`
+   * composition at this element's `setRendered` call site anymore.
    *
    * Populated via {@link registerChildLayer} / {@link unregisterChildLayer}
    * (the transitional shims called by `<map-link>` today); in Stage 8
    * `<map-link>` will call `group.addLayer(handle)` directly and the
    * shims disappear.
    */
-  #group = new LayerGroup(`map-extent-${++nextExtentGroupId}`);
+  #group = new MapmlLayerGroup(`map-extent-${++nextExtentGroupId}`);
   /**
    * Whether the layer-control settings drawer (the fieldset's
    * `<div class="mapml-layer-item-settings">`) is expanded. Persisted
@@ -91,12 +98,15 @@ export class MapExtent extends HTMLElement {
   #writingDisabled = false;
 
   /**
-   * Public getter for this extent's internal `LayerGroup`. Exposed so
-   * `<map-link>` (from Stage 8 onwards) can push handles directly via
-   * `extent.group.addLayer(handle)`, and `MapmlViewer`'s reorder
-   * pipeline can restack this extent's leaves via `group.reorder(…)`.
+   * Public getter for this extent's internal {@link MapmlLayerGroup}.
+   * Exposed so `<map-link>` (from Stage 8 onwards) can push handles
+   * directly via `extent.group.addLayer(handle)`, and `MapmlViewer`'s
+   * reorder pipeline can restack this extent's leaves via
+   * `group.reorder(…)`. Return type is widened to the subclass so
+   * callers who need the MapML-shape `setChecked` / `setDisabled` /
+   * `setHidden` axes can reach them without a downcast.
    */
-  get group(): LayerGroup {
+  get group(): MapmlLayerGroup {
     return this.#group;
   }
 
@@ -398,13 +408,21 @@ export class MapExtent extends HTMLElement {
 
   /**
    * Force this extent's own group-rendered state to reflect its
-   * `checked && !disabled` axes. Layer-level `checked` is composed
+   * `checked` and `disabled` axes. Layer-level `checked` is composed
    * automatically via the tree cascade (this group is a child of
    * the owning layer's group), so it must NOT be consulted here —
    * doing so would double-count the layer's contribution.
+   *
+   * The two axes are pushed independently onto the group; the
+   * subclass's `effectiveRendered()` ANDs them (and cascades to
+   * leaves + descendant groups) internally. Same net effect as the
+   * previous single `setRendered(checked && !disabled)` call, with
+   * the composition responsibility moved off this element and onto
+   * the group primitive that owns the semantics.
    */
   refreshVisibility(): void {
-    this.#group.setRendered(this.checked && !this.disabled);
+    this.#group.setChecked(this.checked);
+    this.#group.setDisabled(this.disabled);
   }
 
   /**
@@ -514,12 +532,14 @@ export class MapExtent extends HTMLElement {
     // re-tally its extents so its own `disabled` state stays in sync.
     this.#validateDisabled();
     this.#owningLayer?.validateDisabled();
-    // Sync the group's rendered axis with our own state so leaves
-    // attached later inherit correctly. NOTE: layer-level checked is
-    // NOT consulted here — the tree cascade handles that via the
-    // owning layer's group.setRendered(). We only carry the extent's
-    // own axes.
-    this.#group.setRendered(this.checked && !this.disabled);
+    // Sync the group's `checked` + `disabled` axes with our own state
+    // so leaves attached later inherit correctly. NOTE: layer-level
+    // checked is NOT consulted here — the tree cascade handles that
+    // via the owning layer's group. We only carry the extent's own
+    // axes; the group's `effectiveRendered()` ANDs them (and the
+    // ancestor chain) internally.
+    this.#group.setChecked(this.checked);
+    this.#group.setDisabled(this.disabled);
   }
 
   disconnectedCallback(): void {

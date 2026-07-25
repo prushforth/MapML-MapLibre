@@ -39,10 +39,10 @@ import {
   type CompiledRule
 } from '../core/mapStyleCompiler';
 import { compilePaintOverrides } from '../core/paintExpressions';
-import { LayerGroup } from '../core/LayerGroup';
+import { MapmlLayerGroup } from '../core/mapml/MapmlLayerGroup';
 import type { FeatureRendererLayer } from '../core/RendererHandles';
 
-/** Monotonic id source for `<map-layer>`'s internal `LayerGroup`. */
+/** Monotonic id source for `<map-layer>`'s internal `MapmlLayerGroup`. */
 let nextLayerGroupId = 0;
 
 /**
@@ -84,22 +84,26 @@ export class MapLayer extends HTMLElement {
   static readonly observedAttributes = ['checked', 'label', 'hidden', 'opacity', 'disabled', 'src'] as const;
 
   /**
-   * Internal `LayerGroup` that owns:
+   * Internal {@link MapmlLayerGroup} that owns:
    *   - direct-child renderer leaves registered via {@link registerChildLayer}
    *     (the `<map-link>`s directly under this `<map-layer>` with no
    *     `<map-extent>` ancestor — a rare / legacy authoring path);
+   *   - each child `<map-extent>`'s own group (attached in
+   *     `MapExtent.connectedCallback`), so opacity + rendered-state
+   *     compose multiplicatively through the tree;
    *   - the aggregated feature-collection composite handle
    *     ({@link #featureHandle}) when at least one `<map-feature>`
    *     is registered.
    *
-   * `<map-extent>` groups are NOT children of this group — extents
-   * self-manage their own group and its visibility via
-   * `refreshVisibility()`; this element still fans out to them
-   * manually in `setOpacity` / `attributeChangedCallback('checked')`.
-   * Stage 8 revisits whether extent groups should slot in here for
-   * a fully tree-native cascade.
+   * `MapmlLayerGroup.effectiveRendered()` ANDs `checked && !disabled`
+   * against every ancestor's own `checked && !disabled`. This layer
+   * only ever calls `setChecked` (its own `disabled` axis is
+   * intentionally left at the group's default `false`): a layer
+   * being disabled marks the fieldset stylistically but doesn't
+   * suppress rendering — matches MapML.js's `map-layer._validateDisabled`,
+   * where `disabled` is a control-side badge rather than a render gate.
    */
-  #group = new LayerGroup(`map-layer-${++nextLayerGroupId}`);
+  #group = new MapmlLayerGroup(`map-layer-${++nextLayerGroupId}`);
 
   /**
    * Handle for this layer's aggregated GeoJSON feature composite.
@@ -448,12 +452,16 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
-   * Public getter for this layer's internal `LayerGroup`. Exposed so
-   * `MapmlViewer.applyLayerReorder` can restack renderer layers by
-   * reordering group children (Stage 8). Prefer this over the
-   * transitional `renderedLayerIds()` iterator for new code.
+   * Public getter for this layer's internal {@link MapmlLayerGroup}.
+   * Exposed so `MapmlViewer.applyLayerReorder` can restack renderer
+   * layers by reordering group children, and `MapExtent` can attach
+   * its own group under this one. Return type is widened to the
+   * subclass so callers who need the MapML-shape `setChecked` /
+   * `setDisabled` / `setHidden` axes can reach them without a
+   * downcast. Prefer this over the transitional `renderedLayerIds()`
+   * iterator for new code.
    */
-  get group(): LayerGroup {
+  get group(): MapmlLayerGroup {
     return this.#group;
   }
 
@@ -868,10 +876,13 @@ export class MapLayer extends HTMLElement {
     if (root && !root.hasLayer(this.#group)) {
       root.addLayer(this.#group);
     }
-    // Sync the group's rendered axis with `checked` so any handles
+    // Sync the group's `checked` axis with our own so any handles
     // that get added later inherit the correct visibility. The
     // group's `#pushEffectiveToChild` will do the right thing.
-    this.#group.setRendered(this.checked);
+    // `disabled` is deliberately left at the group's default `false`
+    // — a disabled layer marks its fieldset stylistically but
+    // doesn't suppress rendering (matches MapML.js).
+    this.#group.setChecked(this.checked);
     // Extents that upgraded before this layer already called
     // validateDisabled on us during their own connect; run one more
     // pass now that we're fully wired so a layer with no extents
@@ -948,12 +959,12 @@ export class MapLayer extends HTMLElement {
       return;
     }
     if (name === 'checked') {
-      // Single group.setRendered call cascades through this layer's
+      // Single group.setChecked call cascades through this layer's
       // group → each child extent's group → each extent's leaves,
       // AND to this layer's own direct-child leaves + feature
       // composite. No manual per-extent fan-out needed under the
       // tree-native cascade.
-      this.#group.setRendered(this.checked);
+      this.#group.setChecked(this.checked);
       // Keep the focus-index in sync with `checked`. Rebuilding the
       // aggregated GeoJSON is a no-op reupload (features haven't
       // changed), but the rebuild also republishes the focus items
