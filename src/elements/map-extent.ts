@@ -497,6 +497,69 @@ export class MapExtent extends HTMLElement {
     return this.outerHTML;
   }
 
+  /**
+   * MapML.js JS-API parity: returns the ancestor `<mapml-viewer>`
+   * (or `null` when this extent is detached). Shadow-crossing so a
+   * remote-hosted extent inside a `<map-layer src="…">` shadow root
+   * still resolves the enclosing viewer. Thin alias for the
+   * {@link viewer} getter, kept for source-compatibility with
+   * MapML.js callers (`ext.getMapEl()`).
+   */
+  getMapEl(): MapmlViewer | null {
+    return this.viewer;
+  }
+
+  /**
+   * MapML.js JS-API parity: returns the ancestor `<map-layer>` (or
+   * `null` when this extent is detached). Thin alias for
+   * {@link parentLayer}, kept for source-compatibility with
+   * MapML.js callers (`ext.getLayerEl()`).
+   */
+  getLayerEl(): MapLayer | null {
+    return this.parentLayer;
+  }
+
+  /**
+   * MapML.js JS-API parity: look up the nearest `<map-meta>` for a
+   * given axis (`'zoom'` / `'extent'` / `'cs'`). Search order:
+   *
+   *   1. this extent's own direct-child `<map-meta name=…>`,
+   *   2. the parent `<map-layer>`'s direct-child `<map-meta name=…>`
+   *      — via {@link MapLayer.contentRoot} so remote-content layers
+   *      (with grafted `<map-head>` metas in the shadow root) resolve
+   *      transparently.
+   *
+   * Nested metas (e.g. under a `<map-link>`) are deliberately NOT
+   * searched — matches MapML.js's `:scope >` traversal.
+   *
+   * Returns `null` for any name outside the recognised set or when no
+   * matching meta exists. Mirrors MapML.js's `map-extent.getMeta`.
+   */
+  getMeta(name: string): MapMeta | null {
+    const key = name.toLowerCase();
+    if (key !== 'zoom' && key !== 'extent' && key !== 'cs') return null;
+    // Walk direct children rather than `querySelector(':scope > …')`:
+    // `:scope` isn't universally honoured by `ShadowRoot.querySelector`
+    // (Chromium returns null for `shadowRoot.querySelector(':scope > x')`
+    // even when `x` is a direct child). Same rationale as the `label`
+    // getter in `<map-layer>`. Iterating `.children` is safe on both
+    // `Element` and `ShadowRoot`.
+    const findDirect = (root: Element | ShadowRoot): MapMeta | null => {
+      for (const el of root.children) {
+        if (el.tagName.toLowerCase() !== 'map-meta') continue;
+        if (el.getAttribute('name')?.toLowerCase() === key) {
+          return el as MapMeta;
+        }
+      }
+      return null;
+    };
+    const own = findDirect(this);
+    if (own !== null) return own;
+    const parent = this.parentLayer;
+    if (parent === null) return null;
+    return findDirect(parent.contentRoot);
+  }
+
   connectedCallback(): void {
     // `data-moving` on this element (or an ancestor `<map-layer>`)
     // signals a drag-to-reorder DOM shuffle: skip the register-and-
