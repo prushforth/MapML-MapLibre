@@ -835,6 +835,12 @@ export class MapExtent extends HTMLElement {
     checkbox.checked = this.checked;
     checkbox.addEventListener('change', () => {
       this.checked = checkbox.checked;
+      // See `MapLayer.getLayerControlHTML` for the `map-change`
+      // contract: dispatched only from user-driven layer-control
+      // interaction, never from programmatic property or attribute
+      // writes. Matches MapML.js's
+      // `createLayerControlForExtent.js#changeCheck`.
+      this.dispatchEvent(new CustomEvent('map-change'));
     });
     toggleLabel.appendChild(checkbox);
 

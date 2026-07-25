@@ -1105,6 +1105,16 @@ export class MapLayer extends HTMLElement {
     checkbox.checked = this.checked;
     checkbox.addEventListener('change', () => {
       this.checked = checkbox.checked;
+      // `map-change` fires ONLY from user-driven layer-control
+      // interaction (mouse click on the checkbox, or keyboard
+      // Space/Enter which natively dispatches `change`). Programmatic
+      // `layer.checked = …` writes and direct `setAttribute` /
+      // `removeAttribute('checked')` calls do NOT fire it — the event
+      // is dispatched here, not from the `checked` setter or
+      // `attributeChangedCallback`, so authors have a UI-only signal
+      // distinct from any layer-state mutation. Matches MapML.js's
+      // `createLayerControlForLayer.js#changeCheck` contract.
+      this.dispatchEvent(new CustomEvent('map-change'));
     });
     toggleLabel.appendChild(checkbox);
 

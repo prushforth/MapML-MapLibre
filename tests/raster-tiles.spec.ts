@@ -6,6 +6,7 @@ import { expect, test, type Page, type Request, type Route } from '@playwright/t
  *   - test/e2e/layers/staticTileLayer.test.js
  *   - test/e2e/layers/clientTemplatedTileLayer.test.js
  *   - test/e2e/layers/templatedTileLayer.test.js
+ *   - test/e2e/core/tms.test.js
  *
  * The upstream tests are tightly bound to features outside the v1 scope
  * (`<map-tile>`, CBMTILE/WGS84 projections, `text/mapml` tile type, Leaflet
@@ -141,6 +142,63 @@ test.describe('raster tile pipeline', () => {
       `xyz and tms requested identical raw tile coords; viewport is symmetric ` +
         `under TMS inversion. xyz=${[...xyz].sort().join(',')}`
     ).toBe(false);
+  });
+
+  test('at zoom 1, TMS tile URLs cover the world with the expected row segments (upstream tms.test.js parity)', async ({
+    page
+  }) => {
+    // Port of MapML.js `test/e2e/core/tms.test.js`. Upstream loads a
+    // WGS84 fixture at map zoom 1 and asserts the DOM tile-group
+    // paint order:
+    //   1/0/1, 1/0/0, 1/1/1, 1/1/0   (z/col/row)
+    //
+    // MapLibre paints tiles onto a WebGL canvas, so DOM paint-order
+    // isn't observable — but the URL-space claim survives: with the
+    // `tms` attribute, the four world-covering tiles at zoom 1 are
+    // requested with exactly those {z}/{col}/{row} segments, as a
+    // set. (The general "row is inverted for asymmetric viewports"
+    // invariant is pinned by the zoom-3 test above; at zoom 1 the
+    // world-covering set is symmetric under inversion, so this test
+    // matches the upstream expectation literally rather than proving
+    // inversion.)
+    //
+    // Uses map zoom 0 because MapLibre offsets requested tile zoom
+    // by +log2(512/tileSize) for 256px raster sources — so map zoom 0
+    // requests tile zoom 1 (4 world tiles), matching Leaflet's
+    // "map zoom == tile zoom" convention that the upstream test
+    // relies on.
+    await stubFakeHosts(page);
+
+    const xyzZ1 = new Set<string>();
+    const tmsZ1 = new Set<string>();
+    page.on('request', (req: Request) => {
+      const t = parseTileUrl(req.url());
+      if (!t || t.z !== 1) return;
+      const key = `${t.z}/${t.a}/${t.b}`;
+      if (t.host === 'xyz') xyzZ1.add(key);
+      else if (t.host === 'tms') tmsZ1.add(key);
+    });
+
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+
+    // Zoom out to a world-covering view so both rows and both columns
+    // of the zoom-1 tile pyramid intersect the viewport.
+    await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        zoomTo(lat: number, lon: number, zoom: number): void;
+      };
+      v.zoomTo(0, 0, 0);
+    });
+
+    // Wait for the full 2×2 world at zoom 1 to be requested by both
+    // hosts. This is the URL-space equivalent of upstream's DOM-
+    // ordering assertion: the exact four tile triples are requested.
+    const expectedZ1 = ['1/0/0', '1/0/1', '1/1/0', '1/1/1'];
+    await expect.poll(() => xyzZ1.size).toBe(4);
+    await expect.poll(() => tmsZ1.size).toBe(4);
+    expect([...tmsZ1].sort()).toEqual(expectedZ1);
+    expect([...xyzZ1].sort()).toEqual(expectedZ1);
   });
 
   test('each <map-link rel="tile"> installs its own raster source/layer', async ({ page }) => {
