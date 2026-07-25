@@ -21,13 +21,17 @@
     <!--
       Fixture for the initial `opacity` attribute:
         * <map-layer opacity="0.4"> — layer-level opacity applied at parse
-          time; the layer-control opacity slider should read 0.4 and the
-          renderer's raster-opacity for each child link should be 0.4.
+          time; the layer-control opacity slider should read 0.4.
         * <map-extent opacity="0.7"> — extent-level opacity applied at
-          parse time; the extent's slider should read 0.7, and (since it
-          is the only child under this layer) each renderer layer's
-          raster-opacity ends at 0.7 (the extent's setOpacity is the
-          last writer).
+          parse time; the extent's slider should read 0.7.
+
+      Layer and extent opacity compose MULTIPLICATIVELY via the
+      LayerGroup tree cascade (extent groups are children of layer
+      groups; each level's setOpacity is multiplied through the
+      chain). Matches MapML.js Leaflet's CSS opacity nesting:
+      `layer._container > extent._container > tile-image` where
+      CSS opacity is a product through the DOM. So the renderer's
+      raster-opacity for each child link ends at 0.4 × 0.7 = 0.28.
     -->
     <mapml-viewer projection="OSMTILE" lat="45.4" lon="-75.7" zoom="3" controls>
       <map-layer data-testid="lyr-opacity" label="Layer with opacity" checked opacity="0.4">

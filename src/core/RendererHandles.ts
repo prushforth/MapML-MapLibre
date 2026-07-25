@@ -1,0 +1,56 @@
+import type { PaintOverrides } from './paintExpressions';
+import type { RendererLayer } from './LayerGroup';
+
+/**
+ * Draft for a `FeatureFocusItem` — same shape as the renderer's
+ * final `FeatureFocusItem` minus the `sourceId`, which the
+ * aggregator assigns from its own handle's id.
+ *
+ * Kept as `unknown` here so `RendererHandles.ts` stays free of
+ * MapLibre imports; the concrete draft shape lives with the
+ * consumer.
+ */
+export type FocusItemDraft = unknown;
+
+/**
+ * Composite feature-layer handle. Extends the base `RendererLayer`
+ * contract with the four data-plane operations the aggregator
+ * performs on each rebuild: geometry (`setData`), paint
+ * (`setStyle`), keyboard-focus items (`setFocusItems`), and
+ * attribution (`setAttribution`).
+ *
+ * MapLibre's concrete implementation composites three sub-layers
+ * (fill / line / circle) under one id and fans the operations out
+ * internally. Non-MapLibre renderers may implement each op via
+ * whatever native mechanism their geometry backing exposes.
+ */
+export interface FeatureRendererLayer extends RendererLayer {
+  readonly kind: 'feature-collection';
+  setData(fc: GeoJSON.FeatureCollection): void;
+  setStyle(overrides: PaintOverrides): void;
+  setFocusItems(items: readonly FocusItemDraft[]): void;
+  setAttribution(attribution: string | undefined): void;
+}
+
+/**
+ * Update payload for an image-source overlay. Same fields as
+ * MapLibre's `ImageSource.updateImage`.
+ */
+export interface ImageLayerUpdate {
+  url: string;
+  coordinates: [
+    [number, number],
+    [number, number],
+    [number, number],
+    [number, number]
+  ];
+}
+
+/**
+ * Handle for a WMS-style single-image overlay. Adds `update()` for
+ * per-`moveend` refreshes on top of the base contract.
+ */
+export interface ImageRendererLayer extends RendererLayer {
+  readonly kind: 'image';
+  update(payload: ImageLayerUpdate): void;
+}

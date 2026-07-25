@@ -1,0 +1,47 @@
+import type maplibregl from 'maplibre-gl';
+
+/**
+ * Minimal subset of MapLibre GL's `Map` API the handle classes in
+ * `MapLibreLayers.ts` speak to. Kept as a structural interface so
+ * real `maplibregl.Map` satisfies it verbatim (a `Map` instance has
+ * every one of these methods with matching signatures) and the fake
+ * spy below can implement it without pulling in WebGL.
+ */
+export interface MapLibreMapLike {
+  addSource(id: string, source: maplibregl.SourceSpecification): void;
+  getSource(id: string): maplibregl.Source | undefined;
+  removeSource(id: string): void;
+  addLayer(
+    spec: maplibregl.LayerSpecification,
+    beforeId?: string
+  ): void;
+  getLayer(id: string): maplibregl.StyleLayer | undefined;
+  removeLayer(id: string): void;
+  moveLayer(id: string, beforeId?: string): void;
+  setLayoutProperty(id: string, prop: string, value: unknown): void;
+  getLayoutProperty(id: string, prop: string): unknown;
+  setPaintProperty(id: string, prop: string, value: unknown): void;
+  getPaintProperty(id: string, prop: string): unknown;
+  /**
+   * Feature-composite hover / click handlers are bound per-sub-layer.
+   * The real MapLibre API accepts a rich event object; the handles
+   * pass caller-supplied listener functions unchanged.
+   */
+  on(
+    type: string,
+    layer: string,
+    listener: (e: maplibregl.MapLayerMouseEvent) => void
+  ): void;
+  off(
+    type: string,
+    layer: string,
+    listener: (e: maplibregl.MapLayerMouseEvent) => void
+  ): void;
+  /**
+   * Used by `MapLibreFeatureHandle.remove()`'s cleanup-if-empty
+   * heuristic (retract the shared hover / content popups when the
+   * last composite sub-layer goes away). The real Map returns a full
+   * `StyleSpecification`; only `.layers[].id` is inspected.
+   */
+  getStyle(): { layers: Array<{ id: string; [k: string]: unknown }> };
+}

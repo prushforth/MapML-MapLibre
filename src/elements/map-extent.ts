@@ -23,6 +23,10 @@ import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import { installDragToReorder } from '../controls/layerControlDrag';
 import type { Locale } from '../i18n/locale';
+import { LayerGroup } from '../core/LayerGroup';
+
+/** Monotonic id source for `MapExtent`'s internal `LayerGroup`. */
+let nextExtentGroupId = 0;
 
 /**
  * `<map-extent>` — projection-scoped grouping of `<map-input>` and `<map-link>`.
@@ -49,8 +53,18 @@ export class MapExtent extends HTMLElement {
     'disabled'
   ] as const;
 
-  #childLayerIds = new Set<string>();
-  #opacity = 1;
+  /**
+   * Internal `LayerGroup` that owns this extent's `RendererLayer`
+   * handles. Replaces the earlier `#childLayerIds: Set<string>` +
+   * `#opacity: number` pair — the group holds handles directly, and
+   * the group's cascade drives visibility + opacity on the handles.
+   *
+   * Populated via {@link registerChildLayer} / {@link unregisterChildLayer}
+   * (the transitional shims called by `<map-link>` today); in Stage 8
+   * `<map-link>` will call `group.addLayer(handle)` directly and the
+   * shims disappear.
+   */
+  #group = new LayerGroup(`map-extent-${++nextExtentGroupId}`);
   /**
    * Whether the layer-control settings drawer (the fieldset's
    * `<div class="mapml-layer-item-settings">`) is expanded. Persisted
@@ -75,6 +89,16 @@ export class MapExtent extends HTMLElement {
    * `#validateDisabled`, matching MapML.js semantics.
    */
   #writingDisabled = false;
+
+  /**
+   * Public getter for this extent's internal `LayerGroup`. Exposed so
+   * `<map-link>` (from Stage 8 onwards) can push handles directly via
+   * `extent.group.addLayer(handle)`, and `MapmlViewer`'s reorder
+   * pipeline can restack this extent's leaves via `group.reorder(…)`.
+   */
+  get group(): LayerGroup {
+    return this.#group;
+  }
 
   get viewer(): MapmlViewer | null {
     // Shadow-crossing lookup so a remote-hosted extent (Slice B
@@ -147,7 +171,7 @@ export class MapExtent extends HTMLElement {
   }
 
   get opacity(): number {
-    return this.#opacity;
+    return this.#group.getOpacity();
   }
 
   /**
@@ -164,12 +188,8 @@ export class MapExtent extends HTMLElement {
 
   setOpacity(value: number): void {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
-    this.#opacity = clamped;
-    const renderer = this.viewer?.renderer;
-    if (!renderer) return;
-    for (const id of this.#childLayerIds) {
-      renderer.setLayerOpacity(id, clamped);
-    }
+    // Fan-out to renderer handles is handled by the group's cascade.
+    this.#group.setOpacity(clamped);
   }
 
   /**
@@ -203,18 +223,15 @@ export class MapExtent extends HTMLElement {
    * treats a `<map-select>` as an input whose `value` is `htmlselect.value`.
    */
   getInputs(): MapInputDef[] {
-    // Force-upgrade any not-yet-customised descendants. Needed when
-    // this extent has been grafted from a remote-layer fetch
-    // (`<map-layer src="…">`): the enclosed elements are inserted as
-    // a DocumentFragment and upgraded in document order, so a
-    // `<map-link>` interleaved between sibling `<map-input>`s (as
-    // GeoServer's WMTS capabilities emit — `x`/`y`/`z` inputs, then
-    // the tile link, then `i`/`j` inputs, then the query link) will
-    // have its `connectedCallback` fire — and reach here via
-    // `#applyTile` — before the trailing inputs upgrade. Without this
-    // call the cast below would hit a plain `HTMLElement` and throw
-    // `child.toDefinition is not a function`. Upgrade is idempotent.
-    customElements.upgrade(this);
+    // MapML elements adopted from a remote doc carry the xhtml
+    // namespace and auto-upgrade at insertion time (see
+    // `MapLayer.#loadRemote`), so we do NOT need to force-upgrade
+    // descendants here. An earlier version called
+    // `customElements.upgrade(this)` as a safety net, but that
+    // synchronously fires connectedCallback on sibling `<map-link>`s
+    // that the HTML parser has not yet reached, which inverts the
+    // order in which tile links register their renderer handles
+    // (labels PNG ends up beneath imagery JPG, etc.).
     const inputs: MapInputDef[] = [];
     for (const child of this.children) {
       if (child instanceof MapInput) {
@@ -333,44 +350,61 @@ export class MapExtent extends HTMLElement {
   }
 
   registerChildLayer(id: string): void {
-    this.#childLayerIds.add(id);
-    // Apply current opacity to the newly-registered renderer layer.
-    if (this.#opacity !== 1) {
-      this.viewer?.renderer.setLayerOpacity(id, this.#opacity);
-    }
+    // Look up the concrete `RendererLayer` handle the renderer stashed
+    // in its `#legacyHandles` map when `<map-link>` called
+    // `addRasterTileLayer` / `addWmsTileLayer` / `addImageLayer`.
+    // Once Stage 8 lands, `<map-link>` will hand us the handle
+    // directly and this shim can be deleted (Stage 9).
+    const handle = this.viewer?.renderer.getHandle(id);
+    if (handle === undefined) return;
+    if (this.#group.hasLayer(handle)) return;
+    this.#group.addLayer(handle);
+    // `group.setRendered(this.renders)` may have been called before
+    // the handle was attached; the group's `#pushEffectiveToChild`
+    // already pushed the correct visibility + opacity onto the leaf
+    // during `addLayer`. Nothing else to do here.
     this.viewer?.notifyLayersChanged();
   }
 
   unregisterChildLayer(id: string): void {
-    this.#childLayerIds.delete(id);
+    // `<map-link>` teardown calls `renderer.removeLayer(id)` *before*
+    // `extent.unregisterChildLayer(id)`, which means the handle is
+    // already gone from `#legacyHandles`. Look it up by id in the
+    // group instead of via the renderer's registry.
+    for (const leaf of this.#group.children()) {
+      if (leaf.id === id) {
+        this.#group.removeLayer(leaf);
+        break;
+      }
+    }
     this.viewer?.notifyLayersChanged();
   }
 
   /** Number of renderer layers this extent currently owns. */
   get childLayerCount(): number {
-    return this.#childLayerIds.size;
+    return this.#group.size;
   }
 
   /**
-   * Iterate the renderer layer ids owned by this extent. Order is the
-   * order in which `<map-link rel="tile">` children registered
-   * themselves, i.e. approximately DOM order (with async apply()
-   * making no guarantees for the truly race-y cases). Consumed by
-   * {@link MapmlViewer.applyLayerReorder} to re-stack MapLibre layers
-   * after a drag-to-reorder.
+   * Iterate the renderer layer ids owned by this extent, in group
+   * DOM order (which is the order in which `<map-link>` children
+   * registered themselves). Consumed by
+   * {@link MapmlViewer.applyLayerReorder} to re-stack MapLibre
+   * layers after a drag-to-reorder.
    */
   *childLayerIds(): IterableIterator<string> {
-    for (const id of this.#childLayerIds) yield id;
+    for (const child of this.#group.children()) yield child.id;
   }
 
-  /** Force renderer visibility of this extent's child layers to match {@link MapExtent.renders}. */
+  /**
+   * Force this extent's own group-rendered state to reflect its
+   * `checked && !disabled` axes. Layer-level `checked` is composed
+   * automatically via the tree cascade (this group is a child of
+   * the owning layer's group), so it must NOT be consulted here —
+   * doing so would double-count the layer's contribution.
+   */
   refreshVisibility(): void {
-    const renderer = this.viewer?.renderer;
-    if (!renderer) return;
-    const visible = this.renders;
-    for (const id of this.#childLayerIds) {
-      renderer.setLayerVisibility(id, visible);
-    }
+    this.#group.setRendered(this.checked && !this.disabled);
   }
 
   /**
@@ -463,11 +497,29 @@ export class MapExtent extends HTMLElement {
       this,
       'map-layer'
     ) as MapLayer | null;
+    // Attach this extent's group as a child of the owning layer's
+    // group so opacity + rendered-state compose multiplicatively
+    // through the tree — matches MapML.js Leaflet's DOM-based CSS
+    // opacity nesting (`layer._container > extent._container > tile`
+    // where CSS opacity composes as a product). No owning layer
+    // (rare / detached extent) → fall back to root so the extent is
+    // still visible.
+    const owningGroup =
+      this.#owningLayer?.group ?? this.#owningViewer?.renderer.root;
+    if (owningGroup && !owningGroup.hasLayer(this.#group)) {
+      owningGroup.addLayer(this.#group);
+    }
     // Compute the projection-mismatch disabled state now that we have
     // a reference to the viewer. Also nudges the owning layer to
     // re-tally its extents so its own `disabled` state stays in sync.
     this.#validateDisabled();
     this.#owningLayer?.validateDisabled();
+    // Sync the group's rendered axis with our own state so leaves
+    // attached later inherit correctly. NOTE: layer-level checked is
+    // NOT consulted here — the tree cascade handles that via the
+    // owning layer's group.setRendered(). We only carry the extent's
+    // own axes.
+    this.#group.setRendered(this.checked && !this.disabled);
   }
 
   disconnectedCallback(): void {
@@ -484,6 +536,16 @@ export class MapExtent extends HTMLElement {
     // disabled extent from an otherwise-disabled layer would leave
     // the layer stuck in the disabled state.
     const layer = this.#owningLayer;
+    // Detach the group from its parent (usually the owning layer's
+    // group; falls back to renderer.root for the rare orphan-extent
+    // case). Any handles still in the group are torn down via
+    // `<map-link>`'s own disconnect path (fires before ours because
+    // links are descendants), so the group is empty here.
+    const owningGroup =
+      layer?.group ?? this.#owningViewer?.renderer.root;
+    if (owningGroup && owningGroup.hasLayer(this.#group)) {
+      owningGroup.removeLayer(this.#group);
+    }
     // The extent's child <map-link>s have already torn themselves down via
     // their own disconnectedCallback, but if this extent had no child links
     // the viewer still needs to refresh the layer control.
@@ -557,8 +619,8 @@ export class MapExtent extends HTMLElement {
       const parsed = newValue === null ? 1 : Number(newValue);
       this.setOpacity(Number.isFinite(parsed) ? parsed : 1);
       // Rebuild the layer control so the slider's `value` reflects the
-      // new opacity (the slider is initialised from `#opacity` when the
-      // fieldset is built).
+      // new opacity (the slider is initialised from `#group.getOpacity()`
+      // when the fieldset is built).
       this.viewer?.notifyLayersChanged();
     }
   }
@@ -729,7 +791,7 @@ export class MapExtent extends HTMLElement {
     settingsIconHost.appendChild(settingsGearSvg());
     settingsBtn.appendChild(settingsIconHost);
     settingsBtn.addEventListener('click', () => {
-      const willOpen = settings.hidden;
+      const willOpen = Boolean(settings.hidden);
       settings.hidden = !willOpen;
       this.#settingsExpanded = willOpen;
       settingsBtn.setAttribute('aria-expanded', String(willOpen));
@@ -752,7 +814,7 @@ export class MapExtent extends HTMLElement {
     opacitySlider.min = '0';
     opacitySlider.max = '1';
     opacitySlider.step = '0.1';
-    opacitySlider.value = String(this.#opacity);
+    opacitySlider.value = String(this.#group.getOpacity());
     opacitySlider.setAttribute('aria-labelledby', summaryId);
     opacitySlider.addEventListener('input', () => {
       this.setOpacity(Number(opacitySlider.value));

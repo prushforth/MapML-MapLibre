@@ -3,6 +3,11 @@ import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from './FeatureFocusIndex';
 import type { TileCorner } from '../core/template';
 import type { PaintOverrides } from '../core/paintExpressions';
+import type { LayerGroup, RendererLayer } from '../core/LayerGroup';
+import type {
+  FeatureRendererLayer,
+  ImageRendererLayer
+} from '../core/RendererHandles';
 
 export type { FeatureFocusItem } from './FeatureFocusIndex';
 
@@ -190,6 +195,45 @@ export interface MapRenderer {
 
   /** Resolves once the underlying map is ready to accept sources/layers. */
   whenReady(): Promise<void>;
+
+  /**
+   * Root of the renderer's `LayerGroup` tree. `<map-layer>` /
+   * `<map-extent>` groups attach here (Stages 6–8); the id-keyed
+   * `addXxxLayer` methods below are transitional adapters that
+   * bookkeep handles in a side-map until element migration is
+   * complete.
+   */
+  readonly root: LayerGroup;
+
+  // ── factory API (Stages 6+ callers) ─────────────────────────────
+  /**
+   * Create a raster tile layer and return its handle. The handle
+   * owns its MapLibre source + layer; callers add it to a
+   * `LayerGroup` (which retains the reference) and call methods on
+   * the handle directly instead of routing through id-keyed
+   * renderer methods.
+   */
+  createRasterTileLayer(options: RasterTileLayerOptions): RendererLayer;
+  createWmsTileLayer(options: WmsTileLayerOptions): RendererLayer;
+  createImageLayer(options: ImageLayerOptions): ImageRendererLayer;
+  createFeatureCollectionLayer(
+    options: FeatureCollectionLayerOptions
+  ): FeatureRendererLayer;
+
+  /**
+   * Look up the handle previously stored by an id-keyed `add…Layer`
+   * adapter. Used by transitional element shims (`<map-extent>.registerChildLayer`
+   * etc.) to forward id-based inputs into the handle-based `LayerGroup`
+   * API. Deleted in Stage 9 alongside the id-keyed adapters.
+   */
+  getHandle(id: string): RendererLayer | undefined;
+
+  // ── legacy id-keyed API (element-side callers, Stages 0–7) ──────
+  //
+  // Kept during element migration so `<map-link>` / `<map-layer>` /
+  // `<map-extent>` code can migrate one at a time. These are
+  // implemented as thin adapters on top of the factory API in
+  // MapLibreRenderer.ts. Stage 9 deletes them entirely.
 
   addRasterTileLayer(options: RasterTileLayerOptions): void;
   /**

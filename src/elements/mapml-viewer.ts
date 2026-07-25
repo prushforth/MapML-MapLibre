@@ -1203,12 +1203,12 @@ ${featureFocusCss}`;
     // The cached `#layers` array wasn't touched by register/unregister
     // during the move; resort it from the fresh DOM order.
     this.#resortLayers();
-    // Restack renderer layers to match DOM order (bottom → top).
-    for (const layer of newOrder) {
-      for (const id of layer.renderedLayerIds()) {
-        this.#renderer.moveLayer(id);
-      }
-    }
+    // Restack via a single `root.reorder(...)` call — the group
+    // cascade walks every leaf in the tree (each layer group +
+    // its child extent groups + their handles) in the new order
+    // and calls `moveAbove` on each. Extent groups are children of
+    // their owning layer groups, so we only reorder root here.
+    this.#renderer.root.reorder(this.#layers.map((l) => l.group));
     this.notifyLayersChanged();
   }
 
@@ -1225,14 +1225,10 @@ ${featureFocusCss}`;
       owningLayer.appendChild(extent);
       extent.removeAttribute('data-moving');
     }
-    // Restack renderer layers so extents' children move as a group
-    // relative to sibling extents of the same layer. We restack every
-    // layer to keep the invariant simple.
-    for (const layer of this.#layers) {
-      for (const id of layer.renderedLayerIds()) {
-        this.#renderer.moveLayer(id);
-      }
-    }
+    // Reorder the extent groups within their owning layer's group.
+    // The layer group's own reorder cascade restacks each extent's
+    // leaves in the new DOM order.
+    owningLayer.group.reorder(newOrder.map((e) => e.group));
     this.notifyLayersChanged();
   }
 

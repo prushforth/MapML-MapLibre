@@ -12,12 +12,19 @@ import type {
 import { FeatureFocusIndex, type FeatureFocusItem } from './FeatureFocusIndex';
 import type { Locale } from '../i18n/locale';
 import { defaultLocale } from '../i18n/locale';
-import { osmtilePcrsToGcrs, osmtileTilematrixToPcrs } from '../core/crs';
-import type { TileCorner } from '../core/template';
+import { LayerGroup, type RendererLayer } from '../core/LayerGroup';
+import type {
+  FeatureRendererLayer,
+  ImageRendererLayer
+} from '../core/RendererHandles';
+import type { PaintOverrides } from '../core/paintExpressions';
 import {
-  DEFAULT_FEATURE_PAINT,
-  type PaintOverrides
-} from '../core/paintExpressions';
+  MapLibreFeatureHandle,
+  MapLibreImageHandle,
+  MapLibreRasterTileHandle,
+  MapLibreWmsTileHandle,
+  type FeatureHandleEnvironment
+} from './MapLibreLayers';
 
 const EMPTY_STYLE = {
   version: 8 as const,
@@ -67,8 +74,42 @@ export class MapLibreRenderer implements MapRenderer {
    * (re-)registered — otherwise a `<map-feature>` mutation that
    * happens *after* the style was published would silently revert
    * the paint.
+   *
+   * Note: the composite `MapLibreFeatureHandle` also caches its own
+   * style internally. We keep the renderer-side cache because
+   * `setFeatureStyle` may be called BEFORE the source's handle is
+   * created (element-order-dependent) — the cache then feeds the
+   * initial `setStyle` in the `addOrUpdateFeatureCollection` adapter.
    */
   #featureStyleOverrides = new Map<string, PaintOverrides>();
+
+  /**
+   * Root of the renderer's `LayerGroup` tree. Populated in Stages 6–8
+   * as `<map-layer>` / `<map-extent>` migrate off the id-keyed API
+   * and start attaching their groups here. Empty during the
+   * transitional period covered by the id-keyed adapters below.
+   */
+  readonly root = new LayerGroup('mapml-root');
+
+  /**
+   * Transitional bookkeeping for the legacy id-keyed `MapRenderer`
+   * methods: element code that still calls `addRasterTileLayer` /
+   * `setLayerVisibility` / `removeLayer` etc. by string id needs its
+   * handles looked up somewhere. The adapters below store handles
+   * here on `add…`, look them up on `set… / move… / remove…`, and
+   * drop them on `remove…`. Deleted in Stage 9 alongside the id-keyed
+   * methods themselves.
+   */
+  #legacyHandles = new Map<string, RendererLayer>();
+
+  /**
+   * Shared feature-handle environment. Built once on {@link init} from
+   * the pre-bound `#onFeature*` handlers + the focus index + popup
+   * cleanup. Passed to every `MapLibreFeatureHandle` on construction
+   * so the handle can delegate cross-cutting concerns back here
+   * without importing the renderer.
+   */
+  #featureEnv: FeatureHandleEnvironment | undefined;
 
   /**
    * The proxy element (if any) that opened the currently-visible
@@ -192,6 +233,29 @@ export class MapLibreRenderer implements MapRenderer {
       }
     );
 
+    // Build the FeatureHandle environment: bound event handlers, a
+    // focus-items publisher, and a "last composite gone" callback
+    // that retracts shared hover / content popups. Reused by every
+    // feature handle the factory produces.
+    this.#featureEnv = {
+      onFeatureEnter: this.#onFeatureEnter,
+      onFeatureMove: this.#onFeatureMove,
+      onFeatureLeave: this.#onFeatureLeave,
+      onFeatureClick: this.#onFeatureClick,
+      publishFocusItems: (id, items) => {
+        // FocusItemDraft is opaque at the handle-side contract; the
+        // real payload is `FeatureFocusItem[]` in this renderer.
+        this.#featureFocusIndex?.setFeatureFocusItems(
+          id,
+          items as readonly FeatureFocusItem[]
+        );
+      },
+      onLastCompositeRemoved: () => {
+        this.#featurePopup?.remove();
+        this.#featureContentPopup?.remove();
+      }
+    };
+
     // Controls are installed by the viewer once the renderer is ready,
     // so that custom controls (LayerControl, ReloadButton) get a stable
     // handle. The bare `controls` flag is left here as a no-op marker
@@ -233,377 +297,135 @@ export class MapLibreRenderer implements MapRenderer {
     return this.#ready ?? Promise.reject(new Error('Renderer not initialised'));
   }
 
-  addRasterTileLayer(options: RasterTileLayerOptions): void {
+  // ── Factory API (returns handles) ─────────────────────────────────
+
+  createRasterTileLayer(options: RasterTileLayerOptions): RendererLayer {
+    return new MapLibreRasterTileHandle(this.#requireMap(), options);
+  }
+
+  createWmsTileLayer(options: WmsTileLayerOptions): RendererLayer {
+    return new MapLibreWmsTileHandle(this.#requireMap(), options);
+  }
+
+  createImageLayer(options: ImageLayerOptions): ImageRendererLayer {
+    return new MapLibreImageHandle(this.#requireMap(), options);
+  }
+
+  createFeatureCollectionLayer(
+    options: FeatureCollectionLayerOptions
+  ): FeatureRendererLayer {
     const map = this.#requireMap();
-    const {
-      id,
-      tiles,
-      tileSize = 256,
-      scheme = 'xyz',
-      attribution,
-      minzoom,
-      maxzoom,
-      visible = true
-    } = options;
-
-    if (map.getLayer(id)) {
-      // Already registered; nothing to do.
-      return;
+    if (!this.#featureEnv) {
+      throw new Error('createFeatureCollectionLayer called before init()');
     }
+    const handle = new MapLibreFeatureHandle(map, this.#featureEnv, options);
+    // Apply any style cached before the handle existed. `setFeatureStyle`
+    // may be called *before* the source's handle exists (element order
+    // races); the cache carries the overrides across that gap.
+    const cached = this.#featureStyleOverrides.get(options.id);
+    if (cached) handle.setStyle(cached);
+    return handle;
+  }
 
-    const source: maplibregl.RasterSourceSpecification = {
-      type: 'raster',
-      tiles,
-      tileSize,
-      scheme,
-      ...(attribution !== undefined ? { attribution } : {}),
-      ...(minzoom !== undefined ? { minzoom } : {}),
-      ...(maxzoom !== undefined ? { maxzoom } : {})
-    };
+  // ── Legacy id-keyed adapters (deleted in Stage 9) ─────────────────
 
-    if (!map.getSource(id)) {
-      map.addSource(id, source);
-    }
+  /**
+   * Look up the handle previously stored by an id-keyed `add…Layer`
+   * adapter. Used by transitional element shims
+   * (`<map-extent>.registerChildLayer`, `<map-layer>.registerChildLayer`)
+   * to translate id-based inputs into the handle-based `LayerGroup` API.
+   * Returns `undefined` for an unknown id, matching MapLibre's own
+   * lookup semantics.
+   */
+  getHandle(id: string): RendererLayer | undefined {
+    return this.#legacyHandles.get(id);
+  }
 
-    map.addLayer({
-      id,
-      type: 'raster',
-      source: id,
-      layout: { visibility: visible ? 'visible' : 'none' }
-    });
+  addRasterTileLayer(options: RasterTileLayerOptions): void {
+    if (this.#legacyHandles.has(options.id)) return; // idempotent
+    const handle = this.createRasterTileLayer(options);
+    this.#legacyHandles.set(options.id, handle);
   }
 
   addWmsTileLayer(options: WmsTileLayerOptions): void {
-    const map = this.#requireMap();
-    const {
-      id,
-      templateUrl,
-      cornerMap,
-      unitsForCorners,
-      tileSize = 256,
-      scheme = 'xyz',
-      attribution,
-      minzoom,
-      maxzoom,
-      visible = true
-    } = options;
-
-    if (map.getLayer(id)) {
-      // Already registered; nothing to do.
-      return;
-    }
-
-    ensureMapmlWmsTileProtocol();
-    mapmlWmsTileRegistry.set(id, {
-      templateUrl,
-      cornerMap,
-      unitsForCorners,
-      scheme,
-      tileSize
-    });
-
-    // MapLibre expands `{z}/{x}/{y}` (and `{-y}` for tms schemes) in
-    // the outer wrapper URL before calling the protocol handler, so
-    // the handler receives the concrete numeric coordinates in the
-    // URL path.
-    const wrappedTiles = [
-      `${MAPML_WMS_TILE_PROTOCOL}://${encodeURIComponent(id)}/{z}/{x}/{y}`
-    ];
-
-    const source: maplibregl.RasterSourceSpecification = {
-      type: 'raster',
-      tiles: wrappedTiles,
-      tileSize,
-      scheme,
-      ...(attribution !== undefined ? { attribution } : {}),
-      ...(minzoom !== undefined ? { minzoom } : {}),
-      ...(maxzoom !== undefined ? { maxzoom } : {})
-    };
-
-    if (!map.getSource(id)) {
-      map.addSource(id, source);
-    }
-
-    map.addLayer({
-      id,
-      type: 'raster',
-      source: id,
-      layout: { visibility: visible ? 'visible' : 'none' }
-    });
+    if (this.#legacyHandles.has(options.id)) return;
+    const handle = this.createWmsTileLayer(options);
+    this.#legacyHandles.set(options.id, handle);
   }
 
   addImageLayer(options: ImageLayerOptions): void {
-    const map = this.#requireMap();
-    const { id, url, coordinates, visible = true, attribution } = options;
-
-    if (map.getLayer(id)) {
-      // Already registered; the caller should use `updateImageLayer` for
-      // per-moveend refreshes.
-      return;
-    }
-
-    // MapLibre's `ImageSourceSpecification` doesn't declare an
-    // `attribution` field (unlike raster / vector / geojson sources),
-    // so passing it here would fail style validation with
-    // "unknown property attribution". Route the attribution through
-    // the *layer* metadata instead \u2014 `LayerSpecification.metadata`
-    // is typed as `unknown` and accepts arbitrary values. Our
-    // `MapmlAttributionControl` walks raster layers looking for a
-    // `mapml:attribution` metadata key and surfaces those alongside
-    // the tile-source attributions. Removing the layer discards the
-    // metadata automatically.
-    const source: maplibregl.ImageSourceSpecification = {
-      type: 'image',
-      url,
-      coordinates
-    };
-
-    if (!map.getSource(id)) {
-      map.addSource(id, source);
-    }
-
-    // `raster-fade-duration: 0` avoids a cross-fade flash on
-    // subsequent `updateImage()` calls \u2014 the previous frame is
-    // replaced instantly rather than crossfaded, matching the
-    // MapML.js `TemplatedImageLayer` behaviour where the new `<img>`
-    // simply replaces the old one on `load`.
-    const layerSpec: maplibregl.RasterLayerSpecification = {
-      id,
-      type: 'raster',
-      source: id,
-      layout: { visibility: visible ? 'visible' : 'none' },
-      paint: { 'raster-fade-duration': 0 }
-    };
-    if (attribution !== undefined) {
-      layerSpec.metadata = { 'mapml:attribution': attribution };
-    }
-    map.addLayer(layerSpec);
+    if (this.#legacyHandles.has(options.id)) return;
+    const handle = this.createImageLayer(options);
+    this.#legacyHandles.set(options.id, handle);
   }
 
   updateImageLayer(id: string, update: ImageLayerUpdate): void {
-    const map = this.#map;
-    if (!map) return;
-    const source = map.getSource(id);
-    if (!source) return;
-    const imageSource = source as maplibregl.ImageSource;
-    // `updateImage` accepts either `{ url }`, `{ coordinates }`, or
-    // both. Passing both in a single call skips the intermediate
-    // fetch-with-stale-coords state.
-    imageSource.updateImage({
-      url: update.url,
-      coordinates: update.coordinates
-    });
+    const handle = this.#legacyHandles.get(id);
+    if (!handle || handle.kind !== 'image') return;
+    (handle as ImageRendererLayer).update(update);
   }
 
   addOrUpdateFeatureCollection(options: FeatureCollectionLayerOptions): void {
-    const map = this.#requireMap();
-    const { id, data, visible = true, attribution } = options;
-
-    // Existing source → hot-swap its data, keep sub-layers intact.
-    const existing = map.getSource(id);
-    if (existing !== undefined) {
-      if ((existing as maplibregl.GeoJSONSource).setData) {
-        (existing as maplibregl.GeoJSONSource).setData(data);
-      }
-    } else {
-      const source: maplibregl.GeoJSONSourceSpecification = {
-        type: 'geojson',
-        data,
-        ...(attribution !== undefined ? { attribution } : {})
-      };
-      map.addSource(id, source);
+    const existing = this.#legacyHandles.get(options.id);
+    if (existing && existing.kind === 'feature-collection') {
+      (existing as FeatureRendererLayer).setData(options.data);
+      return;
     }
-
-    const visLayout = { visibility: visible ? ('visible' as const) : ('none' as const) };
-    const { fill, line, circle } = featureSubLayerIds(id);
-    // Painter-order: fills at the bottom, then strokes, then points on top.
-    // Every filter accepts BOTH the singular geometry type and its
-    // `Multi*` sibling, because `['geometry-type']` on a GeoJSON
-    // source returns the exact author-emitted type (e.g. `MultiPolygon`
-    // stays `MultiPolygon`; MapLibre does not collapse it to `Polygon`
-    // the way Mapbox Vector Tiles historically did). Omitting the
-    // `Multi*` case would leave MultiPolygon features unfilled + un-
-    // stroked, MultiLineString unstroked, and MultiPoint uncircled.
-    if (!map.getLayer(fill)) {
-      map.addLayer({
-        id: fill,
-        source: id,
-        type: 'fill',
-        filter: featureZoomFilter([
-          'in',
-          ['geometry-type'],
-          ['literal', ['Polygon', 'MultiPolygon']]
-        ]),
-        paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.2 },
-        layout: visLayout
-      });
-      this.#bindFeatureHoverHandlers(fill);
-    }
-    if (!map.getLayer(line)) {
-      map.addLayer({
-        id: line,
-        source: id,
-        type: 'line',
-        filter: featureZoomFilter([
-          'in',
-          ['geometry-type'],
-          ['literal', ['LineString', 'MultiLineString', 'Polygon', 'MultiPolygon']]
-        ]),
-        paint: { 'line-color': '#3388ff', 'line-width': 3, 'line-opacity': 1 },
-        layout: { ...visLayout, 'line-join': 'round', 'line-cap': 'round' }
-      });
-      this.#bindFeatureHoverHandlers(line);
-    }
-    if (!map.getLayer(circle)) {
-      map.addLayer({
-        id: circle,
-        source: id,
-        type: 'circle',
-        filter: featureZoomFilter([
-          'in',
-          ['geometry-type'],
-          ['literal', ['Point', 'MultiPoint']]
-        ]),
-        paint: {
-          'circle-color': '#3388ff',
-          'circle-radius': 5,
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 2
-        },
-        layout: visLayout
-      });
-      this.#bindFeatureHoverHandlers(circle);
-    }
-    // Re-apply any cached `<map-style>` overrides so a source that
-    // was torn down + re-registered (e.g. because the layer went
-    // empty and then a new `<map-feature>` was pasted in) picks up
-    // the styles the author already declared. No-op when the source
-    // has no pending overrides.
-    const cachedOverrides = this.#featureStyleOverrides.get(id);
-    if (cachedOverrides) this.#applyFeatureStyle(id, cachedOverrides);
+    const handle = this.createFeatureCollectionLayer(options);
+    this.#legacyHandles.set(options.id, handle);
   }
 
   removeLayer(id: string): void {
-    const map = this.#map;
-    if (!map) return;
-    // Composite feature layers register three MapLibre sub-layers
-    // sharing a single source. Tear them all down when the composite
-    // is removed; raster layers use `id` directly.
-    const { fill, line, circle } = featureSubLayerIds(id);
-    let removedComposite = false;
-    for (const sub of [fill, line, circle]) {
-      if (map.getLayer(sub)) {
-        this.#unbindFeatureHoverHandlers(sub);
-        map.removeLayer(sub);
-        removedComposite = true;
-      }
-    }
-    if (!removedComposite && map.getLayer(id)) {
-      map.removeLayer(id);
-    }
-    if (map.getSource(id)) {
-      map.removeSource(id);
-    }
-    // `<map-link rel="tile">` WMS-per-tile layers register a
-    // per-id template entry that the shared `mapmlwmstile://`
-    // protocol handler reads on every tile request. Drop it so
-    // pending tile requests bail out rather than continuing to
-    // fetch against a removed layer.
-    mapmlWmsTileRegistry.delete(id);
-    // Drop any focus proxies that belonged to this composite so
-    // Tab doesn't land on a stale entry pointing at a removed
-    // `<map-feature>`. Safe to call even for raster layers — the
-    // index simply no-ops when the id has no entries.
-    this.#featureFocusIndex?.setFeatureFocusItems(id, []);
-    // Drop any cached paint overrides so a later `<map-layer>` that
-    // happens to reuse the same id doesn't inherit stale styles
-    // (composite ids are monotonic per renderer instance so the
-    // collision is theoretical, but the cache growing unbounded
-    // isn't).
+    const handle = this.#legacyHandles.get(id);
+    if (!handle) return;
+    handle.remove();
+    this.#legacyHandles.delete(id);
+    // Match old behaviour: clear the style cache for this id so a later
+    // re-use of the same composite id doesn't inherit stale styles.
     this.#featureStyleOverrides.delete(id);
-    // Nothing sub-layered survives to fire mouseleave — retract the
-    // caption popup + any open content popup so they don't linger
-    // over an empty map when the last hovered composite goes away.
-    if (!map.getStyle().layers.some((l) => /:(fill|line|circle)$/.test(l.id))) {
-      this.#featurePopup?.remove();
-      this.#featureContentPopup?.remove();
-    }
   }
 
   moveLayer(id: string, beforeId?: string): void {
-    const map = this.#map;
-    if (!map) return;
-    const ids = this.#compositeIds(id);
-    if (ids.length === 0) return;
-    let target: string | undefined;
-    if (beforeId !== undefined) {
-      // Move-before uses the composite's bottom-most sub-layer so
-      // `id`'s stack lands strictly below `beforeId`.
-      const beforeIds = this.#compositeIds(beforeId);
-      target = beforeIds[0];
+    const handle = this.#legacyHandles.get(id);
+    if (!handle) return;
+    if (beforeId === undefined) {
+      handle.moveAbove();
+      return;
     }
-    for (const sub of ids) {
-      if (target !== undefined && map.getLayer(target)) {
-        map.moveLayer(sub, target);
-      } else {
-        map.moveLayer(sub);
-      }
+    const beforeHandle = this.#legacyHandles.get(beforeId);
+    if (!beforeHandle) {
+      handle.moveAbove();
+      return;
     }
+    // Old semantic: put `id` BENEATH `beforeId`. No current caller
+    // exercises this branch (both applyLayerReorder + applyExtentReorder
+    // pass no beforeId); implement best-effort by placing `id` on top,
+    // then `beforeId` above it. Deleted in Stage 9 with the whole
+    // legacy API.
+    handle.moveAbove();
+    beforeHandle.moveAbove(handle);
   }
 
   setLayerVisibility(id: string, visible: boolean): void {
-    const map = this.#map;
-    if (!map) return;
-    for (const sub of this.#compositeIds(id)) {
-      map.setLayoutProperty(sub, 'visibility', visible ? 'visible' : 'none');
-    }
+    this.#legacyHandles.get(id)?.setVisible(visible);
   }
 
   setLayerOpacity(id: string, opacity: number): void {
-    const map = this.#map;
-    if (!map) return;
-    const clamped = Math.max(0, Math.min(1, opacity));
-    // Single-layer path (raster) — keep the historical behaviour.
-    const single = map.getLayer(id);
-    if (single) {
-      if (single.type === 'raster') {
-        map.setPaintProperty(id, 'raster-opacity', clamped);
-        return;
-      }
-    }
-    // Composite feature-collection path — fan out to each sub-layer's
-    // matching opacity paint property. Polygon fills keep their
-    // baseline 20% translucency and scale down with the requested
-    // opacity, so authors setting `opacity="0.5"` on a `<map-layer>`
-    // end up with 10% polygon fill (matching MapML.js's default
-    // FeatureLayer style).
-    const { fill, line, circle } = featureSubLayerIds(id);
-    if (map.getLayer(fill)) map.setPaintProperty(fill, 'fill-opacity', clamped * 0.2);
-    if (map.getLayer(line)) map.setPaintProperty(line, 'line-opacity', clamped);
-    if (map.getLayer(circle)) {
-      map.setPaintProperty(circle, 'circle-opacity', clamped);
-      map.setPaintProperty(circle, 'circle-stroke-opacity', clamped);
-    }
+    this.#legacyHandles.get(id)?.setOpacity(opacity);
   }
 
   setFeatureFocusItems(
     sourceId: string,
     items: readonly FeatureFocusItem[]
   ): void {
-    // `#featureFocusIndex` is stood up in `init` and torn down in
-    // `destroy`; callers can safely invoke this before either without
-    // getting a runtime error.
     this.#featureFocusIndex?.setFeatureFocusItems(sourceId, items);
   }
 
   setFeatureStyle(sourceId: string, overrides: PaintOverrides): void {
-    // Cache the overrides regardless of whether the source is
-    // currently registered — a subsequent
-    // `addOrUpdateFeatureCollection` will re-apply from the cache.
-    // Empty bundles collapse to a removal from the cache so the
-    // fall-back to `DEFAULT_FEATURE_PAINT` becomes permanent (the
-    // author dropped their `<map-style>` block, no need to keep a
-    // stale entry alive).
+    // Cache overrides so a follow-up createFeatureCollectionLayer can
+    // re-apply them. Empty bundles clear the cache so the fall-back to
+    // the renderer's baseline defaults becomes permanent (matching
+    // MapML.js's "drop the `<map-style>` block → revert paint" flow).
     const isEmpty =
       Object.keys(overrides.fill).length === 0 &&
       Object.keys(overrides.line).length === 0 &&
@@ -613,91 +435,11 @@ export class MapLibreRenderer implements MapRenderer {
     } else {
       this.#featureStyleOverrides.set(sourceId, overrides);
     }
-    this.#applyFeatureStyle(sourceId, overrides);
-  }
-
-  /**
-   * Push each override in `overrides` to the matching sub-layer, and
-   * reset any *un-overridden* paint property back to its baseline
-   * default. Called both by {@link setFeatureStyle} and by
-   * {@link addOrUpdateFeatureCollection} after freshly-registering a
-   * source's sub-layers.
-   */
-  #applyFeatureStyle(sourceId: string, overrides: PaintOverrides): void {
-    const map = this.#map;
-    if (!map) return;
-    const { fill, line, circle } = featureSubLayerIds(sourceId);
-    if (map.getLayer(fill)) {
-      map.setPaintProperty(
-        fill,
-        'fill-color',
-        overrides.fill['fill-color'] ?? DEFAULT_FEATURE_PAINT['fill-color']
-      );
-      map.setPaintProperty(
-        fill,
-        'fill-opacity',
-        overrides.fill['fill-opacity'] ?? DEFAULT_FEATURE_PAINT['fill-opacity']
-      );
-    }
-    if (map.getLayer(line)) {
-      map.setPaintProperty(
-        line,
-        'line-color',
-        overrides.line['line-color'] ?? DEFAULT_FEATURE_PAINT['line-color']
-      );
-      map.setPaintProperty(
-        line,
-        'line-opacity',
-        overrides.line['line-opacity'] ?? DEFAULT_FEATURE_PAINT['line-opacity']
-      );
-      map.setPaintProperty(
-        line,
-        'line-width',
-        overrides.line['line-width'] ?? DEFAULT_FEATURE_PAINT['line-width']
-      );
-      // `line-dasharray` has no meaningful baseline (undefined → solid
-      // line). Skip the reset when neither side provides a value so
-      // MapLibre keeps its own default.
-      if (overrides.line['line-dasharray'] !== undefined) {
-        map.setPaintProperty(
-          line,
-          'line-dasharray',
-          overrides.line['line-dasharray']
-        );
-      }
-    }
-    if (map.getLayer(circle)) {
-      map.setPaintProperty(
-        circle,
-        'circle-color',
-        overrides.circle['circle-color'] ?? DEFAULT_FEATURE_PAINT['circle-color']
-      );
-      map.setPaintProperty(
-        circle,
-        'circle-radius',
-        overrides.circle['circle-radius'] ?? DEFAULT_FEATURE_PAINT['circle-radius']
-      );
-      map.setPaintProperty(
-        circle,
-        'circle-stroke-color',
-        overrides.circle['circle-stroke-color'] ??
-          DEFAULT_FEATURE_PAINT['circle-stroke-color']
-      );
-      map.setPaintProperty(
-        circle,
-        'circle-stroke-width',
-        overrides.circle['circle-stroke-width'] ??
-          DEFAULT_FEATURE_PAINT['circle-stroke-width']
-      );
-      map.setPaintProperty(
-        circle,
-        'circle-stroke-opacity',
-        overrides.circle['circle-stroke-opacity'] ??
-          DEFAULT_FEATURE_PAINT['circle-stroke-opacity']
-      );
+    const handle = this.#legacyHandles.get(sourceId);
+    if (handle && handle.kind === 'feature-collection') {
+      (handle as FeatureRendererLayer).setStyle(overrides);
     }
   }
-
   openContentPopup({
     lngLat,
     features,
@@ -715,54 +457,6 @@ export class MapLibreRenderer implements MapRenderer {
     // canvas, not to a feature-focus proxy (there is no source
     // proxy for a query response).
     this.#openFeatureContentPopupAt(lngLat, features, clamped, null);
-  }
-
-  /**
-   * Return the concrete MapLibre layer ids backing a caller-supplied
-   * composite `id`. For a raster layer this is `[id]`; for a feature
-   * composite it's the fill/line/circle triple that exists on the map
-   * (each may be missing until `addOrUpdateFeatureCollection` runs).
-   */
-  #compositeIds(id: string): string[] {
-    const map = this.#map;
-    if (!map) return [];
-    if (map.getLayer(id)) return [id];
-    const { fill, line, circle } = featureSubLayerIds(id);
-    return [fill, line, circle].filter((sub) => map.getLayer(sub));
-  }
-
-  /**
-   * Attach the reusable caption-tooltip handlers to a freshly-created
-   * feature sub-layer. Called once per sub-layer at creation time in
-   * `addOrUpdateFeatureCollection` — MapLibre re-fires `mouseenter` /
-   * `mousemove` / `mouseleave` per layer even when the underlying
-   * feature is the same, so a single set of handlers works across
-   * fill / line / circle without deduplication. Also binds the
-   * click handler that opens the `<map-properties>` popup for
-   * features that carry one.
-   */
-  #bindFeatureHoverHandlers(sub: string): void {
-    const map = this.#map;
-    if (!map) return;
-    map.on('mouseenter', sub, this.#onFeatureEnter);
-    map.on('mousemove', sub, this.#onFeatureMove);
-    map.on('mouseleave', sub, this.#onFeatureLeave);
-    map.on('click', sub, this.#onFeatureClick);
-  }
-
-  /**
-   * Detach the caption-tooltip handlers before dropping a sub-layer.
-   * MapLibre keys listeners by (event, layerId, handler); calling
-   * `off` with the same triple removes exactly the binding we set in
-   * {@link #bindFeatureHoverHandlers}.
-   */
-  #unbindFeatureHoverHandlers(sub: string): void {
-    const map = this.#map;
-    if (!map) return;
-    map.off('mouseenter', sub, this.#onFeatureEnter);
-    map.off('mousemove', sub, this.#onFeatureMove);
-    map.off('mouseleave', sub, this.#onFeatureLeave);
-    map.off('click', sub, this.#onFeatureClick);
   }
 
   #onFeatureEnter = (e: maplibregl.MapLayerMouseEvent): void => {
@@ -1443,193 +1137,5 @@ export class MapLibreRenderer implements MapRenderer {
     }
     return this.#map;
   }
-}
-
-/**
- * Sub-layer ids derived from a composite feature-collection `id`. Each
- * concrete MapLibre layer suffixes its geometry role (`:fill`, `:line`,
- * `:circle`) so the composite `id` alone identifies the source and the
- * whole stack; the caller never needs to know the sub-layer names.
- */
-function featureSubLayerIds(id: string): { fill: string; line: string; circle: string } {
-  return {
-    fill: `${id}:fill`,
-    line: `${id}:line`,
-    circle: `${id}:circle`
-  };
-}
-
-/**
- * Wrap a geometry-role filter with per-feature zoom gating. Each
- * `<map-feature>` bakes its resolved `min` / `max` (from the element's
- * attributes, its `<map-layer>`'s `<map-meta name="zoom">`, or the
- * projection defaults) into its GeoJSON `properties`, so a data-driven
- * filter reproduces MapML.js's per-feature `_checkRender` gate. MapLibre
- * re-evaluates filters that reference `["zoom"]` at every integer zoom
- * crossing, matching Leaflet's `_validateRendering` cadence for
- * user-visible pop-in / pop-out. The bare `["zoom"]` must be the first
- * argument of its comparison (MapLibre inherits Mapbox's restriction).
- */
-function featureZoomFilter(
-  geomFilter: maplibregl.ExpressionSpecification
-): maplibregl.ExpressionSpecification {
-  return [
-    'all',
-    geomFilter,
-    ['>=', ['zoom'], ['get', 'min']],
-    ['<=', ['zoom'], ['get', 'max']]
-  ];
-}
-
-/**
- * Scheme name for the `<map-link rel="tile">` WMS-per-tile protocol
- * handler. Chosen to be unambiguously ours (matches nothing a real
- * MapML author would ever encode) so we can safely register it on
- * the shared `maplibregl.addProtocol` table.
- */
-const MAPML_WMS_TILE_PROTOCOL = 'mapmlwmstile';
-
-/**
- * Per-layer template registry keyed by the renderer-assigned layer id.
- * The shared `mapmlwmstile://` protocol handler reads this on every
- * tile request to look up the tref + corner map for the calling layer.
- *
- * Module-scoped rather than instance-scoped so multiple renderers on
- * the same page (`<mapml-viewer>` × 2) share the single protocol
- * registration; keys stay unique because layer ids are generated from
- * a monotonic counter in `<map-link>` land.
- */
-interface WmsTileRegistryEntry {
-  templateUrl: string;
-  cornerMap: Record<string, TileCorner>;
-  unitsForCorners: 'pcrs' | 'gcrs';
-  scheme: 'xyz' | 'tms';
-  tileSize: number;
-}
-const mapmlWmsTileRegistry = new Map<string, WmsTileRegistryEntry>();
-
-/**
- * Whether {@link ensureMapmlWmsTileProtocol} has already registered
- * the shared `mapmlwmstile://` handler with MapLibre. `addProtocol`
- * throws on double-register, so gate on this flag rather than trying
- * to look up the handler after the fact.
- */
-let mapmlWmsTileProtocolRegistered = false;
-
-/**
- * Register the shared `mapmlwmstile://` protocol handler on first
- * use. Idempotent — subsequent calls short-circuit. The handler
- * parses `mapmlwmstile://<encoded-layer-id>/<z>/<x>/<y>` URLs
- * (MapLibre substitutes `{z}`/`{x}`/`{y}` for us before invoking
- * the handler), looks up the registered template, computes the
- * tile's PCRS/GCRS bbox, substitutes the corner tokens, and fetches
- * the resulting URL. Returns the response body as an ArrayBuffer
- * so MapLibre's raster tile decoder can consume it directly.
- */
-function ensureMapmlWmsTileProtocol(): void {
-  if (mapmlWmsTileProtocolRegistered) return;
-  mapmlWmsTileProtocolRegistered = true;
-  maplibregl.addProtocol(MAPML_WMS_TILE_PROTOCOL, async (params, abortController) => {
-    const parsed = parseWmsTileUrl(params.url);
-    if (parsed === null) {
-      throw new Error(`Malformed ${MAPML_WMS_TILE_PROTOCOL}:// URL: ${params.url}`);
-    }
-    const entry = mapmlWmsTileRegistry.get(parsed.id);
-    if (!entry) {
-      // Layer was removed (e.g. layer disabled / extent turned off)
-      // between the time MapLibre queued the request and now. Return
-      // an empty response so the raster source drops the tile
-      // silently rather than reporting a network error.
-      return { data: new ArrayBuffer(0) };
-    }
-    const targetUrl = substituteCornerTokens(parsed, entry);
-    const init: RequestInit = { signal: abortController.signal };
-    if (params.credentials !== undefined) {
-      init.credentials = params.credentials as RequestCredentials;
-    }
-    const response = await fetch(targetUrl, init);
-    if (!response.ok) {
-      throw new Error(
-        `mapmlwmstile fetch ${response.status} ${response.statusText}: ${targetUrl}`
-      );
-    }
-    const data = await response.arrayBuffer();
-    return { data };
-  });
-}
-
-/**
- * Parse a substituted `mapmlwmstile://<id>/<z>/<x>/<y>` URL back into
- * the four pieces the handler needs. Returns `null` on malformed
- * input (which the caller reports as an error — MapLibre never
- * generates malformed URLs from a well-formed tref, so hitting this
- * branch indicates a bug in the template engine).
- */
-function parseWmsTileUrl(
-  url: string
-): { id: string; z: number; x: number; y: number } | null {
-  // Format: mapmlwmstile://<encoded-id>/<z>/<x>/<y>
-  const prefix = `${MAPML_WMS_TILE_PROTOCOL}://`;
-  if (!url.startsWith(prefix)) return null;
-  const rest = url.slice(prefix.length);
-  const parts = rest.split('/');
-  if (parts.length !== 4) return null;
-  const [encId, zStr, xStr, yStr] = parts as [string, string, string, string];
-  const z = Number(zStr);
-  const x = Number(xStr);
-  const y = Number(yStr);
-  if (!Number.isFinite(z) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
-  return { id: decodeURIComponent(encId), z, x, y };
-}
-
-/**
- * Substitute the four corner tokens in `entry.templateUrl` with the
- * tile's PCRS or GCRS corner coordinates (per `entry.unitsForCorners`).
- * The tile is identified by `parsed.x`/`parsed.y`/`parsed.z` (OSMTILE
- * tilematrix). Returns the fully-substituted URL ready to fetch.
- *
- * The `tms` scheme flips the Y axis so the caller (MapLibre) hands
- * us the tms-oriented `y`; convert back to xyz-oriented row before
- * computing the tile bbox.
- */
-function substituteCornerTokens(
-  parsed: { id: string; z: number; x: number; y: number },
-  entry: WmsTileRegistryEntry
-): string {
-  let row = parsed.y;
-  if (entry.scheme === 'tms') {
-    const n = Math.pow(2, parsed.z);
-    row = n - 1 - parsed.y;
-  }
-  // OSMTILE tile bbox: north-west corner is at (col, row); south-east
-  // corner is at (col+1, row+1). Y grows southward in the tilematrix
-  // grid so row+1 is the tile's *southern* edge.
-  const [westPcrs, northPcrs] = osmtileTilematrixToPcrs(parsed.x, row, parsed.z);
-  const [eastPcrs, southPcrs] = osmtileTilematrixToPcrs(parsed.x + 1, row + 1, parsed.z);
-
-  let west: number;
-  let east: number;
-  let north: number;
-  let south: number;
-  if (entry.unitsForCorners === 'gcrs') {
-    [west, north] = osmtilePcrsToGcrs(westPcrs, northPcrs);
-    [east, south] = osmtilePcrsToGcrs(eastPcrs, southPcrs);
-  } else {
-    west = westPcrs;
-    east = eastPcrs;
-    north = northPcrs;
-    south = southPcrs;
-  }
-
-  let url = entry.templateUrl;
-  for (const [token, corner] of Object.entries(entry.cornerMap)) {
-    const value =
-      corner === 'west' ? west
-      : corner === 'east' ? east
-      : corner === 'north' ? north
-      : south;
-    url = url.split(`{${token}}`).join(String(value));
-  }
-  return url;
 }
 
