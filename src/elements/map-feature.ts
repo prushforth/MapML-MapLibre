@@ -346,10 +346,14 @@ export class MapFeature extends HTMLElement {
   }
 
   /**
-   * MapML.js parity helpers. In upstream these walk the DOM up through
-   * the shadow root of a hosting `<map-layer src>` document; in our
-   * v1 port they simply return the closest viewer / layer since
-   * `<map-layer src>` (remote MapML doc parsing) isn't shipped yet.
+   * MapML.js JS-API parity: return the ancestor `<mapml-viewer>` /
+   * `<map-layer>` for this feature. Thin aliases for the
+   * shadow-crossing {@link viewer} / {@link parentLayer} getters,
+   * kept for source compatibility with MapML.js callers
+   * (`feature.getMapEl()` / `feature.getLayerEl()`). Shadow-crossing
+   * so a feature grafted inside a `<map-layer src="…">` remote-content
+   * shadow root — or a viewer inside another custom element's shadow
+   * root — still resolves the enclosing viewer / layer.
    */
   getMapEl(): MapmlViewer | null {
     return this.viewer;

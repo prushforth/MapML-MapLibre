@@ -211,6 +211,26 @@ export class MapLink extends HTMLElement {
   }
 
   /**
+   * MapML.js JS-API parity: returns the ancestor `<mapml-viewer>`
+   * (or `null` when this link is detached). Thin alias for the
+   * shadow-crossing {@link viewer} getter — kept for source
+   * compatibility with MapML.js callers (`link.getMapEl()`).
+   */
+  getMapEl(): MapmlViewer | null {
+    return this.viewer;
+  }
+
+  /**
+   * MapML.js JS-API parity: returns the ancestor `<map-layer>` (or
+   * `null` when this link is detached). Thin alias for the
+   * shadow-crossing {@link parentLayer} getter — kept for source
+   * compatibility with MapML.js callers (`link.getLayerEl()`).
+   */
+  getLayerEl(): MapLayer | null {
+    return this.parentLayer;
+  }
+
+  /**
    * Base URL against which this link's `tref` (and any `href`)
    * should resolve. For **shadow-hosted links** (i.e. this link
    * lives inside a `<map-layer src="…">` remote MapML doc), the

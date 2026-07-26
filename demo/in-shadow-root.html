@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>mapml-viewer inside a host custom element's shadow root</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      host-element {
+        display: block;
+        height: 100vh;
+      }
+    </style>
+    <script type="module" src="../src/index.ts"></script>
+    <script type="module">
+      // A wrapper custom element that mounts a `<mapml-viewer>` (with
+      // one inline layer, one extent, one link, one input, one
+      // feature) inside its own open shadow root. This is the shape
+      // MapML.js tests for `<map-extent>`/`<map-feature>`/`<map-input>`/
+      // `<map-link>`-in-shadow-root exercise: verify each element's
+      // `getMapEl()` / `getLayerEl()` still resolves the enclosing
+      // viewer / layer despite the shadow-root boundary between the
+      // top-level document and the viewer.
+      //
+      // Uses an imperative `attachShadow({ mode: 'open' })` rather
+      // than declarative `<template shadowrootmode="open">` so the
+      // custom-element definition and the shadow-root attachment are
+      // colocated and the fixture is legible without Chromium-version
+      // caveats.
+      customElements.define(
+        'host-element',
+        class extends HTMLElement {
+          constructor() {
+            super();
+            const shadow = this.attachShadow({ mode: 'open' });
+            shadow.innerHTML = `
+              <style>
+                :host { display: block; height: 100%; }
+                mapml-viewer { display: block; height: 100%; width: 100%; }
+              </style>
+              <mapml-viewer
+                data-testid="viewer"
+                id="viewer"
+                projection="OSMTILE"
+                lat="0"
+                lon="0"
+                zoom="2"
+                controls
+              >
+                <map-layer data-testid="test-layer" label="Layer under test" checked>
+                  <map-extent data-testid="test-extent" units="OSMTILE" checked>
+                    <map-input
+                      data-testid="test-input"
+                      name="z"
+                      type="zoom"
+                      min="0"
+                      max="19"
+                    ></map-input>
+                    <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+                    <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+                    <map-link
+                      data-testid="test-link"
+                      rel="tile"
+                      tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                      type="image/png"
+                    ></map-link>
+                  </map-extent>
+                  <map-feature data-testid="test-feature" zoom="2">
+                    <map-properties>Feature under test</map-properties>
+                    <map-geometry>
+                      <map-point>
+                        <map-coordinates>0 0</map-coordinates>
+                      </map-point>
+                    </map-geometry>
+                  </map-feature>
+                </map-layer>
+              </mapml-viewer>
+            `;
+          }
+        }
+      );
+    </script>
+  </head>
+  <body>
+    <host-element></host-element>
+  </body>
+</html>

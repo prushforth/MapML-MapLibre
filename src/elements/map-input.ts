@@ -1,4 +1,7 @@
 import type { MapInputDef } from '../core/template';
+import type { MapLayer } from './map-layer';
+import type { MapmlViewer } from './mapml-viewer';
+import { shadowCrossingClosestByTag } from '../core/shadow';
 
 /**
  * `<map-input>` — declarative variable referenced by a sibling `<map-link>`'s `tref`.
@@ -50,6 +53,31 @@ export class MapInput extends HTMLElement {
     const value = this.getAttribute('value');
     if (value !== null) def.value = value;
     return def;
+  }
+
+  /**
+   * MapML.js JS-API parity: returns the ancestor `<mapml-viewer>`
+   * (or `null` when this input is detached). Shadow-crossing so an
+   * input hosted inside a `<map-layer src="…">` remote-content
+   * shadow root — or a viewer inside another custom element's
+   * shadow root — still resolves the enclosing viewer.
+   */
+  getMapEl(): MapmlViewer | null {
+    return shadowCrossingClosestByTag(this, 'mapml-viewer') as MapmlViewer | null;
+  }
+
+  /**
+   * MapML.js JS-API parity: returns the ancestor `<map-layer>` (or
+   * `null` when this input is detached). Shadow-crossing so
+   * remote-hosted inputs resolve the owning layer through the
+   * `<map-layer src>` shadow root.
+   */
+  getLayerEl(): MapLayer | null {
+    // Tag-based walk (not `instanceof`) so we don't have to pull
+    // MapLayer in as a runtime import — `<map-input>` participates in
+    // MapML markup only via attributes read by the template engine
+    // and doesn't otherwise touch the layer class.
+    return shadowCrossingClosestByTag(this, 'map-layer') as MapLayer | null;
   }
 }
 

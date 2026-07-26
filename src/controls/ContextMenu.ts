@@ -455,7 +455,28 @@ export class ContextMenu {
   #isFullscreen(): boolean {
     const target = this.#fullscreenTarget();
     if (!target) return false;
-    return document.fullscreenElement === target;
+    const fe = document.fullscreenElement;
+    if (!fe) return false;
+    // Fast path: viewer is in the top-level document.
+    if (fe === target) return true;
+    // Shadow-root case: when the viewer is inside another custom
+    // element's shadow root, calling `viewer.requestFullscreen()`
+    // still fullscreens the viewer, but `document.fullscreenElement`
+    // on the top-level document exposes the outermost shadow-hosting
+    // ancestor instead (per the Fullscreen API — each ShadowRoot has
+    // its own `fullscreenElement`, and the top document only sees the
+    // outermost host). Walk up from the viewer through
+    // `ShadowRoot.host` chains looking for a match against
+    // `document.fullscreenElement`. Matches both nested-shadow and
+    // deeply-nested scenarios (e.g. viewer inside a light-DOM child
+    // of a shadow-hosted wrapper).
+    let node: Node = target;
+    while (node.getRootNode() instanceof ShadowRoot) {
+      const root = node.getRootNode() as ShadowRoot;
+      if (root.host === fe) return true;
+      node = root.host;
+    }
+    return false;
   }
 
   #openAtPoint(x: number, y: number, byKeyboard: boolean): void {

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>mapml-viewer fullscreen — shadow-root + light-DOM mixture</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      /*
+        Fixed-pixel sizing rather than flex-basis so the layout is
+        deterministic regardless of MapLibre's internal min-height
+        behaviour on `<mapml-viewer>`. Playwright default viewport is
+        1280×720; three 240-tall panels stack cleanly and each
+        viewer's fullscreen button sits inside a well-defined,
+        non-overlapping bounding box.
+      */
+      host-element {
+        display: block;
+        height: 480px;
+      }
+      mapml-viewer#map3 {
+        display: block;
+        height: 240px;
+      }
+    </style>
+    <script type="module" src="../src/index.ts"></script>
+    <script type="module">
+      // A wrapper custom element that mounts TWO `<mapml-viewer>`s
+      // stacked vertically inside its own open shadow root. Used
+      // together with the third light-DOM viewer at the top level to
+      // exercise the four upstream fullscreen scenarios: (1)
+      // shadow-hosted viewer button → shadow-hosted viewer becomes
+      // fullscreen; (2) shadow-hosted viewer context-menu fullscreen
+      // shortcut; (3) light-DOM viewer button → light-DOM viewer
+      // fullscreen; (4) light-DOM viewer context-menu shortcut.
+      //
+      // Mounting two shadow-hosted viewers under the same host also
+      // covers the "clicking one doesn't affect the other" ownership
+      // invariant.
+      customElements.define(
+        'host-element',
+        class extends HTMLElement {
+          constructor() {
+            super();
+            const shadow = this.attachShadow({ mode: 'open' });
+            shadow.innerHTML = `
+              <style>
+                :host { display: block; }
+                mapml-viewer { display: block; height: 240px; }
+              </style>
+              <mapml-viewer
+                data-testid="map1"
+                id="map1"
+                projection="OSMTILE"
+                lat="0"
+                lon="0"
+                zoom="1"
+                controls
+              >
+                <map-layer label="Layer 1" checked>
+                  <map-extent units="OSMTILE" checked>
+                    <map-input name="z" type="zoom" min="0" max="19"></map-input>
+                    <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+                    <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+                    <map-link
+                      rel="tile"
+                      tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                      type="image/png"
+                    ></map-link>
+                  </map-extent>
+                </map-layer>
+              </mapml-viewer>
+              <mapml-viewer
+                data-testid="map2"
+                id="map2"
+                projection="OSMTILE"
+                lat="10"
+                lon="20"
+                zoom="1"
+                controls
+              >
+                <map-layer label="Layer 2" checked>
+                  <map-extent units="OSMTILE" checked>
+                    <map-input name="z" type="zoom" min="0" max="19"></map-input>
+                    <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+                    <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+                    <map-link
+                      rel="tile"
+                      tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                      type="image/png"
+                    ></map-link>
+                  </map-extent>
+                </map-layer>
+              </mapml-viewer>
+            `;
+          }
+        }
+      );
+    </script>
+  </head>
+  <body>
+    <host-element></host-element>
+    <mapml-viewer
+      data-testid="map3"
+      id="map3"
+      projection="OSMTILE"
+      lat="-10"
+      lon="-20"
+      zoom="1"
+      controls
+    >
+      <map-layer label="Layer 3" checked>
+        <map-extent units="OSMTILE" checked>
+          <map-input name="z" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+    </mapml-viewer>
+  </body>
+</html>
