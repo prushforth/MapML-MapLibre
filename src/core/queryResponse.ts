@@ -26,6 +26,16 @@ import type { MapmlProjection } from './projection';
  */
 export interface QueryFeatureProperties {
   /**
+   * Open-ended index signature. Query feature properties are
+   * server-supplied bags; the fields declared below are the ones
+   * this codebase canonicalizes and consumes explicitly, but the
+   * shape is otherwise arbitrary. The signature is also what
+   * lets a `QueryFeatureProperties[]` flow into the renderer's
+   * `openContentPopup({ features: ReadonlyArray<Record<string,
+   * unknown>> })` parameter without a cast.
+   */
+  [key: string]: unknown;
+  /**
    * Rendered as the popup's `<h3>` heading. Empty string falls
    * through to the localized `dfFeatureCaption` label.
    */

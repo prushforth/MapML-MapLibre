@@ -105,8 +105,8 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     const bbox = req.params.get('BBOX')!.split(',').map(Number);
     expect(bbox).toHaveLength(4);
     for (const v of bbox) expect(Math.abs(v)).toBeLessThan(20037509);
-    expect(bbox[0]).toBeLessThan(bbox[2]);
-    expect(bbox[1]).toBeLessThan(bbox[3]);
+    expect(bbox[0]!).toBeLessThan(bbox[2]!);
+    expect(bbox[1]!).toBeLessThan(bbox[3]!);
   });
 
   test('cursor GCRS coords resolve to click lng/lat when no `position` is set', async ({
@@ -2385,11 +2385,11 @@ test.describe('<map-link rel="query"> popup keyboard support', () => {
     });
     // Title matches the locale string exposed on the button.
     const title = await focusControlsHandle.evaluate((el) =>
-      el.getAttribute('title')
+      el?.getAttribute('title') ?? null
     );
     expect(title).toBe('Focus controls');
 
-    await focusControlsHandle.evaluate((el) => el.click());
+    await focusControlsHandle.evaluate((el) => el?.click());
 
     // Popup is gone.
     await expect(
