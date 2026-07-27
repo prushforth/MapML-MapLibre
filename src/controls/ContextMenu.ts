@@ -68,6 +68,27 @@ import {
  * *sacred* — it lives outside `#installControls` / `#uninstallControls`
  * so authors cannot, even inadvertently, suppress the data-licensing UI.
  */
+
+/**
+ * KeyboardEvent `code` values recognised as menu navigation. Used by
+ * the document-level handler to route arrow / Tab / Home / End /
+ * Enter / Space to the appropriate per-menu handler when focus is
+ * outside the menu (e.g. mouse-opened menus where the canvas keeps
+ * focus). Matches the codes recognised by `#onMenuKeyDown` /
+ * `#onCopySubmenuKeyDown`.
+ */
+const NAV_KEY_CODES: ReadonlySet<string> = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+  'Enter',
+  'Space',
+  'Tab'
+]);
+
 export class ContextMenu {
   readonly #viewer: MapmlViewer;
   readonly #locale: Locale;
@@ -501,6 +522,18 @@ export class ContextMenu {
     }
   }
 
+  /**
+   * True while the map-level context menu (or its Copy submenu) is
+   * visible. Consumers (e.g. {@link MapmlViewer.#onCanvasKeyDown})
+   * use this to bail out of their own keyboard handling so arrow
+   * keys and single-letter shortcuts flow to the menu instead of
+   * panning the map or triggering a query. Matches the effect of
+   * MapML.js's `_mapMenuVisible` gate on its keydown handler.
+   */
+  get isOpen(): boolean {
+    return !this.#menu.hidden;
+  }
+
   close(): void {
     // Always tear the submenu down first — it lives in the shadow root
     // as a sibling of the main menu, so an orphaned open submenu would
@@ -520,11 +553,16 @@ export class ContextMenu {
    * Document-level fallback so map-wide bindings work even when focus
    * is on the viewer host (or its shadow root) rather than the canvas
    * itself. We only act when the event's composed path includes our
-   * viewer, to avoid swallowing keys for other elements on the page.
+   * viewer, to avoid swallowing keys for other elements on the page —
+   * with one exception: when the menu is visible, MapML.js treats
+   * every keydown as menu-scoped regardless of where focus is (see
+   * `_mapMenuVisible` in `../MapML.js/src/mapml/handlers/ContextMenu.js`),
+   * so a mouse-opened menu still responds to arrow keys / single-
+   * letter shortcuts while focus stays on the map canvas or body.
    */
   #handleDocumentKeyDown(e: KeyboardEvent): void {
     const path = e.composedPath();
-    if (!path.includes(this.#viewer)) return;
+    if (!path.includes(this.#viewer) && this.#menu.hidden) return;
 
     // Escape closes the menu from anywhere when it's open. Matches
     // MapML.js where Escape on the map keydown handler closes it.
@@ -548,6 +586,23 @@ export class ContextMenu {
     // the menu, `#onMenuKeyDown` will have preventDefault'd first;
     // this branch is a fallback for the focus-elsewhere case.
     if (!this.#menu.hidden && !e.defaultPrevented) {
+      // Navigation keys are handled by `#onMenuKeyDown` /
+      // `#onCopySubmenuKeyDown` when focus is inside the menu, but
+      // MapML.js also lets them work on a mouse-opened menu (where
+      // focus stays on the map canvas) \u2014 see `_onKeyDown` in
+      // `../MapML.js/src/mapml/handlers/ContextMenu.js`, which hooks
+      // on `document` and only gates on `_mapMenuVisible`. Route the
+      // event to the appropriate handler so both menu- and canvas-
+      // focused sessions behave the same. `defaultPrevented` above
+      // ensures we don't double-fire when the menu already got it.
+      if (NAV_KEY_CODES.has(e.code)) {
+        if (!this.#copySubmenu.hidden) {
+          this.#onCopySubmenuKeyDown(e);
+        } else {
+          this.#onMenuKeyDown(e);
+        }
+        if (e.defaultPrevented) return;
+      }
       if (this.#handleMenuLetterShortcut(e)) return;
     }
 

@@ -1033,6 +1033,13 @@ ${featureFocusCss}`;
   };
 
   #onCanvasKeyDown = (e: KeyboardEvent): void => {
+    // Bail out entirely while the map context menu is open. MapML.js
+    // gates its own keydown handling on `_mapMenuVisible`, so arrow
+    // keys and single-letter shortcuts route through the menu (not
+    // through the canvas pan / query pipeline). Without this the
+    // canvas would preventDefault ArrowUp/Down/Left/Right for its
+    // own pan handler and steal them from the menu.
+    if (this.#contextMenu?.isOpen) return;
     // Belt-and-braces: `focus` should have already flipped us into
     // keyboard-nav mode, but arrow-key nav after a mouse blip
     // re-asserts here too.

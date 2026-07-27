@@ -206,3 +206,98 @@ test.describe('layer context menu', () => {
     await expect(viewer.locator(EXTENT_MENU)).toBeHidden();
   });
 });
+
+/**
+ * Arrow-key navigation across the layer / extent menu items. Ports
+ * the layer + extent halves of MapML.js's
+ * [test/e2e/core/ArrowKeyNavContextMenu.test.js](../../MapML.js/test/e2e/core/ArrowKeyNavContextMenu.test.js).
+ *
+ * Upstream drives the menu open with Shift+F10 after tab-walking the
+ * layer control; we open it via right-click on the target fieldset
+ * (established elsewhere in this file). The keyboard-navigation
+ * contract itself \u2014 the assertions after the menu is open \u2014 is what
+ * the port pins down.
+ */
+test.describe('layer / extent menu \u2014 arrow-key navigation', () => {
+  async function focusedDataId(page: Page): Promise<string | null> {
+    return page.evaluate(() => {
+      let active: Element | null = document.activeElement;
+      while (active?.shadowRoot?.activeElement) {
+        active = active.shadowRoot.activeElement;
+      }
+      return active?.getAttribute('data-id') ?? null;
+    });
+  }
+
+  test('layer menu: ArrowDown / ArrowUp cycle Zoom To Layer \u2194 Copy Layer with wrap', async ({
+    page
+  }) => {
+    await gotoFixture(page);
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('.mapml-layer-item-name', { hasText: 'UK' }).click({ button: 'right' });
+    await expect(viewer.locator(LAYER_MENU)).toBeVisible();
+
+    // First item is focused on open.
+    expect(await focusedDataId(page)).toBe('zoom-to-layer');
+
+    await page.keyboard.press('ArrowDown');
+    expect(await focusedDataId(page)).toBe('copy-layer');
+
+    // Wrap: only two items in the layer menu, so ArrowDown from the
+    // last returns to the first.
+    await page.keyboard.press('ArrowDown');
+    expect(await focusedDataId(page)).toBe('zoom-to-layer');
+
+    // Wrap the other way.
+    await page.keyboard.press('ArrowUp');
+    expect(await focusedDataId(page)).toBe('copy-layer');
+    await page.keyboard.press('ArrowUp');
+    expect(await focusedDataId(page)).toBe('zoom-to-layer');
+
+    // Tab / Shift+Tab are the same as ArrowDown / ArrowUp (MapML.js
+    // parity \u2014 they treat Tab and ArrowDown as equivalent).
+    await page.keyboard.press('Tab');
+    expect(await focusedDataId(page)).toBe('copy-layer');
+    await page.keyboard.press('Shift+Tab');
+    expect(await focusedDataId(page)).toBe('zoom-to-layer');
+  });
+
+  test('extent menu: ArrowDown / ArrowUp / Tab cycle Zoom To Sub-layer \u2194 Copy Sub-layer with wrap', async ({
+    page
+  }) => {
+    await gotoFixture(page);
+    const viewer = page.locator('mapml-viewer');
+
+    // Find an extent fieldset and right-click it \u2014 the extent menu
+    // wins precedence over the layer menu when both would match.
+    // Expand a layer's settings so its extent fieldset is visible.
+    const layerSettings = viewer
+      .locator('fieldset.mapml-layer-item', { hasText: 'UK' })
+      .locator(':scope > .mapml-layer-item-properties .mapml-layer-item-settings-control');
+    await layerSettings.click();
+    const extentFieldset = viewer.locator('fieldset.mapml-layer-extent').first();
+    await extentFieldset.click({ button: 'right' });
+    await expect(viewer.locator(EXTENT_MENU)).toBeVisible();
+
+    expect(await focusedDataId(page)).toBe('zoom-to-extent');
+
+    await page.keyboard.press('Tab');
+    expect(await focusedDataId(page)).toBe('copy-extent');
+
+    await page.keyboard.press('ArrowUp');
+    expect(await focusedDataId(page)).toBe('zoom-to-extent');
+
+    await page.keyboard.press('ArrowDown');
+    expect(await focusedDataId(page)).toBe('copy-extent');
+
+    // Wrap.
+    await page.keyboard.press('ArrowDown');
+    expect(await focusedDataId(page)).toBe('zoom-to-extent');
+    await page.keyboard.press('ArrowUp');
+    expect(await focusedDataId(page)).toBe('copy-extent');
+
+    // Escape closes the menu.
+    await page.keyboard.press('Escape');
+    await expect(viewer.locator(EXTENT_MENU)).toBeHidden();
+  });
+});
