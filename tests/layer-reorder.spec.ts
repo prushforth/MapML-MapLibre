@@ -185,3 +185,290 @@ test.describe('layer drag-to-reorder', () => {
     expect(newLayerIds).toEqual(['layer-two', 'layer-three', 'layer-one']);
   });
 });
+
+/**
+ * Ports MapML.js's `test/e2e/core/drag.test.js`. Upstream fixture is
+ * a CBMTILE `<web-map>` (both out of v1 scope), so we retarget to the
+ * OSMTILE `<mapml-viewer>` fixture at
+ * [demo/layer-reorder.html](../demo/layer-reorder.html) that already
+ * backs `layer drag-to-reorder` above.
+ *
+ * Upstream test map (5 cases):
+ *   1. "Drag and drop of invalid HTML page" — Leaflet-era regression
+ *      that a bogus `text/uri-list` drop on the map didn't corrupt
+ *      the layer control. Our port has no map-level drop handler
+ *      (the whole map drag-drop feature is DEFER; see
+ *      `dragDrop.test.js`), so a dispatched drop event is a no-op
+ *      by construction — nothing to assert here.
+ *   2. "Drag and drop of layers (outside the control)" — covered
+ *      below by "dropping a fieldset outside the layer control
+ *      leaves DOM order unchanged".
+ *   3. "Moving layer down one in control overlay" — covered below
+ *      by "single-step drag past the next neighbour swaps just
+ *      those two".
+ *   4. "Moving layer up one in control overlay" — mirror of (3);
+ *      the drag-helper is direction-symmetric so a single-direction
+ *      test is enough. `layer drag-to-reorder` above already covers
+ *      the reverse-direction happy path.
+ *   5. "Re-order checked bug (#955) test" — covered below by
+ *      "cycling `checked` on a `<map-layer>` after drag preserves
+ *      the new order". Layer-scope counterpart to the extent-scope
+ *      coverage in
+ *      [tests/map-extent-checked-ordering.spec.ts](map-extent-checked-ordering.spec.ts).
+ */
+test.describe('drag.test.js port (layer drag regressions)', () => {
+  test('dropping a fieldset outside the layer control leaves DOM order unchanged', async ({
+    page
+  }) => {
+    await page.goto('/demo/layer-reorder.html');
+    await waitForViewer(page);
+
+    const viewer = page.locator('mapml-viewer');
+    const control = viewer.locator('.mapml-layer-control');
+    await control.hover();
+    await expect(control).toHaveClass(/leaflet-control-layers-expanded/);
+
+    const from = await viewer.evaluate((v) => {
+      const label = v.shadowRoot!.querySelector<HTMLElement>(
+        'fieldset.mapml-layer-item label.mapml-layer-item-toggle'
+      )!;
+      const r = label.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+
+    // Drag the first fieldset out toward the top-left of the page
+    // (well outside the layer control). Upstream drives (50, 50);
+    // matches the "released away from any legal swap target" path.
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, from.y + 20, { steps: 4 });
+    await page.mouse.move(50, 50, { steps: 8 });
+    await page.mouse.up();
+
+    // Layer control still shows all three fieldsets.
+    const fieldsetCount = await viewer.evaluate(
+      (v) =>
+        v.shadowRoot!.querySelectorAll('fieldset.mapml-layer-item').length
+    );
+    expect(fieldsetCount).toBe(3);
+
+    // Light-DOM order is unchanged: no swap target was ever hit, so
+    // the drag helper's `startIndex === endIndex` guard suppressed
+    // the `onDrop` callback.
+    const layerIds = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('mapml-viewer > map-layer')).map(
+        (el) => el.id
+      )
+    );
+    expect(layerIds).toEqual(['layer-one', 'layer-two', 'layer-three']);
+  });
+
+  test('single-step drag past the next neighbour swaps just those two', async ({
+    page
+  }) => {
+    await page.goto('/demo/layer-reorder.html');
+    await waitForViewer(page);
+
+    const viewer = page.locator('mapml-viewer');
+    const control = viewer.locator('.mapml-layer-control');
+    await control.hover();
+    await expect(control).toHaveClass(/leaflet-control-layers-expanded/);
+
+    // Read the first two fieldsets' label mid-points so we can drag
+    // "Layer One" *just past* "Layer Two". Upstream drives a fixed
+    // 48px delta; we compute it from the actual layout so the test
+    // is resilient to font/CSS tweaks.
+    const positions = await viewer.evaluate((v) => {
+      const items = v.shadowRoot!.querySelectorAll<HTMLElement>(
+        'fieldset.mapml-layer-item'
+      );
+      return Array.from(items).map((fs) => {
+        const label = fs.querySelector<HTMLElement>(
+          'label.mapml-layer-item-toggle'
+        )!;
+        const r = label.getBoundingClientRect();
+        return {
+          id: (fs.querySelector('span.mapml-layer-item-name')?.textContent ??
+            '').trim(),
+          x: r.left + r.width / 2,
+          y: r.top + r.height / 2,
+          height: r.height
+        };
+      });
+    });
+    expect(positions.map((p) => p.id)).toEqual([
+      'Layer One',
+      'Layer Two',
+      'Layer Three'
+    ]);
+
+    const from = positions[0]!;
+    const to = positions[1]!;
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    // First move past the 15px dead-zone, then land just past the
+    // second fieldset's mid-point so only the [one, two] pair swaps
+    // (we don't want to drift down into Layer Three's slot).
+    await page.mouse.move(from.x, from.y + 20, { steps: 4 });
+    await page.mouse.move(from.x, to.y + to.height / 2 + 5, { steps: 8 });
+    await page.mouse.up();
+
+    // Layer One and Layer Two swap; Layer Three stays put.
+    const newLayerIds = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('mapml-viewer > map-layer')).map(
+        (el) => el.id
+      )
+    );
+    expect(newLayerIds).toEqual(['layer-two', 'layer-one', 'layer-three']);
+
+    // Fieldset order in the panel mirrors the DOM.
+    const fieldsetLabels = await viewer.evaluate((v) =>
+      Array.from(
+        v.shadowRoot!.querySelectorAll<HTMLElement>(
+          'fieldset.mapml-layer-item span.mapml-layer-item-name'
+        )
+      ).map((s) => (s.textContent ?? '').trim())
+    );
+    expect(fieldsetLabels).toEqual(['Layer Two', 'Layer One', 'Layer Three']);
+  });
+
+  test('cycling `checked` on a `<map-layer>` after drag preserves the new order', async ({
+    page
+  }) => {
+    await page.goto('/demo/layer-reorder.html');
+    await waitForViewer(page);
+
+    // Programmatically move `layer-one` to the top of the stack —
+    // same viewer entry point the pointer-drag helper invokes on
+    // drop. New light-DOM order = [layer-two, layer-three, layer-one].
+    // The pointer path itself is covered by `layer drag-to-reorder`
+    // above; here we're pinning the check-cycle regression from
+    // upstream issue Maps4HTML/MapML.js#955.
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer') as HTMLElement & {
+        applyLayerReorder(order: Element[]): void;
+      };
+      const l1 = viewer.querySelector('#layer-one')!;
+      const l2 = viewer.querySelector('#layer-two')!;
+      const l3 = viewer.querySelector('#layer-three')!;
+      viewer.applyLayerReorder([l2, l3, l1]);
+    });
+
+    // Snapshot the renderer stack + fieldset order + renderer ids
+    // per layer right after the reorder — these are the invariants
+    // check-cycling must not disturb.
+    const stackBefore = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer: { map: { getStyle(): { layers: Array<{ id: string }> } } };
+      };
+      return v.renderer.map.getStyle().layers.map((l) => l.id);
+    });
+    const renderIdsByLayerBefore = await page.evaluate(() => {
+      const out: Record<string, string[]> = {};
+      for (const l of document.querySelectorAll('mapml-viewer > map-layer')) {
+        const el = l as unknown as {
+          renderedLayerIds(): Iterable<string>;
+          id: string;
+        };
+        out[el.id] = Array.from(el.renderedLayerIds());
+      }
+      return out;
+    });
+    const viewer = page.locator('mapml-viewer');
+    const control = viewer.locator('.mapml-layer-control');
+    await control.hover();
+    await expect(control).toHaveClass(/leaflet-control-layers-expanded/);
+    const fieldsetLabelsBefore = await viewer.evaluate((v) =>
+      Array.from(
+        v.shadowRoot!.querySelectorAll<HTMLElement>(
+          'fieldset.mapml-layer-item span.mapml-layer-item-name'
+        )
+      ).map((s) => (s.textContent ?? '').trim())
+    );
+    expect(fieldsetLabelsBefore).toEqual([
+      'Layer Two',
+      'Layer Three',
+      'Layer One'
+    ]);
+
+    // Cycle `checked` on the now-top-most layer (layer-one). The
+    // upstream regression: this used to demote it back to its
+    // original slot in the layer control when re-added.
+    const layerOneCheckbox = viewer
+      .locator('fieldset.mapml-layer-item', { hasText: 'Layer One' })
+      .locator(
+        ':scope > .mapml-layer-item-properties input.leaflet-control-layers-selector'
+      );
+    await expect(layerOneCheckbox).toBeChecked();
+    await layerOneCheckbox.click(); // off
+    await expect(layerOneCheckbox).not.toBeChecked();
+
+    // Unchecked layer must stay at the top of the layer control —
+    // panel is NOT rebuilt on `checked` cycles (rendering follows
+    // `checked`, panel order does not).
+    let fieldsetLabelsAfter = await viewer.evaluate((v) =>
+      Array.from(
+        v.shadowRoot!.querySelectorAll<HTMLElement>(
+          'fieldset.mapml-layer-item span.mapml-layer-item-name'
+        )
+      ).map((s) => (s.textContent ?? '').trim())
+    );
+    expect(fieldsetLabelsAfter).toEqual(fieldsetLabelsBefore);
+
+    // Light-DOM order held.
+    let layerIds = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('mapml-viewer > map-layer')).map(
+        (el) => el.id
+      )
+    );
+    expect(layerIds).toEqual(['layer-two', 'layer-three', 'layer-one']);
+
+    await layerOneCheckbox.click(); // back on
+    await expect(layerOneCheckbox).toBeChecked();
+
+    // After re-check: renderer layer ids for layer-one must be the
+    // SAME objects as before the cycle (no teardown / re-add), and
+    // they must occupy the SAME slots in the MapLibre style-layer
+    // stack. Fieldset order + light-DOM order also held.
+    const renderIdsByLayerAfter = await page.evaluate(() => {
+      const out: Record<string, string[]> = {};
+      for (const l of document.querySelectorAll('mapml-viewer > map-layer')) {
+        const el = l as unknown as {
+          renderedLayerIds(): Iterable<string>;
+          id: string;
+        };
+        out[el.id] = Array.from(el.renderedLayerIds());
+      }
+      return out;
+    });
+    for (const id of ['layer-one', 'layer-two', 'layer-three']) {
+      expect(renderIdsByLayerAfter[id]).toEqual(renderIdsByLayerBefore[id]);
+    }
+
+    const stackAfter = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer: { map: { getStyle(): { layers: Array<{ id: string }> } } };
+      };
+      return v.renderer.map.getStyle().layers.map((l) => l.id);
+    });
+    for (const id of renderIdsByLayerBefore['layer-one']!) {
+      expect(stackAfter.indexOf(id)).toBe(stackBefore.indexOf(id));
+    }
+
+    fieldsetLabelsAfter = await viewer.evaluate((v) =>
+      Array.from(
+        v.shadowRoot!.querySelectorAll<HTMLElement>(
+          'fieldset.mapml-layer-item span.mapml-layer-item-name'
+        )
+      ).map((s) => (s.textContent ?? '').trim())
+    );
+    expect(fieldsetLabelsAfter).toEqual(fieldsetLabelsBefore);
+
+    layerIds = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('mapml-viewer > map-layer')).map(
+        (el) => el.id
+      )
+    );
+    expect(layerIds).toEqual(['layer-two', 'layer-three', 'layer-one']);
+  });
+});
