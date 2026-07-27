@@ -24,6 +24,7 @@ import { ReloadButton } from '../controls/ReloadButton';
 import { reloadButtonCss } from '../controls/reloadButton.css';
 import { ContextMenu } from '../controls/ContextMenu';
 import { contextMenuCss } from '../controls/contextMenu.css';
+import { pasteToViewer } from '../controls/contextMenuCopyPaste';
 import { LayerContextMenu } from '../controls/LayerContextMenu';
 import { ControlsTokenList, CONTROLSLIST_TOKENS } from '../core/controlsList';
 import { MapmlAttributionControl } from '../controls/MapmlAttributionControl';
@@ -267,6 +268,16 @@ export class MapmlViewer extends HTMLElement {
    */
   #source: string | null = null;
 
+  /**
+   * Bound `drop` / `dragover` handlers installed on the host in
+   * {@link connectedCallback} and removed in {@link disconnectedCallback}.
+   * Both are stored so `removeEventListener` sees the exact same
+   * function reference we added. See {@link #installDragDropHandlers}
+   * for the behavioural contract.
+   */
+  #boundDropHandler: ((event: DragEvent) => void) | null = null;
+  #boundDragoverHandler: ((event: DragEvent) => void) | null = null;
+
   constructor() {
     super();
     const root = this.attachShadow({ mode: 'open' });
@@ -374,6 +385,12 @@ ${featureFocusCss}`;
     // point regardless.
     this.#installCrosshair();
 
+    // Drag-and-drop of MapML / GeoJSON / URL / `<map-layer>` snippets
+    // onto the viewer. Also sacred — mirrors MapML.js's
+    // `src/mapml-viewer.js#_setUpEvents`, where the drop + dragover
+    // handlers are wired unconditionally, not gated on `controls`.
+    this.#installDragDropHandlers();
+
     if (this.hasAttribute('controls')) {
       void this.#installControls();
     }
@@ -384,6 +401,7 @@ ${featureFocusCss}`;
     this.#uninstallQueryClickListener();
     this.#queryLinks.clear();
     this.#uninstallCrosshair();
+    this.#uninstallDragDropHandlers();
     this.#contextMenu?.destroy();
     this.#contextMenu = null;
     this.#captionObserver?.disconnect();
