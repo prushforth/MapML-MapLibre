@@ -1360,13 +1360,18 @@ ${featureFocusCss}`;
   /**
    * Look up a direct-child `<map-meta name="zoom" content="min=…,max=…">`
    * and parse its content. Returns `null` when absent or malformed.
+   *
+   * Reads `content` via `getAttribute` rather than the `MapMeta.content`
+   * getter because element upgrade order is not guaranteed \u2014 our
+   * `connectedCallback` can fire while a light-DOM `<map-meta>`
+   * child is still an unupgraded `HTMLElement`, on which `.content`
+   * returns `undefined` and crashes {@link parseZoomMeta}'s
+   * `String.prototype.split` call.
    */
   #findViewerZoomMeta(): ZoomMeta | null {
-    const direct = this.querySelector(
-      ':scope > map-meta[name="zoom"]'
-    ) as MapMeta | null;
+    const direct = this.querySelector(':scope > map-meta[name="zoom"]');
     if (direct === null) return null;
-    return parseZoomMeta(direct.content);
+    return parseZoomMeta(direct.getAttribute('content'));
   }
 
   #captureCurrentView(): HistoryEntry {
