@@ -503,6 +503,17 @@ export class FeatureFocusIndex {
     this.#focusRing.style.display = 'none';
     // Container fully lost focus \u2014 retract the caption tooltip.
     this.#onFocusCaption(null, null);
+    // Reset the tab stop to the nearest-to-centre proxy so a
+    // subsequent Tab-in lands on the "center" feature rather than
+    // wherever arrow-key navigation left off. Matches MapML.js's
+    // FeatureIndex `mapkeyboardfocused` recompute: each fresh
+    // canvas \u2192 features tab-in starts at the closest feature to
+    // the map centre, regardless of intervening arrow-key nav
+    // during the previous tab-in. Also mirrors `#refresh`'s
+    // "activeElement outside container \u2192 currentIndex = 0" branch
+    // for the (common) case where no pan / zoom happens between
+    // Tab-out and Tab-in.
+    if (this.#sorted.length > 0) this.#setCurrent(0);
   };
 
   /**
