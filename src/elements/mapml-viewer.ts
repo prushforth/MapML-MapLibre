@@ -5,8 +5,10 @@ import {
   formatPcrsExtent,
   gcrsCornersToPcrsBounds,
   osmtilePcrsToGcrs,
+  pcrsBoundsOverlap,
   projectionMaxZoom,
-  type MapmlExtent
+  type MapmlExtent,
+  type PcrsBounds
 } from '../core/crs';
 import {
   geojson2mapml as geojsonToMapmlLayer,
@@ -33,7 +35,7 @@ import { MapmlScaleControl } from '../controls/MapmlScaleControl';
 import { crosshairCss, crosshairSvg } from '../controls/crosshair.css';
 import { featurePopupCss } from '../renderer/featurePopup.css';
 import { featureFocusCss } from '../renderer/FeatureFocusIndex';
-import { type Locale, getViewerLocale } from '../i18n/locale';
+import { type Locale, getViewerLocale, M } from '../i18n/locale';
 import type { QueryFeatureProperties } from '../core/queryResponse';
 import type { MapLayer } from './map-layer';
 import type { MapExtent } from './map-extent';
@@ -278,6 +280,21 @@ export class MapmlViewer extends HTMLElement {
   #boundDropHandler: ((event: DragEvent) => void) | null = null;
   #boundDragoverHandler: ((event: DragEvent) => void) | null = null;
 
+  /**
+   * Live-region `<output>` used by the `announceMovement` feature to
+   * spell out movement / zoom / bounds events for screen-reader users.
+   *
+   * Null unless `M.options.announceMovement === true` at
+   * {@link connectedCallback} time. When enabled, appended to the
+   * viewer's shadow root as the *first* `<output>` element so that
+   * `shadowRoot.querySelector('output')` returns this one (matching
+   * MapML.js's fixture-side selector). Text updates funnel through
+   * {@link #maybeAnnounceMovement}, invoked from {@link #onMoveEnd}
+   * after each real moveend + also on the clamped-to-min-zoom no-op
+   * case so users hear "At minimum zoom level, zoom out disabled".
+   */
+  #announceMovementOutput: HTMLOutputElement | null = null;
+
   constructor() {
     super();
     const root = this.attachShadow({ mode: 'open' });
@@ -391,6 +408,15 @@ ${featureFocusCss}`;
     // handlers are wired unconditionally, not gated on `controls`.
     this.#installDragDropHandlers();
 
+    // Screen-reader movement announcements (`M.options.announceMovement`).
+    // Off by default — authors opt in via `<map-options>` in `<head>`,
+    // matching MapML.js. Reads the flag once here so per-viewer
+    // enable/disable follows the same lifecycle as the rest of the
+    // sacred / opt-in a11y affordances.
+    if (M.options.announceMovement) {
+      this.#installAnnounceMovement();
+    }
+
     if (this.hasAttribute('controls')) {
       void this.#installControls();
     }
@@ -402,6 +428,7 @@ ${featureFocusCss}`;
     this.#queryLinks.clear();
     this.#uninstallCrosshair();
     this.#uninstallDragDropHandlers();
+    this.#uninstallAnnounceMovement();
     this.#contextMenu?.destroy();
     this.#contextMenu = null;
     this.#captionObserver?.disconnect();
@@ -1417,24 +1444,34 @@ ${featureFocusCss}`;
     // zoom-out request that's already at min zoom, moveend still fires
     // but no actual movement happened.
     const current = this.#history[this.#historyIndex];
-    if (
-      current &&
+    const isDuplicate =
+      current !== undefined &&
       current.zoom === entry.zoom &&
       current.center[0] === entry.center[0] &&
-      current.center[1] === entry.center[1]
-    ) {
-      return;
+      current.center[1] === entry.center[1];
+    if (!isDuplicate) {
+      // Truncate any forward branch and append.
+      this.#history.length = this.#historyIndex + 1;
+      this.#history.push(entry);
+      this.#historyIndex++;
+      if (this.#history.length > MapmlViewer.HISTORY_LIMIT) {
+        const overflow = this.#history.length - MapmlViewer.HISTORY_LIMIT;
+        this.#history.splice(0, overflow);
+        this.#historyIndex -= overflow;
+      }
+      this.#dispatchHistoryChanged();
     }
-    // Truncate any forward branch and append.
-    this.#history.length = this.#historyIndex + 1;
-    this.#history.push(entry);
-    this.#historyIndex++;
-    if (this.#history.length > MapmlViewer.HISTORY_LIMIT) {
-      const overflow = this.#history.length - MapmlViewer.HISTORY_LIMIT;
-      this.#history.splice(0, overflow);
-      this.#historyIndex -= overflow;
+    // Screen-reader announcement — runs on every non-traversal
+    // moveend regardless of whether an entry was pushed. Matches
+    // MapML.js's `AnnounceMovement.announceBounds`, which fires on
+    // every `map-moveend` when the handler is enabled, including
+    // clamped-to-min-zoom no-ops where the moveend fires but nothing
+    // actually moved. Bounces the map back to the previous history
+    // entry when the new view falls outside the aggregate layer
+    // bounds.
+    if (this.#announceMovementOutput) {
+      this.#announceMovement(isDuplicate);
     }
-    this.#dispatchHistoryChanged();
   };
 
   /**
@@ -1619,6 +1656,235 @@ ${featureFocusCss}`;
   #installContextMenu(): void {
     if (this.#contextMenu) return;
     this.#contextMenu = new ContextMenu(this, this.shadowRoot!, this.locale);
+  }
+
+  /**
+   * Wire `dragover` + `drop` listeners on the viewer host so authors
+   * (or their users) can drag a `<map-layer>` snippet, `<map-feature>`
+   * snippet, absolute URL, or GeoJSON blob onto the map and have it
+   * appended as a new layer. Ports the `_dropHandler` / `_dragoverHandler`
+   * pair from `../MapML.js/src/mapml-viewer.js#_setUpEvents`.
+   *
+   * Behaviour (parity with MapML.js):
+   *   - `dragover`: preventDefault + set `dropEffect = 'copy'` so the
+   *     browser shows a "copy" cursor and actually delivers the drop
+   *     (the default handler cancels drops on elements that aren't
+   *     drop targets).
+   *   - `drop`: preventDefault, pull `dataTransfer.getData('text')`,
+   *     and hand it to {@link pasteToViewer} — same routing as the
+   *     context-menu Paste item and Ctrl+V, so drop / paste / click-
+   *     paste all support the same set of inputs.
+   *
+   * Both listeners are installed on the viewer host (not the shadow-
+   * DOM container) so authors can drop anywhere on the map surface,
+   * including into gaps between MapLibre-owned controls.
+   */
+  #installDragDropHandlers(): void {
+    if (this.#boundDropHandler !== null) return;
+    this.#boundDropHandler = (event: DragEvent): void => {
+      event.preventDefault();
+      const text = event.dataTransfer?.getData('text') ?? '';
+      if (!text) return;
+      void pasteToViewer(this, text, this.locale);
+    };
+    this.#boundDragoverHandler = (event: DragEvent): void => {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    };
+    this.addEventListener('drop', this.#boundDropHandler);
+    this.addEventListener('dragover', this.#boundDragoverHandler);
+  }
+
+  #uninstallDragDropHandlers(): void {
+    if (this.#boundDropHandler !== null) {
+      this.removeEventListener('drop', this.#boundDropHandler);
+      this.#boundDropHandler = null;
+    }
+    if (this.#boundDragoverHandler !== null) {
+      this.removeEventListener('dragover', this.#boundDragoverHandler);
+      this.#boundDragoverHandler = null;
+    }
+  }
+
+  /**
+   * Mount the screen-reader live region used by
+   * `M.options.announceMovement`. Ports the observable-DOM half of
+   * `../MapML.js/src/mapml/handlers/AnnounceMovement.js` \u2014 the
+   * actual per-moveend announcement logic lives in
+   * {@link #announceMovement}, driven from {@link #onMoveEnd}.
+   *
+   * The `<output>` is appended to the viewer's shadow root as its
+   * first `<output>` child so `shadowRoot.querySelector('output')`
+   * returns this one (matching the upstream test selector); it sits
+   * ahead of `MapmlScaleControl`'s own hidden output which lives
+   * inside the MapLibre container. `role="status"` +
+   * `aria-live="polite"` + `aria-atomic="true"` mirror the ARIA
+   * shape MapML.js declares in `mapml.css` for
+   * `.mapml-screen-reader-output`.
+   */
+  #installAnnounceMovement(): void {
+    if (this.#announceMovementOutput !== null) return;
+    const output = document.createElement('output');
+    output.className = 'mapml-screen-reader-output';
+    output.setAttribute('role', 'status');
+    output.setAttribute('aria-live', 'polite');
+    output.setAttribute('aria-atomic', 'true');
+    // Prepend so this `<output>` sits ahead of the scale control's
+    // own `<output>` (which lives inside `#container`), keeping
+    // `shadowRoot.querySelector('output')` pointing at this one.
+    this.shadowRoot!.insertBefore(output, this.shadowRoot!.firstChild);
+    this.#announceMovementOutput = output;
+  }
+
+  #uninstallAnnounceMovement(): void {
+    this.#announceMovementOutput?.remove();
+    this.#announceMovementOutput = null;
+  }
+
+  /**
+   * Compute the aggregate `<map-layer>` PCRS extent \u2014 union of
+   * every registered layer's `extent.topLeft/bottomRight.pcrs`. Used
+   * by {@link #announceMovement} to detect out-of-bounds moves so
+   * they can be bounced back to the last in-bounds view.
+   *
+   * Returns `null` when no layer has a computable extent yet
+   * (`viewer.extent` before any layer registers, or an empty viewer).
+   * Ports the fold done by MapML.js's `AnnounceMovement.totalBounds`.
+   */
+  #totalLayerPcrsBounds(): PcrsBounds | null {
+    let acc: PcrsBounds | null = null;
+    for (const layer of this.#layers) {
+      const ext = layer.extent;
+      if (ext === null) continue;
+      const bounds: PcrsBounds = {
+        min: [ext.topLeft.pcrs.horizontal, ext.bottomRight.pcrs.vertical],
+        max: [ext.bottomRight.pcrs.horizontal, ext.topLeft.pcrs.vertical]
+      };
+      if (acc === null) {
+        acc = bounds;
+      } else {
+        acc = {
+          min: [Math.min(acc.min[0], bounds.min[0]), Math.min(acc.min[1], bounds.min[1])],
+          max: [Math.max(acc.max[0], bounds.max[0]), Math.max(acc.max[1], bounds.max[1])]
+        };
+      }
+    }
+    return acc;
+  }
+
+  /**
+   * Compute the current map view's PCRS bounds. Mirrors the bounds
+   * math in {@link MapmlViewer.extent}'s getter but returns just the
+   * `PcrsBounds` needed for overlap testing.
+   */
+  #currentViewPcrsBounds(): PcrsBounds | null {
+    const map = this.#renderer.map;
+    if (!map) return null;
+    const b = map.getBounds();
+    const west = Math.max(-180, Math.min(180, b.getWest()));
+    const east = Math.max(-180, Math.min(180, b.getEast()));
+    const south = Math.max(-90, Math.min(90, b.getSouth()));
+    const north = Math.max(-90, Math.min(90, b.getNorth()));
+    return gcrsCornersToPcrsBounds([west, south], [east, north]);
+  }
+
+  /**
+   * Update the screen-reader live region after a moveend. Called from
+   * {@link #onMoveEnd} whenever `M.options.announceMovement` is on.
+   *
+   * Behaviour (parity with MapML.js's `AnnounceMovement.announceBounds`):
+   *   - If the new view falls outside the aggregate layer bounds
+   *     *or* the current zoom is below the layer minimum, bounce the
+   *     map back to the previous history entry (`back()` + tail-pop)
+   *     and announce the direction based on how the popped entry
+   *     compared to the restored one (`amWestBound` / `amEastBound` /
+   *     `amNorthBound` / `amSouthBound` / `amZoomedOut`).
+   *   - Otherwise announce `"{amZoom} N"`. When zoom just entered
+   *     the min or max zoom level (relative to the previous history
+   *     entry), prefix with `amMinZoom` / `amMaxZoom` so the user
+   *     hears "At minimum zoom level, zoom out disabled zoom level 0".
+   *
+   * `isDuplicate` distinguishes the clamped-to-min-zoom no-op case
+   * (moveend fired but no entry pushed) from a real move. Duplicates
+   * skip the bounce-back path but still re-announce the current zoom
+   * with the min / max prefix if applicable.
+   */
+  #announceMovement(isDuplicate: boolean): void {
+    const output = this.#announceMovementOutput;
+    if (!output) return;
+    const map = this.#renderer.map;
+    if (!map) return;
+    const locale = this.locale;
+    const currentZoom = map.getZoom();
+    const layerBounds = this.#totalLayerPcrsBounds();
+    const viewBounds = this.#currentViewPcrsBounds();
+    const minZoom = map.getMinZoom();
+    const maxZoom = map.getMaxZoom();
+
+    // Out-of-bounds check: view must overlap layer bounds, and zoom
+    // must sit within the map's declared min / max. Skipped when
+    // there's no layer yet (fresh viewer with no `<map-layer>`) —
+    // matches MapML.js which only bounces when `totalLayerBounds`
+    // has been populated.
+    let visible = true;
+    if (layerBounds !== null && viewBounds !== null) {
+      visible =
+        currentZoom >= minZoom &&
+        currentZoom <= maxZoom &&
+        pcrsBoundsOverlap(viewBounds, layerBounds);
+    }
+
+    if (!visible && !isDuplicate) {
+      // Bounce back. Grab the entry we're about to leave (the
+      // out-of-bounds one at head) and the one we're returning to
+      // (its immediate predecessor). Announce the direction based on
+      // how they differ, then `back()` + trim the tail so forward()
+      // can't take us back to the invalid view.
+      const outOfBoundsPos = this.#history[this.#historyIndex];
+      const inBoundsPos = this.#history[this.#historyIndex - 1];
+      if (outOfBoundsPos !== undefined && inBoundsPos !== undefined) {
+        this.back();
+        // `back()` decremented historyIndex; strip the invalid tail.
+        this.#history.length = this.#historyIndex + 1;
+        // Direction message. Zoom difference wins over pan
+        // difference (matches MapML.js's ordering).
+        if (outOfBoundsPos.zoom !== inBoundsPos.zoom) {
+          output.textContent = locale.amZoomedOut;
+        } else if (outOfBoundsPos.center[0] > inBoundsPos.center[0]) {
+          output.textContent = locale.amEastBound;
+        } else if (outOfBoundsPos.center[0] < inBoundsPos.center[0]) {
+          output.textContent = locale.amWestBound;
+        } else if (outOfBoundsPos.center[1] > inBoundsPos.center[1]) {
+          output.textContent = locale.amNorthBound;
+        } else if (outOfBoundsPos.center[1] < inBoundsPos.center[1]) {
+          output.textContent = locale.amSouthBound;
+        } else {
+          // Same center and zoom — shouldn't happen given the
+          // out-of-bounds check above, but fall back to a plain
+          // zoom-level announcement.
+          output.textContent = `${locale.amZoom} ${currentZoom}`;
+        }
+        return;
+      }
+    }
+
+    // In-bounds announcement. Prefix with amMinZoom / amMaxZoom when
+    // this move just entered min / max (i.e. the previous history
+    // entry was at a different zoom). Matches MapML.js — its check
+    // is `mapZoom !== prevZoom`, so a repeated Minus at min zoom
+    // announces plain "zoom level 0" the second time, not the
+    // boundary message. `isDuplicate` implies same zoom as previous,
+    // so the boundary prefix drops off automatically.
+    const prev = this.#history[this.#historyIndex - 1];
+    const prevZoom = prev !== undefined ? prev.zoom : currentZoom;
+    const standard = `${locale.amZoom} ${currentZoom}`;
+    if (currentZoom === maxZoom && currentZoom !== prevZoom) {
+      output.textContent = `${locale.amMaxZoom} ${standard}`;
+    } else if (currentZoom === minZoom && currentZoom !== prevZoom) {
+      output.textContent = `${locale.amMinZoom} ${standard}`;
+    } else {
+      output.textContent = standard;
+    }
   }
 
   /**

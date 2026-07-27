@@ -331,6 +331,22 @@ button.mapml-button:disabled,
   width: 1px;
 }
 
+/* Visually-hidden ARIA live region used by the announceMovement
+ * feature (M.options.announceMovement) to spell out zoom / pan /
+ * bounds events. Same rules as MapML.js's .mapml-screen-reader-output
+ * in mapml.css. Mounted directly under the viewer's shadow root
+ * ahead of the container so shadowRoot.querySelector('output')
+ * finds this one before the scale-control output. */
+.mapml-screen-reader-output {
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
 /* Scale control: keyboard focus ring. MapLibre's control CSS doesn't
  * paint a visible focus indicator; matches the pattern used by the
  * mapml-button rule above. */

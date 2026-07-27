@@ -168,6 +168,7 @@ test.describe('locale — invariants and M globals', () => {
 
     expect(shape.keys).toEqual(
       [
+        'announceMovement',
         'defaultExtCoor',
         'defaultLocCoor',
         'locale',

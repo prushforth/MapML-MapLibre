@@ -142,6 +142,19 @@ export interface Locale {
    * `locale.kbdFocusControls`.
    */
   kbdFocusControls: string;
+  // AnnounceMovement — screen-reader movement announcements (opt-in
+  // via `M.options.announceMovement`). Ported from MapML.js's
+  // `AnnounceMovement` handler + the `am*` block in
+  // `src/mapml/_locales/*/messages.json`.
+  amZoom: string;
+  amMaxZoom: string;
+  amMinZoom: string;
+  amZoomedOut: string;
+  amDraggedOut: string;
+  amEastBound: string;
+  amWestBound: string;
+  amNorthBound: string;
+  amSouthBound: string;
 }
 
 /**
@@ -193,7 +206,16 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'kbdFocusMap',
   'kbdPrevFeature',
   'kbdNextFeature',
-  'kbdFocusControls'
+  'kbdFocusControls',
+  'amZoom',
+  'amMaxZoom',
+  'amMinZoom',
+  'amZoomedOut',
+  'amDraggedOut',
+  'amEastBound',
+  'amWestBound',
+  'amNorthBound',
+  'amSouthBound'
 ];
 
 /**
@@ -289,6 +311,25 @@ export interface MOptions {
    * `'tile'`, `'map'`.
    */
   defaultLocCoor: string;
+  /**
+   * Screen-reader movement announcements opt-in. Mirrors MapML.js's
+   * `M.options.announceMovement` (`src/mapml/DefaultMapOptions.js`).
+   *
+   * When `true`, each `<mapml-viewer>` mounts a live `<output>`
+   * element in its shadow root and updates it on every `moveend` with
+   * the current zoom level or a bounds/zoom guard message (e.g.
+   * "At minimum zoom level, zoom out disabled zoom level 0",
+   * "Reached west bound, panning west disabled"). Out-of-bounds
+   * pans and zooms are also bounced back to the previous history
+   * entry, matching MapML.js's `AnnounceMovement` handler.
+   *
+   * Read once per viewer at `connectedCallback` time (matches
+   * MapML.js, which enables/disables the handler per viewer on
+   * construction). Authors typically enable it via a
+   * `<map-options>{"announceMovement": true}</map-options>` element
+   * in `<head>` before the MapML script tag.
+   */
+  announceMovement: boolean;
 }
 
 /** Deep-copy so `M.options.locale` is mutable independent of the frozen bundles. */
@@ -354,7 +395,13 @@ export const M: MSingleton = {
     // read the live value from `M.options` at click time so pages that
     // mutate these before opening the menu see the effect immediately.
     defaultExtCoor: 'pcrs',
-    defaultLocCoor: 'gcrs'
+    defaultLocCoor: 'gcrs',
+    // MapML.js parity: `src/mapml/DefaultMapOptions.js#announceMovement`.
+    // Off by default; authors opt in via `<map-options>` in `<head>`
+    // (parsed by `applyMapOptionsOverride` at module load) or by
+    // writing `M.options.announceMovement = true` before mounting a
+    // `<mapml-viewer>`.
+    announceMovement: false
   }
 };
 
