@@ -1373,7 +1373,7 @@ ${featureFocusCss}`;
     this.#historyIndex = 0;
     this.#traversalCall = 1;
     this.#dispatchHistoryChanged();
-    map.jumpTo({ center: initial.center, zoom: initial.zoom });
+    this.#applyHistoryEntry(initial);
     map.getCanvas().focus();
   }
 
@@ -1386,7 +1386,7 @@ ${featureFocusCss}`;
     const prev = this.#history[this.#historyIndex]!;
     this.#traversalCall = 1;
     this.#dispatchHistoryChanged();
-    map.jumpTo({ center: prev.center, zoom: prev.zoom });
+    this.#applyHistoryEntry(prev);
   }
 
   /** Move one step forward through the history ring, if possible. */
@@ -1398,7 +1398,27 @@ ${featureFocusCss}`;
     const next = this.#history[this.#historyIndex]!;
     this.#traversalCall = 1;
     this.#dispatchHistoryChanged();
-    map.jumpTo({ center: next.center, zoom: next.zoom });
+    this.#applyHistoryEntry(next);
+  }
+
+  /**
+   * Apply a snapshotted {@link HistoryEntry} to the map — the single
+   * restore path used by {@link reload}, {@link back}, and
+   * {@link forward}.
+   *
+   * When the entry grows new fields (e.g. `bearing` / `pitch` once
+   * MapLibre's rotation and tilt are wired up, or a future `view`
+   * mode) this is the one place to teach them; the three history
+   * commands then pick up the extra state automatically.
+   *
+   * Note: `projection` is captured on the entry but *not* re-applied
+   * here — live projection switching isn't supported in v1
+   * (see {@link attributeChangedCallback}'s `projection` branch).
+   */
+  #applyHistoryEntry(entry: HistoryEntry): void {
+    const map = this.#renderer.map;
+    if (!map) return;
+    map.jumpTo({ center: entry.center, zoom: entry.zoom });
   }
 
   /**
