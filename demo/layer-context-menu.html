@@ -52,6 +52,46 @@
           <map-input name="z" type="zoom" min="0" max="19"></map-input>
           <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
           <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <!--
+            Declare the same UK bbox on this extent as on the layer
+            meta so the layer's `.extent` union stays whole-UK when
+            the sibling London extent (below) contributes its own
+            tighter bounds. Without this, the layer's zoom-to would
+            narrow to the only bounds-declaring child (London).
+          -->
+          <map-input name="lon" type="location" axis="longitude" units="gcrs" min="-11" max="3"></map-input>
+          <map-input name="lat" type="location" axis="latitude" units="gcrs" min="49" max="61"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+        <!--
+          Second extent under the same UK layer, declaring its OWN
+          bounds via `<map-input axis="longitude"|"latitude">` min/max
+          that are TIGHTER than the parent layer's `<map-meta
+          name="extent">` (roughly the London area, ~5° square). This
+          proves per-extent Zoom-To fidelity: `MapExtent.zoomTo()`
+          reads `pcrsBounds` from these inputs (via
+          `inputsToPcrsBounds` in `src/core/inputBounds.ts`) and
+          fits the London bbox — visibly tighter than the whole-UK
+          fit produced by right-clicking the layer itself.
+        -->
+        <map-extent data-testid="ext-uk-london" units="OSMTILE" checked label="London">
+          <!--
+            Own `<map-meta name="zoom">` overrides the parent layer's
+            2..6 range so the natural fit of the ~5° London bbox
+            can materialise (~zoom 7 at typical viewports). Without
+            this the `<map-extent>.zoomRange` fallback picks up the
+            parent layer's meta and clamps back to 6.
+          -->
+          <map-meta name="zoom" content="min=2,max=12"></map-meta>
+          <map-input name="z" type="zoom" min="2" max="12"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-input name="lon" type="location" axis="longitude" units="gcrs" min="-5" max="0"></map-input>
+          <map-input name="lat" type="location" axis="latitude" units="gcrs" min="50" max="55"></map-input>
           <map-link
             rel="tile"
             tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"

@@ -116,6 +116,66 @@ test.describe('layer context menu', () => {
     expect(clip.endsWith('</map-layer>')).toBe(true);
   });
 
+  test('L shortcut on a <map-layer src="\u2026"> copies the minimal outer HTML (no shadow children)', async ({
+    page
+  }) => {
+    // Ports MapML.js's "Copy layer with relative src attribute" leg of
+    // core/layerContextMenu.test.js. With the Slice B remote-content
+    // path, `<map-layer src="\u2026">` grafts `<map-head>`/`<map-body>`
+    // children into the shadow root \u2014 which is deliberately excluded
+    // from `outerHTML` \u2014 so Copy Layer yields just the host tag with
+    // its authoring attributes, matching upstream's
+    // `<map-layer src="\u2026" label="\u2026"></map-layer>` result.
+    await page.goto('/demo/remote-layer.html');
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    // Wait for the remote fetch + graft to complete so the layer name
+    // shows the `<map-title>`-derived label ("Remote OSM tiles (demo)")
+    // and the fieldset is right-clickable.
+    await page.evaluate(async () => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        whenReady(): Promise<void>;
+      };
+      await v.whenReady();
+      const layer = document.querySelector(
+        '[data-testid="remote-osm"]'
+      ) as HTMLElement & { shadowRoot: ShadowRoot };
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline) {
+        if (layer.shadowRoot.querySelector('map-extent')) return;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error('Remote layer never grafted a <map-extent>');
+    });
+
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('.mapml-layer-control').hover();
+    await viewer
+      .locator('.mapml-layer-item-name', { hasText: 'Remote OSM tiles (demo)' })
+      .click({ button: 'right' });
+    await expect(viewer.locator(LAYER_MENU)).toBeVisible();
+
+    await page.keyboard.press('l');
+    await expect(viewer.locator(LAYER_MENU)).toBeHidden();
+
+    const clip = await readClipboard(page);
+    expect(clip.startsWith('<map-layer ')).toBe(true);
+    expect(clip).toContain('src="./data/remote-osmtile.mapml"');
+    // The `label` attribute is authored (deliberately different from
+    // the remote `<map-title>` \u2014 label-precedence is covered by
+    // remote-layer.spec.ts Rm.3) so it must appear verbatim in the
+    // copy output.
+    expect(clip).toContain(
+      'label="This is the label attribute (should be hidden by map-title)"'
+    );
+    // Shadow root grafted children are NOT part of `outerHTML`, so the
+    // serialised layer tag has no `<map-extent>` / `<map-link>` /
+    // `<map-meta>` descendants \u2014 just the host tag pair.
+    expect(clip).not.toContain('<map-extent');
+    expect(clip).not.toContain('<map-link');
+    expect(clip).not.toContain('<map-meta');
+    expect(clip.endsWith('</map-layer>')).toBe(true);
+  });
+
   test('right-click on a <map-extent> fieldset shows the extent menu (precedence over layer menu)', async ({ page }) => {
     await gotoFixture(page);
     const viewer = page.locator('mapml-viewer');
@@ -135,7 +195,7 @@ test.describe('layer context menu', () => {
     await expect(viewer.locator(EXTENT_ITEM('copy-extent'))).toContainText('Copy Sub-layer');
   });
 
-  test('extent menu Z zooms to the owning layer\u2019s extent (fallback until per-extent inference lands)', async ({ page }) => {
+  test('extent menu Z falls back to the owning layer\u2019s <map-meta name="extent"> when the extent\u2019s own <map-input>s are unbounded', async ({ page }) => {
     await gotoFixture(page);
     const viewer = page.locator('mapml-viewer');
 
@@ -154,6 +214,65 @@ test.describe('layer context menu', () => {
     );
     expect(zoom).toBeGreaterThan(2);
     expect(zoom).toBeLessThanOrEqual(6);
+  });
+
+  test('extent menu Z zooms to the extent\u2019s own <map-input>-declared bounds (tighter than the parent layer\u2019s meta)', async ({
+    page
+  }) => {
+    // Ports the "Map zooms to extent layer" leg of upstream
+    // core/layerContextMenu.test.js. Upstream authors a tight
+    // CBMTILE tilematrix sub-extent (row 14..21, col 14..19 at zoom 3)
+    // that carves out a specific tile block inside the parent
+    // layer's whole-world declared extent. We do the OSMTILE
+    // equivalent with a `<map-input axis="longitude"|"latitude">`
+    // pair on the London extent so `MapExtent.pcrsBounds` reports the
+    // ~5\u00b0 London bbox via
+    // [`inputsToPcrsBounds`](../src/core/inputBounds.ts) rather than
+    // falling through to the parent UK layer's `<map-meta name="extent">`.
+    // The result is a visibly tighter fit than the sibling extent
+    // menu Z test above (which exercises the same fallback the AU
+    // extent triggers today).
+    await gotoFixture(page);
+    const viewer = page.locator('mapml-viewer');
+
+    // Baseline: Z on the UK layer fits the whole-UK bbox and lands at
+    // some layer-level zoom.
+    await viewer.locator('.mapml-layer-item-name', { hasText: 'UK' }).click({ button: 'right' });
+    await expect(viewer.locator(LAYER_MENU)).toBeVisible();
+    await page.keyboard.press('z');
+    await expect(viewer.locator(LAYER_MENU)).toBeHidden();
+    const layerZoom = await viewer.evaluate(
+      (el) => (el as unknown as { renderer: { map: { getZoom(): number } } }).renderer.map.getZoom()
+    );
+
+    // Now Z on the tighter London extent under the same layer.
+    const ukFieldset = viewer.locator('fieldset.mapml-layer-item', { hasText: 'UK' });
+    await ukFieldset
+      .locator(':scope > .mapml-layer-item-properties .mapml-layer-item-settings-control')
+      .click();
+    await ukFieldset.locator('.mapml-extent-item-name', { hasText: 'London' }).click({ button: 'right' });
+    await expect(viewer.locator(EXTENT_MENU)).toBeVisible();
+    await page.keyboard.press('z');
+    await expect(viewer.locator(EXTENT_MENU)).toBeHidden();
+
+    const after = await viewer.evaluate((el) => {
+      const map = (el as unknown as {
+        renderer: { map: { getZoom(): number; getCenter(): { lng: number; lat: number } } };
+      }).renderer.map;
+      return { zoom: map.getZoom(), center: map.getCenter() };
+    });
+    // Tighter bbox \u2192 tighter fit \u2192 strictly higher zoom than the
+    // layer-level fit. The London extent declares zoom.maxZoom=12 (vs
+    // the UK layer's meta max=6) so the natural fit for the ~5\u00b0
+    // London bbox can materialise above the layer's ceiling \u2014
+    // otherwise both fits would clamp at the UK layer's max=6.
+    expect(after.zoom).toBeGreaterThan(layerZoom);
+    expect(after.zoom).toBeLessThanOrEqual(12);
+    // London bbox center is (-2.5, 52.5).
+    expect(after.center.lng).toBeGreaterThan(-5);
+    expect(after.center.lng).toBeLessThan(0);
+    expect(after.center.lat).toBeGreaterThan(50);
+    expect(after.center.lat).toBeLessThan(55);
   });
 
   test('extent menu L copies the extent\u2019s outerHTML to the clipboard', async ({ page }) => {
