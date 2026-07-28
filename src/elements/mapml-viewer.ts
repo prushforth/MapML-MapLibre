@@ -444,6 +444,18 @@ ${featureFocusCss}`;
 
   attributeChangedCallback(name: string, _oldValue: string | null, newValue: string | null): void {
     if (!this.#connected) return;
+    if (name === 'lat' || name === 'lon' || name === 'zoom') {
+      // Ignore mutations. These attributes are STATE REFLECTION, not
+      // configuration: the renderer is the source of truth, {@link
+      // #updateViewAttrs} writes them back on every `moveend`, and the
+      // author-facing API for driving the view is {@link zoomTo} (and,
+      // later, `viewer.view` / `setView()`). Author `setAttribute` calls
+      // silently no-op. Matches MapML.js, whose `attributeChangedCallback`
+      // has no case for these (silent fall-through), so
+      // `viewer.setAttribute('zoom', '5')` also doesn't move the map
+      // there.
+      return;
+    }
     if (name === 'controls') {
       if (newValue !== null) {
         void this.#installControls();
@@ -574,6 +586,51 @@ ${featureFocusCss}`;
   }
   set height(value: number) {
     this.setAttribute('height', String(value));
+  }
+
+  /**
+   * Latitude of the current map centre, in degrees. Getter returns the
+   * numeric value of the `lat` attribute (0 when absent) — matching
+   * MapML.js's `get lat()`.
+   *
+   * Setter mirrors MapML.js: assigning a falsy value is ignored;
+   * assigning any truthy value writes it verbatim via `setAttribute`.
+   * The moveend reflection ({@link #updateViewAttrs}) also goes through
+   * this setter so all attribute writes share one code path.
+   */
+  get lat(): number {
+    return +(this.getAttribute('lat') ?? 0);
+  }
+  set lat(value: number | string) {
+    if (value) this.setAttribute('lat', String(value));
+  }
+
+  /** Longitude of the current map centre, in degrees. See {@link lat}. */
+  get lon(): number {
+    return +(this.getAttribute('lon') ?? 0);
+  }
+  set lon(value: number | string) {
+    if (value) this.setAttribute('lon', String(value));
+  }
+
+  /**
+   * Current map zoom level. Getter returns the numeric value of the
+   * `zoom` attribute (0 when absent).
+   *
+   * Setter mirrors MapML.js exactly: values that don't `parseInt` to a
+   * non-negative integer in `[0, 25]` are silently dropped. That means
+   * fractional zooms (which MapLibre supports natively) are truncated
+   * to their integer part when reflected — a deliberate choice, since
+   * the MapML `zoom` axis is integer-only.
+   */
+  get zoom(): number {
+    return +(this.getAttribute('zoom') ?? 0);
+  }
+  set zoom(value: number | string) {
+    const parsed = parseInt(String(value), 10);
+    if (!isNaN(parsed) && parsed >= 0 && parsed <= 25) {
+      this.setAttribute('zoom', String(parsed));
+    }
   }
 
   /** Pan + zoom to the given geographic location and zoom level. */
@@ -1434,7 +1491,37 @@ ${featureFocusCss}`;
     return { center: [c.lng, c.lat], zoom: map.getZoom(), projection };
   }
 
+  /**
+   * Reflect the map's current centre / zoom back onto the `lat` / `lon`
+   * / `zoom` attributes. Ports MapML.js's `_updateMapCenter`, called
+   * from its `moveend` handler.
+   *
+   * Safe to write these attributes freely: {@link attributeChangedCallback}
+   * short-circuits `lat` / `lon` / `zoom` mutations (they're state
+   * reflection, not configuration), so no re-entrance is possible.
+   *
+   * Writes go through the property setters, so MapML.js's parsing /
+   * validation semantics apply — notably, fractional MapLibre zooms
+   * are truncated to their integer part by {@link zoom}'s setter.
+   */
+  #updateViewAttrs(): void {
+    const map = this.#renderer.map;
+    if (map === undefined) return;
+    const c = map.getCenter();
+    this.lat = c.lat;
+    this.lon = c.lng;
+    this.zoom = map.getZoom();
+  }
+
   #onMoveEnd = (): void => {
+    // Reflect the new centre / zoom back to `lat` / `lon` / `zoom`
+    // attributes on every moveend — even on traversal (back /
+    // forward / reload) calls, so scripts reading the attributes
+    // after a programmatic view change see the new values. Matches
+    // MapML.js's `_setUpEvents` order: `_updateMapCenter()` first,
+    // `_addToHistory()` second — the traversal-skip only applies
+    // to history.
+    this.#updateViewAttrs();
     if (this.#traversalCall > 0) {
       this.#traversalCall--;
       return;

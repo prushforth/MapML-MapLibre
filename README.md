@@ -12,7 +12,7 @@ porting plan and architectural decisions.
 
 ## Status
 
-**Scaffold only.** No functionality is implemented yet.
+WIP
 
 ## Develop
 
