@@ -26,6 +26,7 @@ import { ReloadButton } from '../controls/ReloadButton';
 import { reloadButtonCss } from '../controls/reloadButton.css';
 import { ContextMenu } from '../controls/ContextMenu';
 import { contextMenuCss } from '../controls/contextMenu.css';
+import { iconOverridesCss } from '../controls/iconOverrides.css';
 import { pasteToViewer } from '../controls/contextMenuCopyPaste';
 import { LayerContextMenu } from '../controls/LayerContextMenu';
 import { ControlsTokenList, CONTROLSLIST_TOKENS } from '../core/controlsList';
@@ -306,6 +307,7 @@ export class MapmlViewer extends HTMLElement {
 ${layerControlCss}
 ${reloadButtonCss}
 ${contextMenuCss}
+${iconOverridesCss}
 ${crosshairCss}
 ${featurePopupCss}
 ${featureFocusCss}`;
