@@ -285,6 +285,59 @@ test.describe('controls', () => {
     await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib')).toBeVisible();
     await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-geolocate')).toHaveCount(0);
   });
+
+  test('Layer control container gets `hidden` when every <map-layer> is hidden, and unhidden when one comes back', async ({
+    page
+  }) => {
+    // Upstream parity: MapML.js `core/layerAttributes.test.js` "Control
+    // panel hidden when no layers/all layers hidden" +
+    // "Control panel unhidden when at least one layer with no hidden
+    // attribute". Per the MapML spec, `<map-layer hidden>` hides the
+    // layer from the layer control (but rendering follows `checked`
+    // only). Our `LayerControl.#rebuild` sets `hidden` on the container
+    // when there are no non-`hidden` layers and clears it otherwise.
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    const container = viewer.locator('.mapml-layer-control');
+    await expect(container).not.toHaveAttribute('hidden', '');
+
+    // Demo has a single <map-layer>; hiding it empties the visible-layer
+    // set, so the container must pick up `hidden`.
+    await viewer.evaluate(() => {
+      document.querySelector('map-layer')?.setAttribute('hidden', '');
+    });
+    await expect(container).toHaveAttribute('hidden', '');
+
+    // Removing the attribute puts the layer back in the visible set;
+    // the container un-hides itself on the next `notifyLayersChanged`
+    // rebuild.
+    await viewer.evaluate(() => {
+      document.querySelector('map-layer')?.removeAttribute('hidden');
+    });
+    await expect(container).not.toHaveAttribute('hidden', '');
+  });
+
+  test('Author-set `disabled` on a <map-layer> is overwritten by validation', async ({
+    page
+  }) => {
+    // Upstream parity: MapML.js `core/layerAttributes.test.js`
+    // "Setting disabled, attribute reset on update/move". `disabled` on
+    // `<map-layer>` is a read-only reflection of the layer's own tally
+    // (true iff every non-hidden `<map-extent>` child is disabled). The
+    // demo's single OSMTILE layer/extent pair is enabled under the
+    // default OSMTILE viewer, so any author-written `disabled` snaps
+    // back to unset on the next microtask via
+    // `attributeChangedCallback` → `validateDisabled`.
+    // (See tests/disabled-layers.spec.ts for the extent-level analogue.)
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+    const layer = viewer.locator('map-layer').first();
+
+    await layer.evaluate((l) => l.setAttribute('disabled', ''));
+    await expect(layer).not.toHaveAttribute('disabled', '');
+  });
 });
 
 test.describe('history + reload', () => {
