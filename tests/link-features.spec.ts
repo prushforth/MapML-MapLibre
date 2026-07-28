@@ -564,3 +564,169 @@ test.describe('<map-link rel="features">', () => {
     );
   });
 });
+
+test.describe('<map-link rel="features"> — upstream test parity', () => {
+  test('remote-mode graft filters out <map-extent> from the fetched fragment (recursion guard, MapML.js templatedFeaturesOrTilesLayer parity)', async ({
+    page
+  }) => {
+    // Upstream regression: a MapML fragment served by a `rel="features"`
+    // host might include `<map-extent>` alongside features (e.g. the
+    // author copy-pasted a full doc). Grafting the extent into the
+    // link's shadow root would recursively install its own templated
+    // layer + fire further fetches, an infinite recursion the upstream
+    // `TemplatedFeaturesOrTilesLayer._onMoveEnd` selector explicitly
+    // guards against.
+    //
+    // Our source query in `MapLink.#fetchFeaturesForView` follows
+    // MapML.js verbatim: it picks up `map-head > map-link`,
+    // `map-body > map-link`, `map-head > map-meta`, `map-body > map-meta`,
+    // `map-head > map-style`, `map-body > map-style`, `map-tile`, and
+    // `map-feature` — but NOT `map-extent`. This test pins that the
+    // link's shadow root ends up without any grafted `<map-extent>`.
+    await page.route('**/features.example.test/**', (route: Route) => {
+      route.fulfill({
+        status: 200,
+        contentType: 'text/mapml',
+        body: `<?xml version="1.0" encoding="UTF-8"?>
+<mapml- xmlns="http://www.w3.org/1999/xhtml">
+  <map-head>
+    <map-title>Fragment with a stray extent</map-title>
+  </map-head>
+  <map-body>
+    <map-extent units="OSMTILE" checked="checked">
+      <map-input name="z" type="zoom" min="0" max="18"></map-input>
+      <map-link rel="tile" tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"></map-link>
+    </map-extent>
+    <map-feature id="graft-a">
+      <map-featurecaption>A</map-featurecaption>
+      <map-geometry cs="gcrs">
+        <map-point><map-coordinates>-75 45</map-coordinates></map-point>
+      </map-geometry>
+    </map-feature>
+    <map-feature id="graft-b">
+      <map-featurecaption>B</map-featurecaption>
+      <map-geometry cs="gcrs">
+        <map-point><map-coordinates>-74 44</map-coordinates></map-point>
+      </map-geometry>
+    </map-feature>
+    <map-feature id="graft-c">
+      <map-featurecaption>C</map-featurecaption>
+      <map-geometry cs="gcrs">
+        <map-point><map-coordinates>-73 43</map-coordinates></map-point>
+      </map-geometry>
+    </map-feature>
+  </map-body>
+</mapml->`
+      });
+    });
+
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+
+    // Wait until the remote graft has landed and produced its three
+    // features on the enclosing layer's aggregated source.
+    await page.waitForFunction(() => {
+      const link = document
+        .querySelector('[data-testid="lyr-remote"]')!
+        .querySelector('map-link[rel="features"]') as Element & {
+        shadowRoot: ShadowRoot | null;
+      };
+      const featCount =
+        link.shadowRoot?.querySelectorAll('map-feature').length ?? 0;
+      return featCount === 3;
+    });
+
+    const state = await page.evaluate(() => {
+      const link = document
+        .querySelector('[data-testid="lyr-remote"]')!
+        .querySelector('map-link[rel="features"]') as Element & {
+        shadowRoot: ShadowRoot | null;
+      };
+      const root = link.shadowRoot!;
+      return {
+        featureCount: root.querySelectorAll('map-feature').length,
+        extentCount: root.querySelectorAll('map-extent').length,
+        directFeatureIds: [...root.querySelectorAll('map-feature')]
+          .map((f) => f.id)
+          .sort()
+      };
+    });
+
+    // Features grafted; extent NOT grafted (the recursion guard).
+    expect(state.featureCount).toBe(3);
+    expect(state.extentCount).toBe(0);
+    expect(state.directFeatureIds).toEqual(['graft-a', 'graft-b', 'graft-c']);
+  });
+
+  test('remote-mode refetch reuses the same MapLibre feature source across zoom / pan (renderer cleanup fidelity, MapML.js templatedFeaturesCleanup parity)', async ({
+    page
+  }) => {
+    // Upstream test asserts "one templated-layer SVG at a time" after
+    // a zoom sequence — i.e. the renderer replaces the previous
+    // draw instead of stacking. Our port aggregates features per
+    // `<map-layer>` into a single MapLibre GeoJSON source, so the
+    // corresponding invariant is: across arbitrarily many moveend-
+    // driven refetches, the count + identity of `map-features-N`
+    // composite source ids on the map style is stable. If the code
+    // path ever regressed to `addSource(new-id, …)` per fetch, the
+    // set would grow.
+    await stubRemoteHost(page);
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+
+    // Fixture has two layers (remote + inline) → exactly two
+    // composite feature source ids once both have painted.
+    await page.waitForFunction(
+      () => {
+        const v = document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { getStyle(): { layers: Array<{ id: string }> } } };
+        };
+        const composites = new Set<string>();
+        for (const l of v.renderer.map.getStyle().layers) {
+          const m = /^(map-features-\d+):(fill|line|circle)$/.exec(l.id);
+          if (m) composites.add(m[1]!);
+        }
+        return composites.size === 2;
+      },
+      undefined,
+      { timeout: 10000 }
+    );
+
+    const initialIds = await featureSourceIds(page);
+    expect(initialIds).toHaveLength(2);
+
+    // Drive three moveend cycles: zoom in, pan east, zoom out. Each
+    // should trigger a fresh fetch on the remote link + a fresh
+    // aggregated-source rebuild on each layer.
+    for (const step of [
+      { center: [-74, 45] as [number, number], zoom: 5 },
+      { center: [-72, 44] as [number, number], zoom: 5 },
+      { center: [-75, 45] as [number, number], zoom: 4 }
+    ]) {
+      await page.evaluate((s) => {
+        const v = document.querySelector('mapml-viewer') as unknown as {
+          renderer: {
+            map: {
+              jumpTo(o: { center: [number, number]; zoom: number }): void;
+              once(e: string, cb: () => void): void;
+            };
+          };
+        };
+        v.renderer.map.jumpTo({ center: s.center, zoom: s.zoom });
+      }, step);
+      // Give the remote fetch + graft + rebuild a chance to settle.
+      await page.evaluate(async () => {
+        const v = document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { once(e: string, cb: () => void): void } };
+        };
+        await new Promise<void>((resolve) =>
+          v.renderer.map.once('idle', resolve)
+        );
+      });
+    }
+
+    // Source-id set unchanged: no growth, same identities.
+    const finalIds = await featureSourceIds(page);
+    expect(finalIds).toEqual(initialIds);
+  });
+});

@@ -361,4 +361,78 @@ test.describe('<map-select>', () => {
     // Settings drawer stayed open.
     expect(state.drawerHidden).toBe(false);
   });
+
+  test('<map-option label + value> attributes reflect onto the transcribed <option> elements (MapML.js templatedFeaturesFilter parity)', async ({
+    page
+  }) => {
+    // Upstream `templatedFeaturesFilter.test.js` asserts that
+    // `<map-option label="…" value="…">` produce `<option>` elements
+    // in the layer control whose `.label` and `.value` DOM properties
+    // mirror the source attributes verbatim. Our transcribe path in
+    // `MapSelect.#transcribe` copies every attribute of `<map-option>`
+    // onto its `<option>` counterpart, so this pins the contract
+    // across attribute name changes. Also pins that the option order
+    // is preserved and that `selected` continues to reflect on the
+    // first option (fixture marks "All cuisines" as `selected`).
+    await stubHost(page);
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+
+    // Reveal the settings drawer so the `<select>` is in the DOM.
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('.mapml-layer-control').hover();
+    await viewer.locator('button[title="Layer Settings"]').click();
+    await viewer.locator('button[title="Sub-layer Settings"]').click();
+
+    const options = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as HTMLElement & {
+        shadowRoot: ShadowRoot | null;
+      };
+      const sel = v.shadowRoot!.querySelector<HTMLSelectElement>(
+        'select[name="cuisine"]'
+      )!;
+      return [...sel.options].map((o) => ({
+        label: o.label,
+        value: o.value,
+        text: o.textContent ?? '',
+        selected: o.selected,
+        // Also check the raw attributes to prove transcription
+        // reflects them (not just the derived DOM properties).
+        labelAttr: o.getAttribute('label'),
+        valueAttr: o.getAttribute('value')
+      }));
+    });
+
+    expect(options).toHaveLength(3);
+
+    // Fixture: <map-option selected label="All cuisines" value="all">
+    expect(options[0]).toEqual({
+      label: 'All cuisines',
+      value: 'all',
+      text: 'All cuisines',
+      selected: true,
+      labelAttr: 'All cuisines',
+      valueAttr: 'all'
+    });
+
+    // <map-option label="Italian" value="italian">
+    expect(options[1]).toEqual({
+      label: 'Italian',
+      value: 'italian',
+      text: 'Italian',
+      selected: false,
+      labelAttr: 'Italian',
+      valueAttr: 'italian'
+    });
+
+    // <map-option label="Mexican" value="mexican">
+    expect(options[2]).toEqual({
+      label: 'Mexican',
+      value: 'mexican',
+      text: 'Mexican',
+      selected: false,
+      labelAttr: 'Mexican',
+      valueAttr: 'mexican'
+    });
+  });
 });
