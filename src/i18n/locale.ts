@@ -83,6 +83,13 @@ export interface Locale {
   lmRemoveLayer: string;
   lmExtentSettings: string;
   lmRemoveExtent: string;
+  /**
+   * Summary label for the `<details class="mapml-layer-item-style">`
+   * radio group emitted per `<map-layer>` that advertises two or
+   * more `rel="style"` links. Mirrors MapML.js's `locale.lmStyle`
+   * (used by `layer.js#getAlternateStyles`).
+   */
+  lmStyle: string;
   lcOpacity: string;
   // Default display labels
   dfLayer: string;
@@ -195,6 +202,7 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'lmRemoveLayer',
   'lmExtentSettings',
   'lmRemoveExtent',
+  'lmStyle',
   'lcOpacity',
   'dfLayer',
   'dfExtent',

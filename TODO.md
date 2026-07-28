@@ -6,6 +6,23 @@ use absolute-ish paths so they can be opened from this repo's workspace.
 For the upstream test-suite mapping (which MapML.js tests are covered,
 deferred, or out of scope) see [tests-migration.md](tests-migration.md).
 
+> **Note on this file.** The "done; gaps below" sections have grown into
+> long implementation summaries that duplicate what the source docblocks
+> (and `tests-migration.md`) already record. If it becomes noisy again,
+> options worth considering:
+>
+> 1. Track remaining work as GitHub issues / a Milestone, and keep
+>    TODO.md as a *pointer* to that board plus the "standing rules"
+>    section only.
+> 2. Move each `done; gaps below` block's implementation notes into the
+>    corresponding source-file docblock (already the primary source of
+>    truth), and shrink TODO.md to just the gap bullets.
+> 3. Split into `TODO.md` (remaining work only, short) + a separate
+>    `docs/behaviours.md` for the cross-implementation-parity inventory
+>    now at the bottom of this file.
+>
+> Left in place for now — flag when either lands.
+
 ## Remote + inline authoring parity — a standing rule
 
 `<map-layer src="…">` is now a supported feature. Every new
@@ -64,11 +81,24 @@ Sources of truth:
   covering both scopes plus a mouse-driven drag over the shadow DOM).
   Reference: `../MapML.js/src/mapml/elementSupport/layers/createLayerControlForLayer.js`
   and `../MapML.js/src/mapml/elementSupport/extents/createLayerControlForExtent.js`.
-- **`<map-link rel="style"|"self style">`** — `getAlternateStyles()` builds
-  a radio-button group inside the settings panel. No `<map-style>` /
-  alternate-style support yet.
-- **`<map-select>`** — each extent's `<map-select>` produces a
-  `<details>` in the settings panel. No `<map-select>` element yet.
+- **`<map-link rel="style"|"self style">`** — *done*. Layers whose
+  content advertises two or more style-relation links now surface a
+  `<details class="mapml-layer-item-style mapml-control-layers">`
+  radio group in the settings panel. Selecting an alternate radio
+  dispatches `changestyle` on the `<map-layer>`, which rewrites `src`
+  and re-fetches. Sources: `MapLink.#applyStyle` +
+  `MapLink.getLayerControlOption()` in
+  [src/elements/map-link.ts](src/elements/map-link.ts); aggregation
+  in `MapLayer.getLayerControlHTML` +
+  `#handleChangeStyle` in [src/elements/map-layer.ts](src/elements/map-layer.ts).
+  Locale key: `lmStyle` (`"Style"`). Fixture:
+  [demo/map-link-style.html](demo/map-link-style.html); tests:
+  [tests/map-link-style.spec.ts](tests/map-link-style.spec.ts).
+- **`<map-select>`** — *done*. Shipped as
+  [src/elements/map-select.ts](src/elements/map-select.ts) with the
+  `<details>`-in-settings-panel rendering, wired to
+  `<map-link rel="features">` via `MapExtent.refreshLinks`. Tests:
+  [tests/map-select.spec.ts](tests/map-select.spec.ts).
 - **Localisation** — done for this control (see the dedicated
   [Localisation](#localisation-mapmljs-parity-done-gaps-below) section
   below for the whole picture).
@@ -454,16 +484,6 @@ on [demo/i18n-options.html](demo/i18n-options.html).
   attribution popover. Not ported yet. When it lands, extend `Locale`
   with `kbdShortcuts`, `kbdMovement`, `kbd*` (all already in the
   vendored `mapml-extension` bundle) and consume them.
-- **Screen-reader announcements** (`amZoom` / `amColumn` / `amRow` /
-  `am{Max,Min}Zoom` / `am{Draggedout,Zoomedout}` /
-  `am{East,West,North,South}Bound`) — MapML.js fires these into an
-  aria-live region on zoom/pan boundary hits. No announcement
-  infrastructure yet.
-- **Feature-related strings** (`popupZoom` / `popupPropName` /
-  `popupPropValue` / `fIndexNoFeatures` / `dfPastedLayer` /
-  `dfFeatureCaption`) — blocked on `<map-feature>` port.
-- **Alternate-style menu label** (`lmStyle`) — blocked on `<map-style>` /
-  `rel="style"|"self style"` port.
 - **Search UI strings** (`btnSearch` / `searchPlaceholder` /
   `btnSearchClose`) — blocked on `SearchButton` port; already accepted
   as a `controlslist` token with a one-shot warning.
@@ -484,14 +504,11 @@ on [demo/i18n-options.html](demo/i18n-options.html).
   only**; MapLibre still owns the initial title (via
   `_getUIString('GeolocateControl.FindMyLocation')`), which we redirect
   through the MapOption. Both paths converge on `btnLocTrackOff`.
-- **`<map-a>`, `<map-select>`** and future new
-  elements each need to consume `viewer.locale` when they land.
-  Nothing in the current model resists that — each new custom element
-  should take a `Locale` in whatever DOM-building entry point it
-  exposes (mirrors `MapLayer.getLayerControlHTML(locale)` /
-  `MapExtent.getLayerControlHTML(locale)`).
-  `<map-caption>` itself has no locale-facing surface today
-  (its `textContent` is author-supplied).
+- **`<map-a>`** — when this element lands, its DOM-building entry
+  point should take a `Locale` in the same style as
+  `MapLayer.getLayerControlHTML(locale)` /
+  `MapExtent.getLayerControlHTML(locale)`. Nothing in the current
+  model resists that.
 - **Locale-change reactivity** — like MapML.js, we read locale once at
   install time. Changing a viewer's `lang` after connect (or mutating
   `M.options.locale` at runtime) doesn't relabel already-mounted DOM.
@@ -611,18 +628,14 @@ Sources of truth:
   work doesn't accidentally add scope creep.
 
 
-## `<map-link rel="image">` — WMS-style per-viewport overlay  *(in progress)*
+## `<map-link rel="image">` — WMS-style per-viewport overlay  *(done; gaps below)*
 
 `<map-link rel="image">` is the WMS-shaped `<map-link>` variant: one
 request per viewport, URL rebuilt from a `bbox` / `width` / `height`
-template on every `moveend`. Its infrastructure — moveend-driven
-template rebuild, viewport → PCRS/GCRS corner math, `<map-input
-type="width|height|location position=…">` recognition — is the
-same scaffolding `rel="query"` (click-driven bbox/i/j request) and
-`rel="features"` (moveend-driven MapML-fragment fetch) will lean on.
-Building it first forges that shared surface once.
+template on every `moveend`. Shipped alongside `rel="query"` (which
+shares the template-var recognition + viewport-corner math).
 
-Sources of truth (in progress; some files land with this slice):
+Sources of truth:
 
 - Template engine: {@link evaluateImageTemplate} in
   [src/core/template.ts](src/core/template.ts) — recognises
@@ -644,21 +657,16 @@ Sources of truth (in progress; some files land with this slice):
   `type: "image"` as a first-class primitive so we skip most of the
   hand-rolled DOM shuffling).
 
-### Remaining after first slice
+### Remaining gaps
 
 - **`step` attribute** — MapML.js's `TemplatedImageLayer` honours a
   `step` attribute on `<map-link>` that keeps the same image URL
   across N zoom levels (rescaling the DOM element). MapLibre's
   `type: "image"` raster source stretches for free during pan/zoom
-  animations, so a first cut can defer `step` entirely and simply
-  refetch on every `moveend`. Revisit if bandwidth-conscious authors
-  ask for it.
-- **`rel="query"`** — the follow-on slice. Shares the template-var
-  recognition (bbox + i/j pixel coords) and viewport-corner math with
-  `rel="image"`; response goes into the existing `<map-feature>`
-  popup pipeline instead of a raster image source. Tracks
-  MapML.js's `TemplatedFeaturesOrTilesLayer` query path +
-  `src/mapml/handlers/QueryHandler.js`.
+  animations, so today we simply refetch on every `moveend`. Revisit
+  if bandwidth-conscious authors ask for it.
+- **`rel="query"`** — *done*. Its own section below tracks remaining
+  gaps.
 
 ## `<map-link rel="query">` — click-driven identify  *(done; gaps below)*
 
@@ -802,192 +810,172 @@ Sources of truth:
   the originating `<map-link>` for later inspection. Ports along
   with the fragment-materialisation path.
 
-## Remote content (`<map-layer src="…">`)  *(next slice)*
+## Remote content (`<map-layer src="…">`)  *(done)*
 
-MapML has always distinguished **inline** content (child elements
-authored directly under `<map-layer>`) from **remote** content
-(fetched from `<map-layer src="…">`). Inline layers already work;
-remote content is next up. Reference design:
-[GCDS Map \u2014 Remote vs inline layer content](https://nrcan.github.io/gcds-map/en/components/map/layer/design/#remote-vs-inline-layer-content).
+Shipped in Slice B/C. `<map-layer src="…">` fetches, parses
+`text/mapml`, and grafts the top-level `<map-head>` / `<map-body>`
+children into an attached shadow root. Every DOM walker uses
+`contentRoot` and `shadowCrossingClosest*` (see the standing
+[remote + inline parity rule](#remote--inline-authoring-parity--a-standing-rule)
+above) so inline and remote content behave identically. `rel="alternate"`
+projection negotiation is wired.
 
-Key architectural piece: `<map-layer src="…">` needs an attached
-**shadow root** that we populate with the parsed MapML document,
-so the same custom-element machinery that handles inline
-`<map-extent>` / `<map-link>` / `<map-input>` also handles remote
-content once fetched + parsed. Every existing DOM walker
-(`getInputs()`, `#anyTemplateVisible()`, `pcrsBounds`, `extentMeta`,
-etc.) already needs to look at either the light DOM *or* the shadow
-DOM depending on whether `src` is set. MapML.js does exactly this
-in [`src/layer.js`](../MapML.js/src/layer.js) (`this.shadowRoot`
-vs `this` throughout `queryable()`, `getBounds()`, etc.).
+Sources of truth:
+- `MapLayer.#loadRemote` / `#teardownRemote` / `#selectAlternate`
+  in [src/elements/map-layer.ts](src/elements/map-layer.ts)
+- Shadow-crossing helpers in [src/core/shadow.ts](src/core/shadow.ts)
+- Base-URL resolution: `MapLink.#getBaseUrl` /
+  `MapLink.#resolveAgainstBase` in
+  [src/elements/map-link.ts](src/elements/map-link.ts)
+- Tests: [tests/remote-layer.spec.ts](tests/remote-layer.spec.ts)
+  (8) + [tests/remote-alternate.spec.ts](tests/remote-alternate.spec.ts)
+  (4)
 
-Slice scope for v1 remote content:
+## `<map-link rel="tile">` — WMS-GetMap-per-tile variant  *(done)*
 
-- `<map-layer src="…">`: fetch the URL, parse the response as
-  `text/mapml` (XHTML-shaped MapML document), populate the layer's
-  shadow root with the top-level `<map-body>` / `<map-head>`
-  children.
-- Every DOM walker on `<map-layer>` / helpers in
-  `src/elements/` needs a "read from shadow root when `src` is
-  set" branch. Centralise via a `getContentRoot(layer)` helper.
-- Layer-relative URL resolution: `<map-link>` under a remote
-  `<map-layer>` should resolve `tref` / `href` relative to the
-  layer's `src`, not the host page.
-- Reload / retry on network error; author-visible states via a
-  `<map-layer>` `error` / `loading` reflect.
-- The remote-content parser reuses the fragment-materialisation
-  path that `rel="query"` (MapML response) + `rel="features"`
-  will also share.
+Shipped. The bbox-tref shape — four viewport-corner tilematrix
+inputs feeding `bbox={txmin},{tymin},{txmax},{tymax}` per tile — is
+recognised by [`evaluateTileTemplate`](src/core/template.ts) and
+routes through a `mapmlwmstile://` MapLibre protocol handler that
+substitutes each tile's PCRS bbox on demand
+([src/renderer/MapLibreRenderer.ts](src/renderer/MapLibreRenderer.ts)).
+Fixture: [demo/wms-tile.html](demo/wms-tile.html); tests:
+[tests/wms-tile.spec.ts](tests/wms-tile.spec.ts). Non-OSMTILE
+projections wait on the broader proj4 + CRS tables unlock.
 
-Reference: MapML.js's `src/layer.js` shadow-root branches,
-`src/mapml/layers/MapLayer.js` `_extractInternal(…)`, and the
-`static` attribute handling (MapML fragments cached server-side).
+## Remaining work not covered above
 
-## `<map-link rel="tile">` — WMS-GetMap-per-tile variant  *(scheduled; after `rel="features">`, before `<map-style>`)*
+Not blocked, just not started yet. Ordered roughly by "close to
+starting" \u2192 "further out".
 
-MapML's `<map-link rel="tile">` has two shapes on the wire:
-
-1. **Tile-index tref** *(shipped)* — `{z}` / `{col}` / `{row}` template
-   variables backed by `<map-input type="zoom">` +
-   `<map-input type="location" units="tilematrix" axis="column|row">`.
-   Feeds straight into MapLibre's native `{x}/{y}/{z}` raster tile
-   source via [`evaluateTileTemplate`](src/core/template.ts) →
-   [`addRasterTileLayer`](src/renderer/MapLibreRenderer.ts).
-2. **Bbox tref** *(this item)* — each tile URL is a WMS `GetMap`
-   parameterised by a PCRS bbox
-   (`bbox={txmin},{tymin},{txmax},{tymax}`), backed by four
-   viewport-corner inputs of the shape
-   `<map-input type="location" units="tilematrix"
-   axis="easting|northing" position="top-left|top-right|bottom-left">`.
-   Common GeoServer-generated MapML doc shape:
-
-   ```xhtml
-   <map-extent units="OSMTILE" label="USA Population" checked="checked">
-     <map-input name="z" type="zoom" min="0" max="18"/>
-     <map-input name="txmin" type="location" position="top-left"
-                axis="easting"  units="tilematrix" min="…" max="…"/>
-     <map-input name="tymin" type="location" position="bottom-left"
-                axis="northing" units="tilematrix" min="…" max="…"/>
-     <map-input name="txmax" type="location" position="top-right"
-                axis="easting"  units="tilematrix" min="…" max="…"/>
-     <map-input name="tymax" type="location" position="top-left"
-                axis="northing" units="tilematrix" min="…" max="…"/>
-     <map-link rel="tile"  tref="…?bbox={txmin},{tymin},{txmax},{tymax}…"/>
-     <map-input name="i" type="location" axis="i" units="tile"/>
-     <map-input name="j" type="location" axis="j" units="tile"/>
-     <map-link rel="query" tref="…?bbox={txmin},{tymin},{txmax},{tymax}&amp;x={i}&amp;y={j}…"/>
-   </map-extent>
-   ```
-
-Status today: [`maplibreTokenFor()`](src/core/template.ts) only
-recognises shape #1. Shape #2 falls through and
-[`evaluateTileTemplate`](src/core/template.ts) returns
-`kind: 'error'`; `MapLink.#applyTile` warns and installs nothing.
-`rel="query"` with the same bbox tref hits the same wall for its
-per-tile shared variables.
-
-Not architecturally blocked at OSMTILE: [`osmtileTcrsToPcrs`](src/core/crs.ts) /
-[`osmtileTilematrixToPcrs`](src/core/crs.ts) already ship the
-closed-form transform from tile `x/y/z` → PCRS bbox in Web Mercator
-meters. What's missing is the URL-rewriting seam, because MapLibre's
-native raster source only interpolates `{x}/{y}/{z}` inside the
-final tile URL. Standard workaround:
-[`maplibregl.addProtocol`](https://maplibre.org/maplibre-gl-js/docs/API/classes/Map/#addprotocol)
-lets us register a custom scheme (e.g. `mapml-wms://`) whose handler
-is invoked once per tile with the concrete `x/y/z`; the handler
-computes the PCRS bbox, substitutes into the stored tref, fetches,
-and returns the bytes.
-
-Slice scope (all OSMTILE-only; non-OSMTILE inherits the same design
-once proj4 + CRS tables land):
-
-- **Template engine** — extend
-  [`maplibreTokenFor()`](src/core/template.ts) (or add
-  `evaluateBboxTileTemplate`) to recognise
-  `<map-input type="location" units="tilematrix" axis="easting|northing"
-  position="top-left|top-right|bottom-left|bottom-right">`. Instead
-  of `{x}` / `{y}` substitution, emit a wrapper URL of the shape
-  `mapml-wms://<opaque-id>/{z}/{x}/{y}` and stash `{ tref, tokenMap,
-  extentUnits }` in a per-id lookup keyed off the `<map-link>`
-  identity so cache keys are stable across renders.
-- **Renderer** — register a `mapml-wms` protocol handler in
-  [MapLibreRenderer](src/renderer/MapLibreRenderer.ts) on first use.
-  Parse `<opaque-id>` + `z/x/y` from the URL, look up the tref +
-  token-to-corner map, use
-  `osmtileTcrsToPcrs(x*256, y*256, z)` for the `top-left` corner
-  and `((x+1)*256, (y+1)*256, z)` for `bottom-right` to derive
-  `txmin`, `tymin`, `txmax`, `tymax`. Substitute into the tref,
-  `fetch` with `AbortController` bound to the tile request, return
-  `{ data: ArrayBuffer }`.
-- **`MapLink.#applyTile`** — call the new evaluator; if it returns
-  a `mapml-wms://` URL, pass through to `addRasterTileLayer`
-  unchanged. Attribution routes through the same
-  `metadata['mapml:attribution']` slot the `rel="image">` path
-  already uses.
-- **`rel="query"` bbox variant** — smaller companion piece.
-  [`evaluateQueryTemplate`](src/core/template.ts) already supports
-  the viewport-corner shape for `units="pcrs"`. At OSMTILE
-  `units="tilematrix" axis="easting|northing"` refers to the same
-  coordinate space as `units="pcrs"` — add a name-alias branch in
-  `imageValueFor` / `locationEdge` so the four viewport-corner
-  tilematrix inputs resolve to the same PCRS edge readings.
-- **Tests** — Playwright spec at `tests/wms-tile.spec.ts`,
-  fake-host network interception (same pattern as
-  [tests/wms-image.spec.ts](tests/wms-image.spec.ts) /
-  [tests/wms-query.spec.ts](tests/wms-query.spec.ts)). Verify:
-  initial tile requests fire with correct per-tile bboxes for the
-  visible viewport; panning triggers new requests with new bboxes;
-  the paired `rel="query"` click on the same extent substitutes
-  the tile's bbox + cursor `i` / `j`; unsupported `<map-input>`
-  axis/units warn and skip. Flips upstream
-  `layers/templatedTileLayer.test.js` and the WMTS-as-WMS half of
-  `layers/staticTileLayer.test.js` from *partially done* to
-  *covered* at OSMTILE.
-
-Deferred subtleties (noted so they don't re-surprise):
-
-- **`step` attribute** — WMS `GetMap` doesn't rescale for free, so
-  the per-zoom refetch is baseline behaviour (matches upstream
-  `TemplatedTileLayer`). Nothing to defer, unlike `rel="image">`
-  where MapLibre's raster source stretched on zoom.
-- **Cache keys** — MapLibre caches by URL; the opaque-id must be
-  stable across renders of the same `<map-link>`. Use a WeakMap
-  keyed off the element (falls back to a monotonic counter for
-  elements re-grafted via `outerHTML`).
-- **Cross-origin** — WMS servers often set restrictive CORS. Same
-  problem `rel="image">` already has; document once and share the
-  troubleshooting note.
-- **Non-OSMTILE** — same design, but the tile-corner PCRS math
-  needs proj4 + the per-projection CRS tables. Ships with the
-  broader non-OSMTILE unlock.
-
-Reference: `../MapML.js/src/mapml/layers/TemplatedTileLayer.js`
-(the `_setUpTileTemplateVars` + `_getMetaExtent` branches) —
-Leaflet's `L.TileLayer.getTileUrl()` returns an arbitrary string,
-which lets MapML.js do the PCRS-per-tile math inline. Our
-`addProtocol` handler is the MapLibre-shaped equivalent of that
-seam.
-
-## Out-of-scope reminders (already noted in the porting plan)
-
-These are *not* immediate but worth keeping in view:
-
-- `<map-style>`, `<map-a>`, `<map-select>` elements.
-- `rel="alternate"` projection negotiation.
-- Non-OSMTILE `<map-input>` axis/unit combinations (needs `proj4` + the
-  CRS axis tables in `../MapML.js/src/mapml/GlobalM.js`).
-- `<map-link rel="features|style|stylesheet">` (features is planned
-  alongside the image / query pair above but not covered by the same
-  slice; style + stylesheet remain deferred).
-- `FeatureIndexOverlay` (visual "1..7" numbered nav overlay + number-key
-  shortcuts + Home/End/PgUp/PgDn). Keyboard focus + arrow-key inter-
-  feature navigation itself shipped alongside `<map-feature>` — see
-  `src/renderer/FeatureFocusIndex.ts`. The overlay is only the visual
-  affordance on top of that machinery; targeted file
-  `src/controls/FeatureIndexOverlay.ts`.
-- `SearchButton` (`../MapML.js/src/mapml/control/SearchButton.js`).
-- Pulling the MapML core (parser, template engine, CRS metadata) out of
-  this repo into a `@mapml/core` package shared with MapML.js (plan Phase B).
+- **`<map-a>` element** — feature anchor link. Not implemented as a
+  custom element; `mapml2geojson` already unwraps `<map-a>` wrappers
+  around geometries but nothing renders / navigates them. Close to
+  starting.
+- **Control-icon overrides for visual parity with MapML.js** — swap
+  MapLibre's default control icons (zoom in / zoom out / fullscreen /
+  geolocate / attribution `i`) for our own inline-SVG data URIs so
+  the viewer's chrome looks the same as MapML.js's. MapML.js overrides
+  the same slots via CSS `background-image: url("data:image/svg+xml,…")`
+  in `../MapML.js/src/mapml/../mapml.css:225-303` and inline SVG in
+  `../MapML.js/src/mapml/control/AttributionButton.js:63` — copy those
+  data URIs into a new `iconOverrides.css.ts` and inject alongside
+  `layerControlCss` / `reloadButtonCss` in
+  [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts) (see
+  the `style.textContent` block in the constructor). Sub-tasks:
+    1. New `src/controls/iconOverrides.css.ts` exporting a
+       backtick-string of `.maplibregl-ctrl-zoom-in`,
+       `-zoom-out`, `-fullscreen`, `-geolocate`, `-attrib`
+       overrides.
+    2. Wire into the viewer's shadow-root style string.
+    3. Follow-up: `@media (prefers-color-scheme: dark)` variants
+       for each icon so the viewer picks up the user's system
+       preference automatically. Deferred — icons + palette
+       first, dark-mode swap second. Not urgent, but nice-to-have
+       for screenshot testing (identical MapML-MapLibre and
+       MapML.js screenshots make diffs meaningful).
+- **PMTiles support** — `<map-link rel="tile" type="application/pmtiles">`
+  + `<map-link rel="stylesheet" type="application/pmtiles+stylesheet">`.
+  MapLibre is a first-class PMTiles target: the `pmtiles` npm package
+  ships `new Protocol().tile` designed for `maplibregl.addProtocol('pmtiles', …)`,
+  so the transport layer ports directly into the same shape as our
+  existing `mapmlwmstile://` handler
+  ([src/renderer/mapLibreWmsProtocol.ts](src/renderer/mapLibreWmsProtocol.ts)).
+  Architecture split:
+    1. **Transport** — register `pmtiles://` protocol handler once
+       per renderer (idempotent, module-level flag like
+       `mapmlWmsTileProtocolRegistered`). Extend
+       [`evaluateTileTemplate`](src/core/template.ts) (or add a
+       sibling evaluator) so `type="application/pmtiles"` links
+       return the `pmtiles://` URL unchanged instead of MapLibre's
+       raster `{x}/{y}/{z}` interpolation. Route through
+       `renderer.createVectorTileLayer` (new — takes a MapLibre
+       style-JSON `layers` array).
+    2. **Style sheet module** — MapML.js's
+       `../MapML.js/src/pmtilesRules.js` is Leaflet-canvas-flavoured
+       (`protomapsL.CircleSymbolizer` / `LineSymbolizer` / etc.).
+       MapLibre's equivalent is a JSON style spec
+       (`{ type: 'fill', paint: {…} }`). Same MapML *markup* stays
+       (`<map-link rel="stylesheet" type="application/pmtiles+stylesheet">`
+       pointing at a `.js` module), only the module's exported shape
+       differs. Draft a "MapLibre pmtiles+stylesheet" ES-module
+       contract that exports one function per URL template returning
+       `{ id, type, source, 'source-layer', paint, layout, minzoom,
+       maxzoom }[]`. Ship a demo sheet paralleling MapML.js's
+       Spearfish rules so the sample fixture round-trips visually.
+    3. **Fixture + tests** — `demo/pmtiles.html` +
+       `tests/pmtiles.spec.ts` using a small vendored `.pmtiles`
+       archive (or a stubbed `pmtiles://` responder for CI).
+    4. Reference: MapML.js's
+       [src/mapml/layers/TemplatedPMTilesLayer.js](../MapML.js/src/mapml/layers/TemplatedPMTilesLayer.js)
+       for the map-link → layer wiring pattern; ignore its Leaflet-
+       specific composition (`protomapsL.leafletLayer` / `paint`).
+- **`media` attribute + `viewer.matchMedia()`** *(Track C in the
+  code)* — MapML.js exposes a viewer-level `matchMedia(query)` that
+  augments `window.matchMedia` with map-specific features
+  (`map-zoom`, `map-projection`, `map-top-left-easting`, …,
+  `prefers-color-scheme`, `prefers-lang`, `prefers-map-content`).
+  `<map-link>`, `<map-style>`, `<map-layer>` all accept a `media`
+  attribute; the element is enabled only while the query matches.
+  Sources:
+  [../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js](../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js)
+  and the `_registerMediaQuery` methods in
+  [../MapML.js/src/map-link.js](../MapML.js/src/map-link.js),
+  [../MapML.js/src/map-style.js](../MapML.js/src/map-style.js),
+  [../MapML.js/src/layer.js](../MapML.js/src/layer.js).
+  Currently stubbed in MapML-MapLibre:
+  [src/elements/map-style.ts](src/elements/map-style.ts) observes the
+  `media` attribute and logs a one-shot warning; the compiler in
+  [src/core/mapStyleCompiler.ts](src/core/mapStyleCompiler.ts) has
+  Track-C comments. Slice scope when we tackle it:
+    1. `MapmlViewer.matchMedia(query)` — hand-rolled bridge over
+       `window.matchMedia` using MapML.js's
+       [`media-query-parser`](https://www.npmjs.com/package/media-query-parser)
+       + [`media-query-solver`](https://www.npmjs.com/package/media-query-solver)
+       dependencies (already used upstream).
+    2. Reactive re-evaluation on `moveend` (`map-zoom`, `map-*-easting`,
+       `map-*-northing`) and on `prefers-color-scheme` change.
+    3. Wire `MapLink`, `MapStyle`, `MapLayer` to register + dispose
+       media-query listeners; teardown → re-apply on flip.
+    4. Cross-refs the dark-mode icon overrides above:
+       `<map-style media="(prefers-color-scheme: dark)">` becomes
+       a real authoring tool once media queries evaluate.
+- **URL paste content-type sniff** — pasting an absolute URL always
+  appends a `<map-layer src="\u2026">` today. MapML.js additionally
+  `fetch`es the URL and, on `Content-Type: application/json` /
+  `application/geo+json`, routes through `geojson2mapml`. Small
+  follow-up now that the JSON-text branch already uses that helper
+  (see [src/controls/contextMenuCopyPaste.ts](src/controls/contextMenuCopyPaste.ts)).
+- **`SearchButton`** — `controlslist` accepts a `search` token but
+  emits a one-shot warning on install; no UI yet. Ports MapML.js's
+  `../MapML.js/src/mapml/control/SearchButton.js`. Blocks the
+  `btnSearch` / `searchPlaceholder` / `btnSearchClose` locale keys
+  from being consumed.
+- **`FeatureIndexOverlay`** — visual "1..7" numbered nav overlay +
+  number-key / Home / End / PgUp / PgDn shortcuts. Keyboard focus
+  + arrow-key inter-feature navigation itself shipped alongside
+  `<map-feature>` (see
+  [src/renderer/FeatureFocusIndex.ts](src/renderer/FeatureFocusIndex.ts));
+  the overlay is only the visual affordance on top of that machinery.
+  Targeted file: `src/controls/FeatureIndexOverlay.ts`.
+- **Debug overlay** — the map-level context menu has a disabled
+  `toggle-debug` item wired to `cmToggleDebug`. Enable it when the
+  debug overlay itself lands (Phase D placeholder).
+- **Attribution keyboard-shortcuts dialog** — MapML.js's
+  `AttributionButton` injects a `<dialog class="shortcuts-dialog">`
+  with the `kbdShortcuts` / `kbdMovement` tables plus an opener link
+  in the attribution popover. Not ported yet.
+- **`lat` / `lon` / `zoom` reflect on `moveend`** — MapML.js writes
+  the current centre + zoom back to the viewer's attributes after
+  every `moveend`. MapML-MapLibre reads them at connect time but
+  never writes them (see ReloadButton gaps above).
+- **Non-OSMTILE `<map-input>` axis/unit combinations** — needs
+  `proj4` + the per-projection CRS axis tables from
+  `../MapML.js/src/mapml/GlobalM.js`. Unlocks CBMTILE / APSTILE /
+  WGS84 across every feature that speaks PCRS/GCRS.
+- **Pulling the MapML core into `@mapml/core`** — parser, template
+  engine, CRS metadata shared between MapML.js and MapML-MapLibre
+  (plan Phase B).
 
 
 ## Behaviours worth codifying for Web Platform Tests  *(cross-implementation parity)*

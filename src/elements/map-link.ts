@@ -136,6 +136,17 @@ export class MapLink extends HTMLElement {
    */
   #stylesheetFetchToken = 0;
   /**
+   * The `<div>` returned by {@link getLayerControlOption} for a
+   * `rel="style"` / `rel="self style"` / `rel="style self"` link —
+   * a radio input + label that the enclosing `<map-layer>`'s
+   * {@link MapLayer.getLayerControlHTML} slots into an
+   * `.mapml-layer-item-style` `<details>`. Built in
+   * {@link #applyStyle}, dropped in {@link #teardown}. Radios in
+   * the same group share a `name` derived from the owning layer
+   * so at most one alternate style is picked at a time.
+   */
+  #styleOption: HTMLDivElement | null = null;
+  /**
    * Captured at connect-time. By the time `disconnectedCallback` runs the
    * link is already detached from its ancestor chain, so `closest()` would
    * return `null` and we'd leak the renderer layer.
@@ -543,6 +554,15 @@ export class MapLink extends HTMLElement {
     }
     if (rel === 'stylesheet') {
       await this.#applyStylesheet();
+      return;
+    }
+    if (
+      rel === 'style' ||
+      rel === 'self' ||
+      rel === 'style self' ||
+      rel === 'self style'
+    ) {
+      this.#applyStyle();
       return;
     }
     // Other rel values are not yet supported by this renderer skeleton.
@@ -1225,6 +1245,120 @@ export class MapLink extends HTMLElement {
     this.#stylesheetOwner?.notifyStylesChanged();
   }
 
+  /**
+   * Build the radio-button `<div>` returned by
+   * {@link getLayerControlOption} for a `rel="style"` /
+   * `rel="self style"` / `rel="style self"` (and the underspecified
+   * `rel="self"`) link. The div is not appended anywhere here — the
+   * enclosing `<map-layer>`'s {@link MapLayer.getLayerControlHTML}
+   * gathers every style link's option and drops them into a shared
+   * `<details class="mapml-layer-item-style">` fieldset.
+   *
+   * Ports MapML.js's `_createSelfOrStyleLink()` in
+   * `src/map-link.js`. Two shape details worth calling out:
+   *
+   *   1. **Radio grouping.** All radios in the same owning
+   *      `<map-layer>` share a `name` attribute so exactly one is
+   *      picked at a time. The `<map-layer>` is captured at build
+   *      time so a subsequent teardown / rebuild in a fresh
+   *      fieldset uses the same group name (or a fresh one if the
+   *      layer identity has changed).
+   *   2. **`self` vs `style`.** `rel="self style"` (or
+   *      `rel="style self"`) means "this link URL is the *currently
+   *      loaded* stylesheet"; its radio starts checked. Plain
+   *      `rel="style"` marks an *alternate*, unchecked at start.
+   *
+   * On click, the radio dispatches a bubbling `changestyle`
+   * `CustomEvent` at the owning `<map-layer>` carrying the resolved
+   * `href` in `detail.src`. The layer's listener sets its `src`
+   * attribute to that URL, which triggers `attributeChangedCallback
+   * → #loadRemote` — matching MapML.js's `layer.js` `_onAdd`
+   * handler that pipes `changestyle` into `this.src = e.detail.src`.
+   */
+  #applyStyle(): void {
+    const owner = this.parentLayer;
+    if (owner === null) {
+      // No enclosing <map-layer>: style link is orphaned. Nothing to
+      // participate in a layer-control radio group with, so skip.
+      return;
+    }
+
+    // Resolve the href once so the `data-href` we hand to the
+    // change-listener is absolute — a relative `href` in a remote
+    // MapML doc must resolve against that doc's URL, not the host
+    // page's. `#resolveAgainstBase` handles the shadow-hosting case.
+    const href = this.href;
+    if (href === '') {
+      // Nothing to switch to; still produce a radio so the label
+      // shows, but leave `data-href` empty (click will no-op).
+    }
+
+    const div = document.createElement('div');
+    const input = document.createElement('input');
+    input.type = 'radio';
+    const optionId = `mapml-style-option-${++nextLinkId}`;
+    input.id = optionId;
+    // Radio-group name is stable per owning layer so all this
+    // layer's style links radio-group together. `nextControlId`
+    // gives us a monotonic suffix; capture on the owner so
+    // subsequent rebuilds reuse it.
+    const ownerWithGroup = owner as MapLayer & { _styleGroupName?: string };
+    if (!ownerWithGroup._styleGroupName) {
+      ownerWithGroup._styleGroupName = `mapml-style-group-${++nextLinkId}`;
+    }
+    input.name = ownerWithGroup._styleGroupName;
+    input.value = this.getAttribute('title') ?? '';
+    input.setAttribute(
+      'data-href',
+      href === '' ? '' : this.#resolveAgainstBase(href)
+    );
+    const label = document.createElement('label');
+    label.setAttribute('for', optionId);
+    label.textContent = this.getAttribute('title') ?? '';
+
+    // `rel="self style"` / `rel="style self"` marks the currently
+    // loaded stylesheet — its radio starts checked so authors can
+    // *see* which alternate is currently active.
+    const rel = this.rel;
+    if (rel === 'self style' || rel === 'style self') {
+      input.checked = true;
+    }
+
+    input.addEventListener('click', (e) => {
+      const target = e.currentTarget as HTMLInputElement;
+      const src = target.getAttribute('data-href') ?? '';
+      if (!src) return;
+      e.stopPropagation();
+      // Dispatch on the owning layer (captured at build time). The
+      // layer's `changestyle` listener sets its `src` attribute,
+      // which triggers a re-fetch via `attributeChangedCallback`.
+      owner.dispatchEvent(
+        new CustomEvent('changestyle', { detail: { src } })
+      );
+    });
+
+    div.appendChild(input);
+    div.appendChild(label);
+    this.#styleOption = div;
+    // Nudge the layer control to rebuild so a freshly-connected
+    // style link becomes visible in the settings panel without
+    // waiting for the next layer-level event.
+    this.viewer?.notifyLayersChanged();
+  }
+
+  /**
+   * MapML.js JS-API parity: return the radio-button `<div>` this
+   * link contributes to its owning `<map-layer>`'s layer-control
+   * fieldset for `rel="style"` / `rel="self style"` /
+   * `rel="style self"` links. Returns `null` for every other rel.
+   *
+   * Called by {@link MapLayer.getLayerControlHTML} while building
+   * the layer's `<details class="mapml-layer-item-style">` group.
+   */
+  getLayerControlOption(): HTMLDivElement | null {
+    return this.#styleOption;
+  }
+
   #teardown(): void {
     const viewer = this.viewer ?? this.#owningViewer;
     const map = viewer?.renderer.map;
@@ -1271,6 +1405,20 @@ export class MapLink extends HTMLElement {
       this.#stylesheetOwner?.unregisterStyle(this.#stylesheetContributor);
       this.#stylesheetContributor = null;
       this.#stylesheetOwner = null;
+    }
+
+    // `rel="style"` alternate-style radio option: drop the DOM
+    // reference so the next `#apply()` builds a fresh element and
+    // the layer control rebuild picks it up. No unregister needed
+    // — the option div is a child of the layer control fieldset,
+    // which gets replaced on the next `notifyLayersChanged`.
+    if (this.#styleOption !== null) {
+      this.#styleOption = null;
+      // Nudge the layer control to drop the stale option from any
+      // currently-visible fieldset. If the link was mid-teardown
+      // as part of a full re-parenting the viewer may be null;
+      // that's fine — the next rebuild will pick up the change.
+      viewer?.notifyLayersChanged();
     }
 
     const extent = this.parentExtent ?? this.#owningExtent;

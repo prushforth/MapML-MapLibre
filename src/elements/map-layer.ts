@@ -121,6 +121,26 @@ export class MapLayer extends HTMLElement {
    * shut. Same rationale as `MapExtent.#settingsExpanded`.
    */
   #settingsExpanded = false;
+
+  /**
+   * Bound listener for the `changestyle` `CustomEvent` dispatched by
+   * a descendant `<map-link rel="style">`'s layer-control radio
+   * button (see `MapLink.#applyStyle`). Sets this layer's `src`
+   * attribute to the chosen URL, which triggers
+   * `attributeChangedCallback` → {@link #loadRemote}. Matches
+   * MapML.js's `_onAdd` handler in `src/layer.js` that pipes the
+   * same event into `this.src = e.detail.src`.
+   *
+   * Retained as a bound function so `disconnectedCallback` can
+   * `removeEventListener` with the exact same identity.
+   */
+  #changeStyleListener = (e: Event): void => {
+    const detail = (e as CustomEvent<{ src?: string }>).detail;
+    const src = detail?.src;
+    if (typeof src !== 'string' || src === '') return;
+    e.stopPropagation();
+    this.setAttribute('src', src);
+  };
   /**
    * Cached at connect-time. Once `disconnectedCallback` runs the element
    * is already detached from the DOM, so `this.closest('mapml-viewer')`
@@ -864,6 +884,10 @@ export class MapLayer extends HTMLElement {
     if (this.hasAttribute('data-moving')) return;
     this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
     this.#owningViewer?.registerLayer(this);
+    // Listen for `changestyle` events bubbled up from a descendant
+    // `<map-link rel="style">`'s layer-control radio. See
+    // `#changeStyleListener` for the src-rewriting semantics.
+    this.addEventListener('changestyle', this.#changeStyleListener);
     // Attach this layer's group as a child of `renderer.root`.
     // Child extent groups attach themselves under this group (see
     // `MapExtent.connectedCallback`) so opacity + rendered-state
@@ -902,6 +926,9 @@ export class MapLayer extends HTMLElement {
     // See connectedCallback: skip unregister when the layer is only
     // being re-parented as part of a drag-to-reorder DOM shuffle.
     if (this.hasAttribute('data-moving')) return;
+    // Symmetric with the connectedCallback bind — remove with the
+    // exact same function identity so the listener actually detaches.
+    this.removeEventListener('changestyle', this.#changeStyleListener);
     // Bump the in-flight token so any pending remote fetch aborts
     // its graft when it resolves.
     this.#remoteLoadToken++;
@@ -1183,6 +1210,42 @@ export class MapLayer extends HTMLElement {
       this.setOpacity(Number(opacitySlider.value));
     });
     opacityDetails.appendChild(opacitySlider);
+
+    // Alternate-style radio group. Every descendant `<map-link>` with
+    // `rel="style"` / `rel="self style"` / `rel="style self"` (looked
+    // up on `contentRoot` so remote-content layers work too) has
+    // already built a `<div>` radio option in its `#applyStyle`; we
+    // gather them here into a shared `<details
+    // class="mapml-layer-item-style mapml-control-layers">`.
+    // MapML.js's `layer.js#getAlternateStyles` only emits the details
+    // when there are *at least two* style links (a single style is
+    // just the currently-loaded stylesheet; no alternative to
+    // switch to). Port that behaviour.
+    const styleLinks = this.contentRoot.querySelectorAll<MapLink>(
+      'map-link[rel="style"], map-link[rel="self style"], map-link[rel="style self"]'
+    );
+    if (styleLinks.length > 1) {
+      const styleDetails = document.createElement('details');
+      styleDetails.className =
+        'mapml-layer-item-style mapml-control-layers';
+      const styleSummary = document.createElement('summary');
+      styleSummary.textContent = locale.lmStyle;
+      styleDetails.appendChild(styleSummary);
+      let appended = 0;
+      for (const link of styleLinks) {
+        const opt = link.getLayerControlOption();
+        if (opt) {
+          styleDetails.appendChild(opt);
+          appended += 1;
+        }
+      }
+      // Only append the fieldset if at least one link had a
+      // realised option — a link may still be mid-connect when the
+      // control renders.
+      if (appended > 0) {
+        settings.appendChild(styleDetails);
+      }
+    }
 
     // Grouped extents (sublayers) fieldset
     const extentsFieldset = document.createElement('fieldset');

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>&lt;map-link rel=&quot;style&quot;&gt; demo</title>
+    <script type="module" src="../src/index.ts"></script>
+    <style>
+      html, body { height: 100%; }
+      * { margin: 0; padding: 0; }
+      mapml-viewer:defined {
+        max-width: 100%;
+        width: 100%;
+        height: 100%;
+        border: none;
+        vertical-align: middle;
+      }
+      mapml-viewer:not(:defined) > * { display: none; }
+      map-layer { display: none; }
+    </style>
+  </head>
+  <body>
+    <!-- Alternate-style toggle: `<map-layer src>` starts on the
+         light-tiles MapML doc. That doc advertises itself as
+         `rel="self style"` and its sibling `rel="style"` points at
+         the dark-tiles variant. Selecting the alternate in the
+         layer control fires `changestyle`, which rewrites
+         `<map-layer src>` and re-fetches — matching MapML.js. -->
+    <mapml-viewer
+      projection="OSMTILE"
+      zoom="3"
+      lat="45.4"
+      lon="-75.7"
+      controls
+      data-testid="viewer"
+    >
+      <map-layer
+        src="data/style-light.mapml"
+        label="Basemap"
+        checked
+        data-testid="style-layer"
+      ></map-layer>
+    </mapml-viewer>
+  </body>
+</html>
