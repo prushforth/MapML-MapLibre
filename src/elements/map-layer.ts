@@ -359,15 +359,19 @@ export class MapLayer extends HTMLElement {
    * `<map-layer>.extent`).
    *
    * Derivation:
-   *   - **bounds**: union of each child `<map-extent>`'s PCRS bounds.
-   *     When no extent contributes, this layer's own
-   *     `<map-meta name="extent">` (GCRS \u2192 PCRS) is the fallback.
-   *     Absent that too, the whole projection extent is used \u2014
-   *     matching MapML.js's `_calculateBounds`.
-   *   - **zoom**: union of each child `<map-extent>`'s zoom range. When
-   *     no extent contributes, own `<map-meta name="zoom">` is the
-   *     fallback. Absent that too, `{ minZoom: 0, maxZoom: 24 }` (the
-   *     projection's native range) is used, again matching MapML.js.
+   *   - **bounds**: seeded from this layer's own
+   *     `<map-meta name="extent">` (decoded in whichever CS the
+   *     author wrote), then extended with each child `<map-extent>`'s
+   *     PCRS bounds and each direct-child `<map-feature>`'s PCRS
+   *     bbox. When nothing contributes at all, the whole projection
+   *     extent is used \u2014 matching MapML.js's `_calculateBounds`,
+   *     which starts from `Util.getBoundsFromMeta(...)` and calls
+   *     `bnds.extend(...)` for each `<map-extent>` and each
+   *     `MapFeatureLayer`.
+   *   - **zoom**: seeded from own `<map-meta name="zoom">`, then
+   *     extended by each `<map-extent>`'s zoom range. When nothing
+   *     contributes, `{ minZoom: 0, maxZoom: 24 }` (the projection's
+   *     native range) is used.
    *
    * Returns `null` only when the layer isn't yet attached to a viewer
    * (mirrors MapML.js's `<map-layer>.extent` return of `null` when
@@ -377,8 +381,15 @@ export class MapLayer extends HTMLElement {
     const projection = this.viewer?.projection;
     if (projection === undefined) return null;
 
-    let pcrs: PcrsBounds | null = null;
-    let zoom: { minZoom: number; maxZoom: number } | null = null;
+    // Seed from own `<map-meta name="extent">` / `<map-meta name="zoom">`
+    // so child `<map-extent>` and `<map-feature>` contributions
+    // *extend* the meta bounds instead of masking them. Matches
+    // `Util.getBoundsFromMeta` seeding in MapML.js's `_calculateBounds`.
+    const em = this.extentMeta;
+    const zm = this.zoomMeta;
+    let pcrs: PcrsBounds | null = em?.bounds ?? null;
+    let zoom: { minZoom: number; maxZoom: number } | null =
+      zm !== null ? { minZoom: zm.min, maxZoom: zm.max } : null;
     for (const ext of this.#extents()) {
       const contribPcrs = (ext as MapExtent).pcrsBounds;
       if (contribPcrs !== null) {
@@ -403,22 +414,8 @@ export class MapLayer extends HTMLElement {
       if (fpcrs === null) continue;
       pcrs = pcrs === null ? fpcrs : unionPcrsBounds(pcrs, fpcrs);
     }
-    if (pcrs === null) {
-      const em = this.extentMeta;
-      if (em !== null) {
-        pcrs = em.bounds;
-      } else {
-        pcrs = projectionPcrsBounds(projection);
-      }
-    }
-    if (zoom === null) {
-      const zm = this.zoomMeta;
-      if (zm !== null) {
-        zoom = { minZoom: zm.min, maxZoom: zm.max };
-      } else {
-        zoom = { minZoom: 0, maxZoom: projectionMaxZoom(projection) };
-      }
-    }
+    if (pcrs === null) pcrs = projectionPcrsBounds(projection);
+    if (zoom === null) zoom = { minZoom: 0, maxZoom: projectionMaxZoom(projection) };
     return formatPcrsExtent(pcrs, projection, zoom);
   }
 
