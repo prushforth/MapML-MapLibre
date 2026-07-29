@@ -888,33 +888,41 @@ starting" \u2192 "further out".
        [src/mapml/layers/TemplatedPMTilesLayer.js](../MapML.js/src/mapml/layers/TemplatedPMTilesLayer.js)
        for the map-link → layer wiring pattern; ignore its Leaflet-
        specific composition (`protomapsL.leafletLayer` / `paint`).
-- **`media` attribute + `viewer.matchMedia()`** *(Track C in the
-  code)* — MapML.js exposes a viewer-level `matchMedia(query)` that
-  augments `window.matchMedia` with map-specific features
-  (`map-zoom`, `map-projection`, `map-top-left-easting`, …,
-  `prefers-color-scheme`, `prefers-lang`, `prefers-map-content`).
-  `<map-link>`, `<map-style>`, `<map-layer>` all accept a `media`
-  attribute; the element is enabled only while the query matches.
+- **`media` attribute on `<map-link>` / `<map-style>` / `<map-layer>`**
+  *(Track C in the code)* — the viewer-level bridge
+  {@link matchMedia} is now shipped
+  ([src/elements/matchMedia.ts](src/elements/matchMedia.ts) plus
+  the `MapmlViewer.matchMedia(query)` method), so authors can call
+  `viewer.matchMedia('(map-zoom < 15) and (prefers-lang: en)')` and
+  get a live `MediaQueryList` that fires `change` on `map-moveend`
+  / `map-projectionchange` / OS-level `prefers-color-scheme` flips.
+  Supported features: `map-projection`, `map-zoom`, four
+  `map-*-easting` / `map-*-northing` bbox corners, `prefers-lang`,
+  `prefers-color-scheme`, `prefers-map-content`. Tests:
+  [src/elements/matchMedia.test.ts](src/elements/matchMedia.test.ts)
+  (20 unit tests) +
+  [tests/match-media.spec.ts](tests/match-media.spec.ts) (9 Playwright).
   Sources:
-  [../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js](../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js)
-  and the `_registerMediaQuery` methods in
-  [../MapML.js/src/map-link.js](../MapML.js/src/map-link.js),
-  [../MapML.js/src/map-style.js](../MapML.js/src/map-style.js),
-  [../MapML.js/src/layer.js](../MapML.js/src/layer.js).
-  Currently stubbed in MapML-MapLibre:
-  [src/elements/map-style.ts](src/elements/map-style.ts) observes the
-  `media` attribute and logs a one-shot warning; the compiler in
+  [../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js](../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js).
+  What's still missing is the **`media` attribute** on
+  `<map-link>`, `<map-style>`, and `<map-layer>` — those elements
+  need to call `viewer.matchMedia(this.media)` in their
+  `attributeChangedCallback`, dispose the returned matcher on
+  disconnect, and skip apply/tear-down + layer-control registration
+  while the query is not matching. Currently stubbed in
+  [src/elements/map-style.ts](src/elements/map-style.ts), which
+  observes the `media` attribute and logs a one-shot warning; the
+  compiler in
   [src/core/mapStyleCompiler.ts](src/core/mapStyleCompiler.ts) has
-  Track-C comments. Slice scope when we tackle it:
-    1. `MapmlViewer.matchMedia(query)` — hand-rolled bridge over
-       `window.matchMedia` using MapML.js's
-       [`media-query-parser`](https://www.npmjs.com/package/media-query-parser)
-       + [`media-query-solver`](https://www.npmjs.com/package/media-query-solver)
-       dependencies (already used upstream).
-    2. Reactive re-evaluation on `moveend` (`map-zoom`, `map-*-easting`,
-       `map-*-northing`) and on `prefers-color-scheme` change.
-    3. Wire `MapLink`, `MapStyle`, `MapLayer` to register + dispose
+  Track-C comments. Slice scope for the next pass:
+    1. Wire `MapLink`, `MapStyle`, `MapLayer` to register + dispose
        media-query listeners; teardown → re-apply on flip.
+    2. Unblock the previously SKIP'd
+       [map-layer/map-layer-media.test.js](../MapML.js/test/e2e/elements/map-layer/map-layer-media.test.js)
+       / [map-link/map-link-media.test.js](../MapML.js/test/e2e/elements/map-link/map-link-media.test.js)
+       / [map-link/map-link-stylesheet-media.test.js](../MapML.js/test/e2e/elements/map-link/map-link-stylesheet-media.test.js)
+       / [map-style/map-style-media.test.js](../MapML.js/test/e2e/elements/map-style/map-style-media.test.js)
+       ports.
 - **URL paste content-type sniff** — pasting an absolute URL always
   appends a `<map-layer src="\u2026">` today. MapML.js additionally
   `fetch`es the URL and, on `Content-Type: application/json` /

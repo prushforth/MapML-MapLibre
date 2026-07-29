@@ -45,6 +45,7 @@ import type { MapExtent } from './map-extent';
 import type { MapLink } from './map-link';
 import type { MapMeta } from './map-meta';
 import type { MapCaption } from './map-caption';
+import { matchMedia as viewerMatchMedia } from './matchMedia';
 
 /**
  * Attribution prefix inserted into every viewer's attribution popover.
@@ -463,7 +464,7 @@ ${featureFocusCss}`;
     this.#connected = false;
   }
 
-  attributeChangedCallback(name: string, _oldValue: string | null, newValue: string | null): void {
+  attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
     if (!this.#connected) return;
     if (name === 'lat' || name === 'lon' || name === 'zoom') {
       // Ignore mutations. These attributes are STATE REFLECTION, not
@@ -498,7 +499,13 @@ ${featureFocusCss}`;
     } else if (name === 'projection') {
       if (newValue !== null) this.#warnIfBadProjection(newValue);
       // Live projection switching is not supported in v1; the warning is
-      // the only behaviour.
+      // the only behaviour. We still dispatch `map-projectionchange`
+      // so `viewer.matchMedia('(map-projection: …)')` matchers
+      // re-evaluate — matches MapML.js's own dispatch site in
+      // `src/mapml-viewer.js`.
+      if (oldValue !== newValue) {
+        this.dispatchEvent(new CustomEvent('map-projectionchange'));
+      }
     } else if (name === 'width' || name === 'height') {
       this.#applySizeAttribute(name);
     }
@@ -723,6 +730,19 @@ ${featureFocusCss}`;
     const layer = geojsonToMapmlLayer(json, opts, this.locale);
     this.appendChild(layer);
     return layer;
+  }
+
+  /**
+   * MapML-flavoured `matchMedia`. Returns a live `MediaQueryList`-shaped
+   * matcher augmented with map-specific features (`map-projection`,
+   * `map-zoom`, `map-*-easting` / `map-*-northing`) plus `prefers-lang`
+   * / `prefers-color-scheme` / `prefers-map-content`. See
+   * [src/elements/matchMedia.ts](./matchMedia.ts) for the full feature
+   * list and change-detection cadence. Mirrors MapML.js's
+   * `HTMLMapmlViewerElement.prototype.matchMedia`.
+   */
+  matchMedia(query: string): MediaQueryList {
+    return viewerMatchMedia.call(this, query);
   }
 
   #applySizeAttribute(name: 'width' | 'height'): void {
@@ -1563,6 +1583,14 @@ ${featureFocusCss}`;
     // `_addToHistory()` second — the traversal-skip only applies
     // to history.
     this.#updateViewAttrs();
+    // Broadcast a `map-moveend` DOM event so `viewer.matchMedia(…)`
+    // matchers (and any author-registered listeners) can re-evaluate
+    // their `map-zoom` / `map-*-easting` / `map-*-northing`
+    // features. Matches MapML.js's `map-moveend` dispatch in
+    // `src/mapml-viewer.js` (fired from its own `moveend` handler).
+    this.dispatchEvent(
+      new CustomEvent('map-moveend', { detail: { target: this } })
+    );
     if (this.#traversalCall > 0) {
       this.#traversalCall--;
       return;

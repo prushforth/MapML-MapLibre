@@ -50,12 +50,12 @@ parity for the underlying behaviour.
 | api/events/map-change-event.test.js | PORT | done | [tests/map-change-event.spec.ts](tests/map-change-event.spec.ts) | `map-change` fires on `<map-layer>` / `<map-extent>` **only** from user-driven layer-control checkbox toggles (mouse click or keyboard Space via the native `change` event). Programmatic `.checked = …` writes and `setAttribute` / `removeAttribute('checked')` calls do NOT fire, matching MapML.js's `createLayerControlForLayer.js#changeCheck` / `createLayerControlForExtent.js#changeCheck` contract. Dispatch lives in the checkbox `change` handler in [src/elements/map-layer.ts](src/elements/map-layer.ts) + [src/elements/map-extent.ts](src/elements/map-extent.ts), not in the `checked` setter or `attributeChangedCallback`, so authors have a UI-only signal distinct from any layer-state mutation. |
 | api/events/map-projectionchange.test.js | DEFER | pending | | Projection switching not yet implemented. |
 | api/locateApi.test.js | DEFER | pending | | Programmatic `viewer.locate()` API + maplocationfound event. Behind GeolocateControl programmatic API. |
-| api/matchMedia/combined-matchMedia.test.js | SKIP | n/a | | matchMedia integration deferred indefinitely. |
-| api/matchMedia/map-bounding-box.test.js | SKIP | n/a | | as above |
-| api/matchMedia/map-projection.test.js | SKIP | n/a | | as above |
-| api/matchMedia/map-zoom.test.js | SKIP | n/a | | as above |
-| api/matchMedia/prefers-color-scheme.test.js | SKIP | n/a | | as above |
-| api/matchMedia/prefers-lang.test.js | SKIP | n/a | | as above |
+| api/matchMedia/combined-matchMedia.test.js | PORT | partially done | [tests/match-media.spec.ts](tests/match-media.spec.ts) | `<mapml-viewer>` half ported as `viewer.matchMedia — compound queries` (projection + zoom + bbox + prefers-color-scheme in one query). The `<web-map>` half is n/a. The projection-flip half is deferred: MapML-MapLibre dispatches `map-projectionchange` on `projection` attribute mutations (unit-tested in [src/elements/matchMedia.test.ts](src/elements/matchMedia.test.ts)) but does not re-render on a live swap yet. |
+| api/matchMedia/map-bounding-box.test.js | PORT | done | [tests/match-media.spec.ts](tests/match-media.spec.ts) | Bbox-overlap query re-evaluates on pan; `matches` flips from true \u2192 false when the view drifts away and back \u2192 true on return. |
+| api/matchMedia/map-projection.test.js | DEFER | pending | | Live projection switching is not rendered in v1. The `map-projectionchange` event **does** fire on attribute mutation (matched by the matchMedia unit test suite), so once live projection switching is implemented this test ports directly. |
+| api/matchMedia/map-zoom.test.js | PORT | done | [tests/match-media.spec.ts](tests/match-media.spec.ts) | Current zoom is exposed via `(map-zoom: N)` and range operators; a change listener fires on `viewer.zoomTo(...)`. |
+| api/matchMedia/prefers-color-scheme.test.js | PORT | done | [tests/match-media.spec.ts](tests/match-media.spec.ts) | Light + dark + change-on-flip covered via `page.emulateMedia({ colorScheme })`. |
+| api/matchMedia/prefers-lang.test.js | PORT | done | [tests/match-media.spec.ts](tests/match-media.spec.ts) | Two contexts (`en-CA` / `fr-CA`) drive the primary-subtag check via `chromium.launch()` + `browser.newContext({ locale })`. |
 
 ---
 
