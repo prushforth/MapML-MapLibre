@@ -226,6 +226,10 @@ export class FakeMapLibreMap implements MapLibreMapLike {
     };
   }
 
+  setGlyphs(glyphsUrl: string | null | undefined): void {
+    this.#log('setGlyphs', glyphsUrl);
+  }
+
   // ── helpers for tests ───────────────────────────────────────────
 
   /**

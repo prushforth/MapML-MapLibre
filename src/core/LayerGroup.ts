@@ -36,7 +36,12 @@ export type Unsubscribe = () => void;
  */
 export interface RendererLayer {
   readonly id: string;
-  readonly kind: 'raster-tile' | 'wms-tile' | 'image' | 'feature-collection';
+  readonly kind:
+    | 'raster-tile'
+    | 'wms-tile'
+    | 'image'
+    | 'feature-collection'
+    | 'vector-tile';
   /**
    * MapLibre-side stacking anchor: the id of the real renderer layer
    * that sits at the top of this handle's stack. For simple handles

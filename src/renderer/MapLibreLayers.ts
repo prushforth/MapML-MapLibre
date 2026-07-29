@@ -16,6 +16,7 @@ import {
   MAPML_WMS_TILE_PROTOCOL,
   mapmlWmsTileRegistry
 } from './mapLibreWmsProtocol';
+import { ensurePmtilesProtocol } from './mapLibrePmtilesProtocol';
 import type {
   FeatureCollectionLayerOptions,
   ImageLayerOptions,
@@ -95,6 +96,7 @@ export class MapLibreRasterTileHandle implements RendererLayer {
       attribution,
       minzoom,
       maxzoom,
+      bounds,
       visible = true
     } = options;
 
@@ -105,7 +107,8 @@ export class MapLibreRasterTileHandle implements RendererLayer {
       scheme,
       ...(attribution !== undefined ? { attribution } : {}),
       ...(minzoom !== undefined ? { minzoom } : {}),
-      ...(maxzoom !== undefined ? { maxzoom } : {})
+      ...(maxzoom !== undefined ? { maxzoom } : {}),
+      ...(bounds !== undefined ? { bounds } : {})
     };
     map.addSource(this.id, source);
 
@@ -171,6 +174,7 @@ export class MapLibreWmsTileHandle implements RendererLayer {
       attribution,
       minzoom,
       maxzoom,
+      bounds,
       visible = true
     } = options;
 
@@ -198,7 +202,8 @@ export class MapLibreWmsTileHandle implements RendererLayer {
       scheme,
       ...(attribution !== undefined ? { attribution } : {}),
       ...(minzoom !== undefined ? { minzoom } : {}),
-      ...(maxzoom !== undefined ? { maxzoom } : {})
+      ...(maxzoom !== undefined ? { maxzoom } : {}),
+      ...(bounds !== undefined ? { bounds } : {})
     };
     map.addSource(this.id, source);
 
@@ -325,7 +330,248 @@ export class MapLibreImageHandle implements ImageRendererLayer {
   }
 }
 
-// ─── Feature composite (fill / line / circle sub-layers) ──────────
+// ─── Vector-tile handle (pmtiles + XYZ MVT) ─────────────────────
+
+/**
+ * Which paint properties MapLibre associates with each style layer
+ * type. Used by {@link MapLibreVectorTileHandle.setOpacity} to fan a
+ * single `opacity` value across every applicable property on every
+ * style layer the handle owns \u2014 mirroring how a `<map-layer>` /
+ * `<map-extent>`'s `opacity` cascade lands on the raster / image
+ * handles' `raster-opacity` in one push.
+ *
+ * Values are the exhaustive set of `*-opacity` properties for that
+ * layer type per the MapLibre style spec
+ * (https://maplibre.org/maplibre-style-spec/layers/). Types not listed
+ * (background, sky, hillshade, heatmap) are permissible in a
+ * stylesheet but currently receive no opacity cascade \u2014 authors
+ * needing that can bake `*-opacity` values into the stylesheet itself.
+ */
+const VECTOR_TILE_OPACITY_PROPS: Record<string, readonly string[]> = {
+  fill: ['fill-opacity'],
+  line: ['line-opacity'],
+  circle: ['circle-opacity', 'circle-stroke-opacity'],
+  symbol: ['text-opacity', 'icon-opacity'],
+  'fill-extrusion': ['fill-extrusion-opacity'],
+  raster: ['raster-opacity']
+};
+
+/**
+ * `<map-link rel="tile" type="application/pmtiles">` or `<map-link
+ * rel="tile" type="application/vnd.mapbox-vector-tile">` \u2192 one
+ * MapLibre `type: "vector"` source plus one style layer per entry
+ * in the sibling `<map-link rel="stylesheet"
+ * type="application/vnd.maplibre-style+json">`'s `layers[]`.
+ *
+ * Two source shapes, discriminated by
+ * {@link ../renderer/MapRenderer.VectorTileLayerOptions.source}:
+ *   - `'pmtiles'` \u2192 `{ type: 'vector', url: 'pmtiles://...' }`,
+ *     backed by the `pmtiles://` protocol handler.
+ *   - `'xyz-mvt'` \u2192 `{ type: 'vector', tiles: [...] }`, plain
+ *     HTTP delivery.
+ *
+ * The handle owns:
+ *   - one MapLibre source (id === `options.id`),
+ *   - the list of style layer ids it added (all namespaced with
+ *     `options.id` so they don't collide with other vector-tile
+ *     handles).
+ *
+ * `topStackingId` is the last layer added (top of the sub-stack in
+ * painter order); `moveAbove` re-inserts each of our layers above
+ * the anchor, preserving their internal relative order.
+ *
+ * `setOpacity` fans across every `*-opacity` property MapLibre
+ * associates with the style layer's type, matching how raster /
+ * image handles cascade opacity onto their single `raster-opacity`
+ * slot.
+ */
+export class MapLibreVectorTileHandle implements RendererLayer {
+  readonly id: string;
+  readonly kind = 'vector-tile' as const;
+  readonly topStackingId: string;
+  #map: MapLibreMapLike;
+  #layerIds: readonly string[];
+  /**
+   * Baseline paint values captured at construction time \u2014 what the
+   * stylesheet's `paint` block declared for each `*-opacity` property.
+   * Used by {@link setOpacity} to scale the author's declared opacity
+   * by the cascade value, rather than clobbering it. Keyed by
+   * `${layerId}::${propName}`.
+   */
+  #baselineOpacity = new Map<string, number>();
+  /**
+   * Layer types keyed by layer id, so {@link setOpacity} can look up
+   * which `*-opacity` properties apply without re-parsing the style
+   * layer specs on every call.
+   */
+  #layerTypes = new Map<string, string>();
+
+  constructor(
+    map: MapLibreMapLike,
+    options: import('./MapRenderer').VectorTileLayerOptions
+  ) {
+    this.#map = map;
+    this.id = options.id;
+    const {
+      styleLayers,
+      glyphs,
+      attribution,
+      minzoom,
+      maxzoom,
+      bounds,
+      visible = true
+    } = options;
+
+    // Build the MapLibre source spec from the discriminator. The
+    // pmtiles branch registers the `pmtiles://` protocol handler on
+    // first use; the XYZ MVT branch relies on MapLibre's native
+    // HTTP loader with no additional handler.
+    let source: maplibregl.SourceSpecification;
+    if (options.source === 'pmtiles') {
+      ensurePmtilesProtocol();
+      source = {
+        type: 'vector',
+        // MapLibre's pmtiles source consumes `pmtiles://` URLs via
+        // the registered protocol handler. If `tileUrl` already
+        // carries the scheme (unusual but not impossible \u2014
+        // authors mirroring a stock MapLibre style) leave it alone;
+        // otherwise prefix it.
+        url: options.tileUrl.startsWith('pmtiles://')
+          ? options.tileUrl
+          : `pmtiles://${options.tileUrl}`,
+        ...(attribution !== undefined ? { attribution } : {}),
+        ...(minzoom !== undefined ? { minzoom } : {}),
+        ...(maxzoom !== undefined ? { maxzoom } : {}),
+        ...(bounds !== undefined ? { bounds } : {})
+      };
+    } else {
+      // XYZ MVT: plain HTTP delivery. Tref-substitution already
+      // rewrote author-named tokens to MapLibre-native
+      // `{x}`/`{y}`/`{z}` by the time we're called.
+      source = {
+        type: 'vector',
+        tiles: [...options.tiles],
+        scheme: options.scheme ?? 'xyz',
+        ...(attribution !== undefined ? { attribution } : {}),
+        ...(minzoom !== undefined ? { minzoom } : {}),
+        ...(maxzoom !== undefined ? { maxzoom } : {}),
+        ...(bounds !== undefined ? { bounds } : {})
+      };
+    }
+
+    // Propagate the stylesheet's `glyphs` URL to the map so that
+    // `symbol` layers with a `text-field` can resolve their font
+    // ranges. Multiple vector-tile handles on the same page with
+    // the same URL cost one glyph fetch per range (MapLibre
+    // dedupes).
+    if (glyphs !== undefined) {
+      map.setGlyphs(glyphs);
+    }
+
+    map.addSource(this.id, source);
+
+    const layerIds: string[] = [];
+    for (const styleLayer of styleLayers) {
+      // Namespace the layer id with our composite id so multiple
+      // vector-tile handles on the same page don't clash on style-
+      // layer ids. Authors write short, meaningful ids in their
+      // stylesheet ("water", "roads") and we bury them under a
+      // unique prefix.
+      const originalId = String(styleLayer['id'] ?? `layer-${layerIds.length}`);
+      const namespacedId = `${this.id}::${originalId}`;
+      const layerType = String(styleLayer['type'] ?? '');
+      // Overwrite `source` with our composite id \u2014 the stylesheet's
+      // author-declared source (if any) is ignored so it doesn't need
+      // to know the MapML-side id.
+      const spec = {
+        ...styleLayer,
+        id: namespacedId,
+        source: this.id
+      } as unknown as maplibregl.LayerSpecification;
+
+      // Layout: preserve any author layout keys but force
+      // visibility from the caller's `visible` flag.
+      const layoutIn =
+        (styleLayer['layout'] as Record<string, unknown> | undefined) ?? {};
+      (spec as { layout: Record<string, unknown> }).layout = {
+        ...layoutIn,
+        visibility: visible ? 'visible' : 'none'
+      };
+
+      // Capture baseline opacity values from the author's paint
+      // block so setOpacity can scale, not clobber.
+      const paint =
+        (styleLayer['paint'] as Record<string, unknown> | undefined) ?? {};
+      const opacityProps = VECTOR_TILE_OPACITY_PROPS[layerType] ?? [];
+      for (const prop of opacityProps) {
+        const declared = paint[prop];
+        const baseline =
+          typeof declared === 'number' && Number.isFinite(declared)
+            ? declared
+            : 1;
+        this.#baselineOpacity.set(`${namespacedId}::${prop}`, baseline);
+      }
+      this.#layerTypes.set(namespacedId, layerType);
+
+      map.addLayer(spec);
+      layerIds.push(namespacedId);
+    }
+    this.#layerIds = layerIds;
+    this.topStackingId =
+      layerIds.length > 0 ? layerIds[layerIds.length - 1]! : this.id;
+  }
+
+  setVisible(visible: boolean): void {
+    const value = visible ? 'visible' : 'none';
+    for (const id of this.#layerIds) {
+      if (this.#map.getLayer(id)) {
+        this.#map.setLayoutProperty(id, 'visibility', value);
+      }
+    }
+  }
+
+  setOpacity(opacity: number): void {
+    const clamped = clampOpacity(opacity);
+    for (const id of this.#layerIds) {
+      if (!this.#map.getLayer(id)) continue;
+      const layerType = this.#layerTypes.get(id) ?? '';
+      const props = VECTOR_TILE_OPACITY_PROPS[layerType] ?? [];
+      for (const prop of props) {
+        const baseline = this.#baselineOpacity.get(`${id}::${prop}`) ?? 1;
+        this.#map.setPaintProperty(id, prop, baseline * clamped);
+      }
+    }
+  }
+
+  moveAbove(below?: RendererLayer): void {
+    // Walk our owned layers in painter order and re-insert each above
+    // the previous anchor. First layer lands above `below`; subsequent
+    // layers land above the layer we just moved. Result: our substack
+    // sits contiguously above `below.topStackingId`, preserving its
+    // internal relative order.
+    if (this.#layerIds.length === 0) return;
+    let anchorId = below?.topStackingId;
+    let previousId: string | undefined;
+    for (const id of this.#layerIds) {
+      if (!this.#map.getLayer(id)) continue;
+      const beforeId =
+        previousId === undefined
+          ? anchorId === undefined
+            ? undefined
+            : beforeIdForMoveAbove(this.#map, id, anchorId)
+          : beforeIdForMoveAbove(this.#map, id, previousId);
+      this.#map.moveLayer(id, beforeId);
+      previousId = id;
+    }
+  }
+
+  remove(): void {
+    for (const id of this.#layerIds) {
+      if (this.#map.getLayer(id)) this.#map.removeLayer(id);
+    }
+    if (this.#map.getSource(this.id)) this.#map.removeSource(this.id);
+  }
+}
 
 /**
  * Sub-layer ids derived from a composite feature-collection `id`. Each

@@ -48,69 +48,11 @@ Practical rules (full detail in
   the feature is user-observable through a `<map-layer src>`.
 - Deferred inline-only pieces go on row Rm.15 in BEHAVIOURS.md;
   don't ship silent parity gaps.
-
-## LayerControl — markup port from MapML.js  *(done; gaps below)*
-
-The DOM produced by [src/controls/LayerControl.ts](src/controls/LayerControl.ts)
-now matches MapML.js: `<fieldset class="mapml-layer-item">` per
-`<map-layer>` with `mapml-layer-item-properties` (toggle + remove/settings
-buttons) and `mapml-layer-item-settings` (opacity `<details>` and grouped
-extents fieldset). Each `<map-extent>` produces its own
-`<fieldset class="mapml-layer-extent">` via the same per-element method.
-
-Sources of truth:
-- `MapLayer.getLayerControlHTML()` in [src/elements/map-layer.ts](src/elements/map-layer.ts)
-- `MapExtent.getLayerControlHTML()` in [src/elements/map-extent.ts](src/elements/map-extent.ts)
-- Shared DOM helpers in [src/controls/layerControlDom.ts](src/controls/layerControlDom.ts)
-- Cherry-picked CSS in [src/controls/layerControl.css.ts](src/controls/layerControl.css.ts)
-- Reference: `../MapML.js/src/mapml/elementSupport/layers/createLayerControlForLayer.js`
-  and `../MapML.js/src/mapml/elementSupport/extents/createLayerControlForExtent.js`
-
-### Remaining gaps (track here, no separate items)
-
-- **Drag-to-reorder** — *done*. Both layers and sub-layers are draggable
-  from the toggle-label surface of their fieldset. The drop handler
-  rewrites `<map-layer>` / `<map-extent>` DOM order in the viewer's
-  light DOM (guarded by a `data-moving` attribute so connect/disconnect
-  callbacks no-op and renderer state survives the move) and re-stacks
-  the MapLibre layers via `renderer.moveLayer` so DOM order = z-order.
-  Shared helper: [src/controls/layerControlDrag.ts](src/controls/layerControlDrag.ts).
-  Viewer entry points: `MapmlViewer.applyLayerReorder(newOrder)` and
-  `MapmlViewer.applyExtentReorder(owningLayer, newOrder)`. Tests:
-  [tests/layer-reorder.spec.ts](tests/layer-reorder.spec.ts) (3 tests
-  covering both scopes plus a mouse-driven drag over the shadow DOM).
-  Reference: `../MapML.js/src/mapml/elementSupport/layers/createLayerControlForLayer.js`
-  and `../MapML.js/src/mapml/elementSupport/extents/createLayerControlForExtent.js`.
-- **`<map-link rel="style"|"self style">`** — *done*. Layers whose
-  content advertises two or more style-relation links now surface a
-  `<details class="mapml-layer-item-style mapml-control-layers">`
-  radio group in the settings panel. Selecting an alternate radio
-  dispatches `changestyle` on the `<map-layer>`, which rewrites `src`
-  and re-fetches. Sources: `MapLink.#applyStyle` +
-  `MapLink.getLayerControlOption()` in
-  [src/elements/map-link.ts](src/elements/map-link.ts); aggregation
-  in `MapLayer.getLayerControlHTML` +
-  `#handleChangeStyle` in [src/elements/map-layer.ts](src/elements/map-layer.ts).
-  Locale key: `lmStyle` (`"Style"`). Fixture:
-  [demo/map-link-style.html](demo/map-link-style.html); tests:
-  [tests/map-link-style.spec.ts](tests/map-link-style.spec.ts).
-- **`<map-select>`** — *done*. Shipped as
-  [src/elements/map-select.ts](src/elements/map-select.ts) with the
-  `<details>`-in-settings-panel rendering, wired to
-  `<map-link rel="features">` via `MapExtent.refreshLinks`. Tests:
-  [tests/map-select.spec.ts](tests/map-select.spec.ts).
 - **Localisation** — done for this control (see the dedicated
   [Localisation](#localisation-mapmljs-parity-done-gaps-below) section
   below for the whole picture).
 - **Legend link** — when a layer has `_legendUrl`, the name span wraps an
   `<a target="_blank">`. We always render plain text.
-- **Opacity blend** — `MapLayer.setOpacity()` overwrites per-extent opacity
-  rather than multiplying. Fine for v1; revisit if both sliders are
-  exposed simultaneously.
-- **`<map-extent>` `units` attribute change** doesn't currently rebuild
-  the link layers (only `checked` / `hidden` are wired). Authors
-  typically don't mutate `units` post-connect, but it would be nicer to
-  handle it the same way `<map-link>` already does.
 
 ## ReloadButton / navigation history  *(done; gaps below)*
 
@@ -145,7 +87,9 @@ Sources of truth:
   N/A while MapML-MapLibre only ships OSMTILE. The history entry
   carries a `projection` field so there's nothing meaningful to
   restore across a single-projection viewer. Revisit alongside
-  `view="globe"` / `view="perspective"` etc  — at that point `reload()` should restore projection AND view along  with centre / zoom + pitch or whatever attribute values relate to the view.
+  `view="globe"` / `view="perspective"` etc  — at that point `reload()` 
+  should restore projection AND view along  with centre / zoom + pitch 
+  or whatever attribute values relate to the view.
 - **Initial-view drift** — the captured initial entry is whatever the
   map's center/zoom is at the `load` event. If the page sets `lat`/`lon`/
   `zoom` *after* connect, the "initial" entry will be from before that
@@ -838,114 +782,122 @@ projections wait on the broader proj4 + CRS tables unlock.
 Not blocked, just not started yet. Ordered roughly by "close to
 starting" \u2192 "further out".
 
-- **`<map-a>` element** — feature anchor link. Not implemented as a
-  custom element; `mapml2geojson` already unwraps `<map-a>` wrappers
-  around geometries but nothing renders / navigates them. Close to
-  starting.
-- **PMTiles support** — `<map-link rel="tile" type="application/pmtiles">`
-  + `<map-link rel="stylesheet" type="application/pmtiles+stylesheet">`.
-  MapLibre is a first-class PMTiles target: the `pmtiles` npm package
-  ships `new Protocol().tile` designed for `maplibregl.addProtocol('pmtiles', …)`,
-  so the transport layer ports directly into the same shape as our
-  existing `mapmlwmstile://` handler
-  ([src/renderer/mapLibreWmsProtocol.ts](src/renderer/mapLibreWmsProtocol.ts)).
-  Architecture split:
-    1. **Transport** — register `pmtiles://` protocol handler once
-       per renderer (idempotent, module-level flag like
-       `mapmlWmsTileProtocolRegistered`). Extend
-       [`evaluateTileTemplate`](src/core/template.ts) (or add a
-       sibling evaluator) so `type="application/pmtiles"` links
-       return the `pmtiles://` URL unchanged instead of MapLibre's
-       raster `{x}/{y}/{z}` interpolation. Route through
-       `renderer.createVectorTileLayer` (new — takes a MapLibre
-       style-JSON `layers` array).
-    2. **Style sheet module** — MapML.js's
-       `../MapML.js/src/pmtilesRules.js` is Leaflet-canvas-flavoured
-       (`protomapsL.CircleSymbolizer` / `LineSymbolizer` / etc.).
-       MapLibre's equivalent is a JSON style spec
-       (`{ type: 'fill', paint: {…} }`). Same MapML *markup* stays
-       (`<map-link rel="stylesheet" type="application/pmtiles+stylesheet">`
-       pointing at a `.js` module), only the module's exported shape
-       differs. Draft a "MapLibre pmtiles+stylesheet" ES-module
-       contract that exports one function per URL template returning
-       `{ id, type, source, 'source-layer', paint, layout, minzoom,
-       maxzoom }[]`. Ship a demo sheet paralleling MapML.js's
-       Spearfish rules so the sample fixture round-trips visually.
-    3. **Fixture + tests** — `demo/pmtiles.html` +
-       `tests/pmtiles.spec.ts` using a small vendored `.pmtiles`
-       archive (or a stubbed `pmtiles://` responder for CI).
-    4. Reference: MapML.js's
-       [src/mapml/layers/TemplatedPMTilesLayer.js](../MapML.js/src/mapml/layers/TemplatedPMTilesLayer.js)
-       for the map-link → layer wiring pattern; ignore its Leaflet-
-       specific composition (`protomapsL.leafletLayer` / `paint`).
-- **`media` attribute on `<map-link>` / `<map-style>` / `<map-layer>`**
-  *(Track C in the code)* — the viewer-level bridge
-  {@link matchMedia} is now shipped
-  ([src/elements/matchMedia.ts](src/elements/matchMedia.ts) plus
-  the `MapmlViewer.matchMedia(query)` method), so authors can call
-  `viewer.matchMedia('(map-zoom < 15) and (prefers-lang: en)')` and
-  get a live `MediaQueryList` that fires `change` on `map-moveend`
-  / `map-projectionchange` / OS-level `prefers-color-scheme` flips.
-  Supported features: `map-projection`, `map-zoom`, four
-  `map-*-easting` / `map-*-northing` bbox corners, `prefers-lang`,
-  `prefers-color-scheme`, `prefers-map-content`. Tests:
-  [src/elements/matchMedia.test.ts](src/elements/matchMedia.test.ts)
-  (20 unit tests) +
-  [tests/match-media.spec.ts](tests/match-media.spec.ts) (9 Playwright).
-  Sources:
-  [../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js](../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js).
-  All three consumers of `viewer.matchMedia(mq)` are wired:
-    - `<map-link>` observes `media`, subscribes via
-      `viewer.matchMedia(mq)`, and drives
-      `this.disabled = !mql.matches` — the existing disabled
-      cascade (link \u2192 extent \u2192 layer) picks up the rest for free.
-      See [src/elements/map-link.ts](src/elements/map-link.ts)
-      (`#registerMediaQuery` + `#teardownMediaQuery`) and
-      [tests/map-link-media.spec.ts](tests/map-link-media.spec.ts)
-      (5 tests).
-    - `<map-style>` gates its `isActive` verdict on the query
-      and (un)installs its mirrored shadow-root `<style>` in
-      lockstep; a non-matching query drops the contributor from
-      the layer's paint aggregator via `notifyStylesChanged`. See
-      [src/elements/map-style.ts](src/elements/map-style.ts)
-      (`#registerMediaQuery` + `#applyMediaMatch`) and
-      [tests/map-style-media.spec.ts](tests/map-style-media.spec.ts)
-      (7 tests).
-    - `<map-layer>` implements the "REALLY disabled" semantic:
-      on a non-matching flip, the layer is unregistered from the
-      viewer (dropped from the layer control), its group is
-      detached from `renderer.root` (nothing paints), and any
-      in-flight `src=` fetch is aborted via `#remoteLoadToken`.
-      The `disabled` attribute is set as a state marker and
-      `validateDisabled` short-circuits so the extent tally can't
-      clear it while media doesn't match. See
-      [src/elements/map-layer.ts](src/elements/map-layer.ts)
-      (`#registerMediaQuery` + `#deactivateForMedia` +
-      `#activateForMedia`) and
-      [tests/map-layer-media.spec.ts](tests/map-layer-media.spec.ts)
-      (7 tests). Double-range shape
-      (`(0 <= map-zoom <= 3)`) works too \u2014 the
-      media-query-solver decomposes it into two single-op
-      `solveUnknownFeature` callbacks that the existing
-      `solveRangeFeature` branch handles unchanged
-      ([src/elements/matchMedia.test.ts](src/elements/matchMedia.test.ts)
-      pins this via a dedicated case).
-    - `<map-link rel="stylesheet" media="\u2026">` \u2014 test-only slice
-      on top of the `<map-link>` media cascade; the stylesheet
-      contributor already tracks
-      `#stylesheetContributor.isActive` and gets re-registered
-      via the shared `#apply` / `#teardown` lifecycle when
-      `disabled` flips. See
-      [tests/map-link-stylesheet-media.spec.ts](tests/map-link-stylesheet-media.spec.ts)
-      (4 tests) + [demo/map-link-stylesheet-media.html](demo/map-link-stylesheet-media.html).
-      Includes the upstream "disabled overrides the media query
-      because they compete to change it" case \u2014 an author write
-      to `disabled = false` wins over the media matcher's most
-      recent verdict until the next `change` event fires.
-  No remaining follow-ups for `viewer.matchMedia` \u2014 all three
-  attribute consumers (`<map-link>`, `<map-style>`, `<map-layer>`)
-  and both `<map-link>` `rel` variants (`tile` / `image` /
-  `features` / `query` / `stylesheet`) are wired.
+- **Vector-tile support (PMTiles + XYZ MVT)**  *(done first-pass; gaps below)* —
+  `<map-link rel="tile" type="application/pmtiles">` (pmtiles archive
+  delivery via the `pmtiles://` protocol handler) or `<map-link
+  rel="tile" type="application/vnd.mapbox-vector-tile">` (XYZ tile
+  template served over plain HTTP), both paired with `<map-link
+  rel="stylesheet" type="application/vnd.maplibre-style+json">`.
+  Ships alongside the existing raster-tile branch — the tile-link's
+  `type` attribute picks between the three paths (raster / pmtiles /
+  MVT XYZ). MIME-type change vs MapML.js: the Leaflet-canvas-specific
+  ES-module stylesheet contract (`application/pmtiles+stylesheet`,
+  exporting `protomapsL.Sheet` / `PAINT_RULES` / `LABEL_RULES`) is
+  replaced by a plain JSON document under the
+  `application/vnd.maplibre-style+json` vendor MIME. The JSON carries
+  a MapLibre style-spec `layers[]` array plus optional top-level
+  `glyphs` (see [demo/data/pmtiles-style.json](demo/data/pmtiles-style.json)
+  for a Spearfish sample); the vector-tile link creates one MapLibre
+  `type: "vector"` source per link and adds every stylesheet entry
+  as a namespaced (`map-link-N::<author-id>`) style layer pointing
+  at that source. Discovery mirrors MapML.js's rules verbatim —
+  first `<map-link rel="stylesheet"
+  type="application/vnd.maplibre-style+json">:not([disabled])` in
+  scope (walk the parent-extent / parent-layer chain, or for
+  shadow-hosted links check the extent first then the shadow root's
+  direct children).
+
+  Sources of truth:
+    - Transport (pmtiles): [src/renderer/mapLibrePmtilesProtocol.ts](src/renderer/mapLibrePmtilesProtocol.ts)
+      registers `pmtiles://` with MapLibre once per module (idempotent
+      flag). Uses the `pmtiles` npm package's `Protocol().tile`.
+      MVT XYZ has no transport module \u2014 MapLibre's built-in HTTP
+      tile loader handles it.
+    - Renderer handle: `MapLibreVectorTileHandle` in
+      [src/renderer/MapLibreLayers.ts](src/renderer/MapLibreLayers.ts).
+      Discriminated union on `options.source`
+      (`'pmtiles'` \u2192 `{ url: 'pmtiles://...' }` source spec;
+      `'xyz-mvt'` \u2192 `{ tiles: [...], scheme: 'xyz'|'tms' }` source
+      spec). One source + one style layer per stylesheet entry;
+      `setOpacity` fans across every `*-opacity` MapLibre property
+      that applies to the style layer's type.
+    - Renderer factory: `createVectorTileLayer` in
+      [src/renderer/MapRenderer.ts](src/renderer/MapRenderer.ts) +
+      [src/renderer/MapLibreRenderer.ts](src/renderer/MapLibreRenderer.ts).
+      `VectorTileLayerOptions` is a discriminated union of
+      `PmtilesArchiveOptions` and `XyzMvtOptions`.
+    - Element wiring: `#applyVectorTile` /
+      `#applyPmtilesStylesheet` / `#findPmtilesStylesheet` /
+      `whenPmtilesStyleReady()` in
+      [src/elements/map-link.ts](src/elements/map-link.ts). Same
+      pipeline for both MIMEs; the source-spec shape is chosen off
+      the link's `type` attribute at handle-construction time.
+    - MVT XYZ fixture: a covering set of `.mvt` tiles extracted
+      from the Spearfish pmtiles archive into
+      [demo/data/mvt/{z}/{x}/{y}.mvt](demo/data/mvt/) so the demo
+      + test can round-trip the XYZ path without any external
+      dependency.
+    - Fixtures + tests:
+      [demo/pmtiles.html](demo/pmtiles.html) +
+      [tests/pmtiles.spec.ts](tests/pmtiles.spec.ts) (5 pmtiles tests)
+      and [demo/mvt-tiles.html](demo/mvt-tiles.html) +
+      [tests/mvt-tiles.spec.ts](tests/mvt-tiles.spec.ts) (5 MVT XYZ
+      tests: `{ tiles: […] }` source spec with no `pmtiles://`
+      prefix, plain-HTTP tile fetches at real z/x/y coords,
+      `<map-input>`-driven token rewriting, variable-free tref
+      warns and skips, tokens without matching `<map-input>` warns
+      and skips).
+    - Reference: MapML.js's
+      [../MapML.js/src/mapml/layers/TemplatedPMTilesLayer.js](../MapML.js/src/mapml/layers/TemplatedPMTilesLayer.js)
+      for the map-link → layer wiring pattern; ignore its Leaflet-
+      specific composition (`protomapsL.leafletLayer` / `PAINT_RULES`).
+
+  Remaining gaps:
+    - **Media-query-driven light/dark stylesheet switching** \u2014
+      MapML.js's [pmtiles styles fixture](../MapML.js/test/e2e/elements/map-link/pmtiles/map-link-pmtiles-styles.html)
+      has two sibling stylesheets and the tile link picks whichever
+      is `:not([disabled])`. Our port respects this at *initial*
+      apply, but if a sibling stylesheet flips `disabled` later
+      (media match / manual toggle), pre-registered vector-tile links
+      keep their old layers. Fix: on stylesheet enable/disable, walk
+      siblings and `refresh()` any vector-tile links whose active
+      stylesheet is *this one* (teardown case) or which currently
+      have no stylesheet (enable case). Same shape as
+      [`MapExtent.refreshLinks`](src/elements/map-extent.ts) already
+      does for `<map-select>` changes.
+    - **Live stylesheet reload on `href` change** \u2014 related to
+      above. Today an `href` swap on the stylesheet link bumps
+      `#stylesheetFetchToken` and drops `#pmtilesStyle`, but sibling
+      vector-tile links whose layer already rendered from the
+      previous stylesheet don't automatically re-apply.
+    - **Non-OSMTILE projections** \u2014 the vector source is
+      registered as-is; MapLibre's own web-mercator assumption
+      applies. Same block as everywhere else in v1.
+    - **Attribution from archive metadata** \u2014 every pmtiles
+      archive carries a TileJSON-ish header with `attribution`.
+      Today attribution comes solely from `<map-link rel="license">`
+      (matches MapML.js). Nice-to-have to also surface the archive
+      metadata into `MapmlAttributionControl`.
+    - **`setOpacity` coverage for `heatmap` / `hillshade`** \u2014
+      the `VECTOR_TILE_OPACITY_PROPS` table covers
+      `fill|line|circle|symbol|fill-extrusion|raster`. Author
+      stylesheets using `heatmap` or `hillshade` layer types won't
+      receive the layer-cascade opacity push (baseline stylesheet
+      values still apply). Trivial to extend when a fixture needs it.
+    - **Remote-layer (`<map-layer src="…">`) parity smoke test** \u2014
+      `#findPmtilesStylesheet` handles shadow-hosted layouts
+      (checks the enclosing `<map-extent>`, then shadow-root direct
+      children), but no test exercises it yet. Should port MapML.js's
+      [`dark.mapml`](../MapML.js/test/e2e/elements/map-link/pmtiles/dark.mapml) /
+      [`light.mapml`](../MapML.js/test/e2e/elements/map-link/pmtiles/light.mapml)
+      shape.
+    - **Screenshot / appearance regression** \u2014 the smoke tests
+      pin the pipeline's structural output (source / style-layer /
+      type / tile-URL shapes). A visual snapshot proving the sample
+      stylesheet actually paints matches Leaflet's Spearfish output
+      would want Playwright's `toHaveScreenshot` and a known-good
+      baseline; deferred alongside the broader visual-regression
+      story.
 - **URL paste content-type sniff** — pasting an absolute URL always
   appends a `<map-layer src="\u2026">` today. MapML.js additionally
   `fetch`es the URL and, on `Content-Type: application/json` /

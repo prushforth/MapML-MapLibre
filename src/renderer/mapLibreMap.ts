@@ -44,4 +44,12 @@ export interface MapLibreMapLike {
    * `StyleSpecification`; only `.layers[].id` is inspected.
    */
   getStyle(): { layers: Array<{ id: string; [k: string]: unknown }> };
+  /**
+   * Point the map's glyphs URL at a font server (typically the
+   * demotiles endpoint, or a self-hosted mirror). Needed for
+   * `symbol` layers with a `text-field` to render; a pmtiles
+   * stylesheet declares its preferred URL via the top-level
+   * `glyphs` field of the MapLibre style spec.
+   */
+  setGlyphs(glyphsUrl: string | null | undefined): void;
 }

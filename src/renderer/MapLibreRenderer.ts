@@ -7,6 +7,7 @@ import type {
   MapRenderer,
   RasterTileLayerOptions,
   RendererInitOptions,
+  VectorTileLayerOptions,
   WmsTileLayerOptions
 } from './MapRenderer';
 import { FeatureFocusIndex, type FeatureFocusItem } from './FeatureFocusIndex';
@@ -22,6 +23,7 @@ import {
   MapLibreFeatureHandle,
   MapLibreImageHandle,
   MapLibreRasterTileHandle,
+  MapLibreVectorTileHandle,
   MapLibreWmsTileHandle,
   type FeatureHandleEnvironment
 } from './MapLibreLayers';
@@ -335,6 +337,10 @@ export class MapLibreRenderer implements MapRenderer {
 
   createImageLayer(options: ImageLayerOptions): ImageRendererLayer {
     return new MapLibreImageHandle(this.#requireMap(), options);
+  }
+
+  createVectorTileLayer(options: VectorTileLayerOptions): RendererLayer {
+    return new MapLibreVectorTileHandle(this.#requireMap(), options);
   }
 
   createFeatureCollectionLayer(

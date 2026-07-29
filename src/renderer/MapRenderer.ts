@@ -72,6 +72,16 @@ export interface RasterTileLayerOptions {
   attribution?: string;
   minzoom?: number;
   maxzoom?: number;
+  /**
+   * Optional geographic bounding box `[west, south, east, north]`
+   * in WGS84 degrees. When set, MapLibre only requests tiles that
+   * intersect this box — the natural fit for a MapML `<map-link>`
+   * whose `<map-input type="location">` min/max declare the
+   * extent of available tiles (interpreted at the sibling
+   * `<map-input type="zoom" value="…">`'s zoom when the inputs
+   * are in `tilematrix` / `tcrs` space).
+   */
+  bounds?: [number, number, number, number];
   /** When false, the layer is added with `visibility: none`. */
   visible?: boolean;
 }
@@ -121,6 +131,11 @@ export interface WmsTileLayerOptions {
   attribution?: string;
   minzoom?: number;
   maxzoom?: number;
+  /**
+   * Optional geographic bounding box `[west, south, east, north]`
+   * in WGS84 degrees. See {@link RasterTileLayerOptions.bounds}.
+   */
+  bounds?: [number, number, number, number];
   /** When false, the layer is added with `visibility: none`. */
   visible?: boolean;
 }
@@ -193,6 +208,123 @@ export interface ImageLayerUpdate {
 }
 
 /**
+ * Options for a vector-tile layer driven by a `<map-link rel="tile">`
+ * plus a sibling `<map-link rel="stylesheet"
+ * type="application/vnd.maplibre-style+json">`.
+ *
+ * Two source formats share this shape (the stylesheet + `layers[]`
+ * pipeline is identical between them):
+ *
+ *   - **PMTiles archive** (`type="application/pmtiles"`, discriminator
+ *     `source: 'pmtiles'`). The renderer registers the `pmtiles://`
+ *     protocol handler on first use (idempotent) and creates a
+ *     `type: "vector"` source whose `url` is
+ *     `pmtiles://<tileUrl>`.
+ *   - **XYZ MVT tiles** (`type="application/vnd.mapbox-vector-tile"`,
+ *     discriminator `source: 'xyz-mvt'`). Plain HTTP delivery; no
+ *     protocol handler needed. Creates a `type: "vector"` source
+ *     whose `tiles` array is the fully-substituted tref (author-
+ *     named `{col}`/`{row}`/`{level}` already rewritten to MapLibre-
+ *     native `{x}`/`{y}`/`{z}` by the URL-template engine).
+ *
+ * Every entry in {@link VectorTileLayerCommonOptions.styleLayers} is
+ * added as a MapLibre style layer pointing at the composite source;
+ * the `source` field of each style-layer spec is overwritten with
+ * the source id we choose, so authors don't need to know it in
+ * advance. `id` on each style layer is namespaced with the composite
+ * `id` so multiple vector-tile layers on the same page don't collide.
+ *
+ * The style layers array is the MapLibre style spec's `layers[]`
+ * shape verbatim
+ * (see https://maplibre.org/maplibre-style-spec/layers/) with one
+ * small extension: the `source` field is optional and, when present,
+ * is ignored \u2014 the renderer always substitutes the composite source id.
+ */
+export interface VectorTileLayerCommonOptions {
+  /** Stable id assigned by the caller; used by `removeLayer`. */
+  id: string;
+  /**
+   * MapLibre style-spec layer specifications to add against this
+   * source. Each entry's `source` field is overwritten with the
+   * composite source id; each entry's `id` is namespaced to avoid
+   * cross-layer collisions.
+   */
+  styleLayers: ReadonlyArray<Record<string, unknown>>;
+  /**
+   * Optional glyphs URL template (MapLibre style-spec top-level
+   * `glyphs` field). Required for `symbol` layers with a
+   * `text-field` to render; a stylesheet that draws labels should
+   * ship one along with the layers.
+   *
+   * When set, the renderer forwards the value to `map.setGlyphs`
+   * so subsequent `symbol` layers on the same map can resolve
+   * fonts. Repeated calls with the same URL are effectively
+   * no-ops (MapLibre re-fetches only the ranges it needs), so
+   * multiple vector-tile handles on the same page pointing at the
+   * same font server cost one glyph fetch per range.
+   */
+  glyphs?: string;
+  /** Optional attribution HTML. */
+  attribution?: string;
+  minzoom?: number;
+  maxzoom?: number;
+  /**
+   * Optional geographic bounding box `[west, south, east, north]`
+   * in WGS84 degrees. See {@link RasterTileLayerOptions.bounds}.
+   */
+  bounds?: [number, number, number, number];
+  /** When false, the layer is added with `visibility: none`. */
+  visible?: boolean;
+}
+
+/**
+ * PMTiles archive variant of {@link VectorTileLayerOptions}. The
+ * archive URL is passed unmodified (or already prefixed with
+ * `pmtiles://`); the handle wraps it in the scheme if needed.
+ */
+export interface PmtilesArchiveOptions extends VectorTileLayerCommonOptions {
+  source: 'pmtiles';
+  /**
+   * The archive URL. Absolute URL to a `.pmtiles` archive; the
+   * renderer prefixes it with `pmtiles://` before handing it to
+   * MapLibre.
+   */
+  tileUrl: string;
+}
+
+/**
+ * XYZ MVT variant of {@link VectorTileLayerOptions}. Tiles are
+ * fetched over plain HTTP by MapLibre's native tile loader; no
+ * protocol handler is registered.
+ */
+export interface XyzMvtOptions extends VectorTileLayerCommonOptions {
+  source: 'xyz-mvt';
+  /**
+   * Fully-substituted tile URL template(s). Author-named variables
+   * (`{col}`, `{row}`, `{level}`, or MapLibre-native `{x}`/`{y}`/`{z}`)
+   * must already be rewritten to `{x}`/`{y}`/`{z}` by the URL-
+   * template engine before reaching the renderer.
+   */
+  tiles: readonly string[];
+  /** `xyz` (default) or `tms` (y-flipped). */
+  scheme?: 'xyz' | 'tms';
+}
+
+/**
+ * Discriminated union of vector-tile layer options. Callers pick a
+ * variant via the `source` discriminator; the renderer branches on
+ * it to shape the underlying MapLibre source spec.
+ */
+export type VectorTileLayerOptions = PmtilesArchiveOptions | XyzMvtOptions;
+
+/**
+ * @deprecated Use {@link VectorTileLayerOptions} directly. Retained
+ * as an alias for the pmtiles-only variant so pre-MVT callers keep
+ * compiling; new code should discriminate on `source`.
+ */
+export type PmtilesLayerOptions = PmtilesArchiveOptions;
+
+/**
  * Renderer-agnostic contract that the MapML custom elements depend on.
  *
  * The MapLibre implementation lives in `./MapLibreRenderer.ts`. A future
@@ -233,6 +365,26 @@ export interface MapRenderer {
   createFeatureCollectionLayer(
     options: FeatureCollectionLayerOptions
   ): FeatureRendererLayer;
+  /**
+   * Create a vector-tile layer and return its handle. Two source
+   * shapes are supported via the `source` discriminator on
+   * {@link VectorTileLayerOptions}:
+   *
+   *   - `'pmtiles'` \u2014 PMTiles archive. The renderer registers the
+   *     `pmtiles://` protocol handler on first use (module-scoped)
+   *     and creates a `type: "vector"` source with a `pmtiles://`-
+   *     prefixed URL.
+   *   - `'xyz-mvt'` \u2014 XYZ MVT tiles delivered over plain HTTP. No
+   *     protocol handler; creates a `type: "vector"` source with a
+   *     `tiles` array. Author-named tref variables must already be
+   *     rewritten to MapLibre-native `{x}`/`{y}`/`{z}` by the URL-
+   *     template engine.
+   *
+   * Both shapes add one MapLibre style layer per entry in
+   * {@link VectorTileLayerCommonOptions.styleLayers}. See
+   * {@link VectorTileLayerOptions} for the full contract.
+   */
+  createVectorTileLayer(options: VectorTileLayerOptions): RendererLayer;
 
   /**
    * Look up the handle previously stored by an id-keyed `add…Layer`

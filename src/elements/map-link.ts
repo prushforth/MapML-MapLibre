@@ -1,12 +1,14 @@
 import {
   formatPcrsExtent,
   osmtileGcrsToPcrs,
+  osmtilePcrsToGcrs,
   osmtilePcrsToTcrs,
   OSMTILE_TILE_SIZE,
   pcrsBoundsOverlap,
   projectionMaxZoom,
   projectionPcrsBounds,
-  type MapmlExtent
+  type MapmlExtent,
+  type PcrsBounds
 } from '../core/crs';
 import { inputsToPcrsBounds, inputsToZoomRange } from '../core/inputBounds';
 import {
@@ -35,6 +37,74 @@ let nextLinkId = 0;
 // `image/*`, matching MapML.js's `get type()` in `src/map-link.js`
 // ("return this.getAttribute('type') || 'image/*'").
 const IMAGE_TYPE = /^image\//i;
+
+/**
+ * MIME type for the pmtiles-backed `<map-link rel="tile">` variant.
+ * Matches MapML.js's `<map-link rel="tile" type="application/pmtiles">`
+ * shape. The link's `tref` points at a `.pmtiles` archive; the
+ * renderer wraps it behind the shared `pmtiles://` protocol handler
+ * and adds one style layer per entry in the sibling JSON stylesheet's
+ * `layers[]`.
+ */
+const PMTILES_TILE_TYPE = 'application/pmtiles';
+
+/**
+ * MIME type for the raw Mapbox Vector Tile variant of
+ * `<map-link rel="tile">`. Tref is an XYZ tile URL template
+ * (`https://server/{z}/{x}/{y}.mvt`, or author-named
+ * `{level}`/`{col}`/`{row}` variables backed by `<map-input>`s);
+ * the URL-template engine rewrites author variables to
+ * MapLibre-native `{z}`/`{x}`/`{y}` and the renderer serves the
+ * tiles via MapLibre's stock HTTP loader (no protocol handler
+ * needed). The style pipeline is identical to the pmtiles branch:
+ * both share the sibling `<map-link rel="stylesheet"
+ * type="application/vnd.maplibre-style+json">`'s `layers[]`.
+ *
+ * IANA-registered MIME (RFC 8447) so no vendor suffix needed.
+ */
+const MVT_TILE_TYPE = 'application/vnd.mapbox-vector-tile';
+
+/**
+ * The set of MIME types that route through the vector-tile branch
+ * (`#applyVectorTile`). Both share the same stylesheet contract
+ * (`application/vnd.maplibre-style+json`) and the same
+ * discover-stylesheet / build-layers / hand-to-renderer pipeline;
+ * they diverge only in the shape of the MapLibre source spec
+ * (`{ url: 'pmtiles://…' }` vs `{ tiles: [...] }`), which is
+ * chosen by the {@link MapLink#type} branch inside the handle.
+ */
+const VECTOR_TILE_TYPES: readonly string[] = [
+  PMTILES_TILE_TYPE,
+  MVT_TILE_TYPE
+];
+
+/**
+ * MIME type for the JSON MapLibre-style stylesheet that pairs with
+ * `<map-link rel="tile" type="application/pmtiles">` and
+ * `<map-link rel="tile" type="application/vnd.mapbox-vector-tile">`.
+ * Analogue of MapML.js's `application/pmtiles+stylesheet` (a
+ * JavaScript ES module exporting protomaps-leaflet symbolizer
+ * rules), swapped for a plain JSON document following the MapLibre
+ * style specification's `layers[]` shape
+ * (https://maplibre.org/maplibre-style-spec/layers/). Chosen `+json`
+ * structured-syntax suffix per RFC 6839 so it's clear the document
+ * is JSON.
+ *
+ * Not IANA-registered — invented for MapML the same way
+ * `application/pmtiles+stylesheet` was in MapML.js, and for the same
+ * reason: we need a way to declare the link's payload shape so the
+ * element can route it correctly.
+ */
+const MAPLIBRE_STYLE_JSON_TYPE = 'application/vnd.maplibre-style+json';
+
+/**
+ * Selector for finding an applicable MapLibre-style JSON stylesheet
+ * in the link's ancestor chain. Same shape as MapML.js's
+ * `map-link[rel="stylesheet"][type="application/pmtiles+stylesheet"]:not([disabled])`,
+ * just with the MapLibre-style-JSON MIME type substituted.
+ */
+const MAPLIBRE_STYLE_SELECTOR =
+  `map-link[rel="stylesheet"][type="${MAPLIBRE_STYLE_JSON_TYPE}"]:not([disabled])`;
 
 /**
  * Absolute-URL matcher for the {@link MapLink.#resolveAgainstBase}
@@ -135,6 +205,35 @@ export class MapLink extends HTMLElement {
    * discards its response rather than overwriting a newer one.
    */
   #stylesheetFetchToken = 0;
+  /**
+   * Parsed MapLibre style JSON for a `rel="stylesheet"
+   * type="application/vnd.maplibre-style+json"` link. Populated after the
+   * `href` has been fetched and parsed. Only the `layers[]` slice is
+   * consumed by the vector-tile link path (see {@link #applyVectorTile});
+   * the object as a whole is retained so future callers can inspect
+   * `sources` / `sprite` / etc.
+   */
+  #pmtilesStyle: {
+    layers: ReadonlyArray<Record<string, unknown>>;
+    glyphs?: string;
+  } | null = null;
+  /**
+   * In-flight (or resolved) promise for the pmtiles JSON stylesheet's
+   * fetch + parse. Sibling `<map-link rel="tile"
+   * type="application/pmtiles">` links await this via
+   * {@link whenPmtilesStyleReady} before creating their vector layer.
+   * Reset on `href` change / teardown so consumers awaiting a stale
+   * promise don't clobber a fresh one.
+   */
+  #pmtilesStyleReady: Promise<void> | null = null;
+  /**
+   * Resolver for {@link #pmtilesStyleReady}. Called from
+   * {@link #applyPmtilesStylesheet}'s success path so any awaiting
+   * pmtiles tile link unblocks; called with rejection on fetch error
+   * so a broken stylesheet doesn't hang its consumers.
+   */
+  #pmtilesStyleReadyResolve: (() => void) | null = null;
+  #pmtilesStyleReadyReject: ((err: Error) => void) | null = null;
   /**
    * The `<div>` returned by {@link getLayerControlOption} for a
    * `rel="style"` / `rel="self style"` / `rel="style self"` link —
@@ -643,11 +742,27 @@ export class MapLink extends HTMLElement {
   }
 
   async #applyTile(viewer: MapmlViewer): Promise<void> {
+    // Vector-tile branch. Both `application/pmtiles` (archive
+    // delivery) and `application/vnd.mapbox-vector-tile` (XYZ HTTP
+    // delivery) share the same stylesheet contract \u2014 a sibling
+    // `<map-link rel="stylesheet"
+    // type="application/vnd.maplibre-style+json">` whose `layers[]`
+    // describes how MapLibre should paint the vector tiles. The
+    // two shapes diverge only inside the renderer handle, where
+    // the source spec picks between `{ url: 'pmtiles://\u2026' }` and
+    // `{ tiles: [\u2026] }`.
+    if (VECTOR_TILE_TYPES.includes(this.type)) {
+      await this.#applyVectorTile(viewer);
+      return;
+    }
     if (!IMAGE_TYPE.test(this.type)) {
       console.warn(
         `<map-link rel="tile">: unsupported type ${JSON.stringify(this.type)}; ` +
-          'only image/* tile types are implemented so far. Omit the ' +
-          '`type` attribute to accept the image/* default.'
+          'supported types are image/* (raster), application/pmtiles ' +
+          `(pmtiles archive), or ${MVT_TILE_TYPE} (XYZ MVT tiles). ` +
+          'The two vector types require a sibling <map-link ' +
+          `rel="stylesheet" type="${MAPLIBRE_STYLE_JSON_TYPE}">. ` +
+          'Omit the `type` attribute to accept the image/* default.'
       );
       return;
     }
@@ -677,7 +792,7 @@ export class MapLink extends HTMLElement {
 
     const id = `map-link-${++nextLinkId}`;
     const attribution = this.#extractAttribution();
-    const zoomMeta = this.parentLayer?.zoomMeta;
+    const spec = this.#extentSpec();
 
     if (result.kind === 'wms-tile') {
       // Bbox-per-tile shape. The template URL still contains the
@@ -696,9 +811,7 @@ export class MapLink extends HTMLElement {
         scheme: this.tms ? 'tms' : 'xyz',
         visible: extent.renders,
         ...(attribution !== undefined ? { attribution } : {}),
-        ...(zoomMeta !== null && zoomMeta !== undefined
-          ? { minzoom: zoomMeta.min, maxzoom: zoomMeta.max }
-          : {})
+        ...spec
       });
     } else {
       this.#handle = viewer.renderer.createRasterTileLayer({
@@ -711,9 +824,7 @@ export class MapLink extends HTMLElement {
         scheme: this.tms ? 'tms' : 'xyz',
         visible: extent.renders,
         ...(attribution !== undefined ? { attribution } : {}),
-        ...(zoomMeta !== null && zoomMeta !== undefined
-          ? { minzoom: zoomMeta.min, maxzoom: zoomMeta.max }
-          : {})
+        ...spec
       });
     }
 
@@ -733,6 +844,278 @@ export class MapLink extends HTMLElement {
     // have been placed in when the extent connected before its links
     // had upgraded (a race common on paste / dynamic insertion).
     extent.validateDisabled();
+  }
+
+  /**
+   * Set up a `rel="tile"` link whose `type` is one of the
+   * vector-tile MIMEs \u2014 `application/pmtiles` for archive delivery
+   * or `application/vnd.mapbox-vector-tile` for XYZ HTTP delivery.
+   *
+   * Both shapes share the same rendering pipeline: a sibling
+   * `<map-link rel="stylesheet"
+   * type="application/vnd.maplibre-style+json">` supplies a MapLibre
+   * style-spec `layers[]` array (plus optional top-level `glyphs`),
+   * and the renderer factory creates one MapLibre source + one style
+   * layer per stylesheet entry. The two branches diverge only in the
+   * source spec shape:
+   *
+   *   - **pmtiles**: `{ type: 'vector', url: 'pmtiles://<tref>' }`,
+   *     served via the shared `pmtiles://` protocol handler. The
+   *     archive URL is passed to the handle as `tileUrl`; MapML
+   *     `<map-input>` variables are OPTIONAL and, when present, get
+   *     rewritten to MapLibre-native `{z}`/`{x}`/`{y}` by
+   *     {@link evaluateTileTemplate} (some pmtiles archives are
+   *     served through a paging endpoint that expects tile
+   *     coordinates in the query string).
+   *   - **XYZ MVT**: `{ type: 'vector', tiles: [<tref>] }`, served
+   *     over plain HTTP by MapLibre's built-in tile loader. The
+   *     tref MUST contain either MapLibre-native `{z}`/`{x}`/`{y}`
+   *     tokens or `<map-input>`-declared substitutes; a variable-
+   *     free tref is an authoring error.
+   *
+   * Discovery of the JSON stylesheet mirrors MapML.js's pmtiles
+   * branch in `src/map-link.js`: for local-DOM authoring, walk the
+   * ancestor chain looking for a `map-extent` / `map-layer` /
+   * `layer-` that contains an applicable stylesheet; for remote
+   * authoring (a `<map-layer src="\u2026">`), check the enclosing
+   * `<map-extent>` first, then the layer's shadow-root direct
+   * children. First hit in document order wins (matching MapML.js's
+   * "first stylesheet within scope" semantics).
+   */
+  async #applyVectorTile(viewer: MapmlViewer): Promise<void> {
+    const tref = this.tref;
+    const linkType = this.type;
+    if (!tref) {
+      console.warn(
+        `<map-link rel="tile" type="${linkType}"> missing \`tref\` attribute; ignoring.`
+      );
+      return;
+    }
+
+    const extent = this.parentExtent;
+    if (!extent) {
+      console.warn(
+        `<map-link rel="tile" type="${linkType}"> must be inside a <map-extent>. Ignoring.`
+      );
+      return;
+    }
+
+    // Discover the applicable JSON stylesheet.
+    const stylesheetLink = this.#findPmtilesStylesheet();
+    if (!stylesheetLink) {
+      console.warn(
+        `<map-link rel="tile" type="${linkType}"> tref="${tref}": ` +
+          `no applicable <map-link rel="stylesheet" type="${MAPLIBRE_STYLE_JSON_TYPE}"> ` +
+          'found in the enclosing <map-extent>, <map-layer>, or shadow root. ' +
+          'Add one alongside this link to describe how the vector tiles should be painted.'
+      );
+      return;
+    }
+
+    // Await the stylesheet's fetch + parse. If the stylesheet has a
+    // pending fetch, this yields until it settles. On rejection the
+    // stylesheet is unusable; bail with a warning rather than
+    // installing a source without any layers.
+    try {
+      await stylesheetLink.whenPmtilesStyleReady();
+    } catch (err) {
+      console.warn(
+        `<map-link rel="tile" type="${linkType}"> tref="${tref}": ` +
+          `stylesheet failed to load \u2014 ${(err as Error).message ?? String(err)}`
+      );
+      return;
+    }
+    if (!this.#connected) return;
+    const style = stylesheetLink.pmtilesStyle;
+    if (!style || !Array.isArray(style.layers) || style.layers.length === 0) {
+      console.warn(
+        `<map-link rel="tile" type="${linkType}"> tref="${tref}": ` +
+          'stylesheet has no `layers` \u2014 nothing to render.'
+      );
+      return;
+    }
+
+    // Resolve the tref. When `<map-input>` tokens are present,
+    // rewrite author-named tokens to MapLibre-native
+    // `{z}`/`{x}`/`{y}` via the URL-template engine. When absent
+    // (typical for `.pmtiles` archive URLs), pass the resolved
+    // URL through unchanged. For XYZ MVT we ADDITIONALLY warn when
+    // no tokens are present at all \u2014 a MVT XYZ template without
+    // `{z}`/`{x}`/`{y}` would ask MapLibre to fetch the same tile
+    // for every viewport, which is almost certainly a mistake.
+    let resolvedUrl: string;
+    const hasTokens = /\{[A-Za-z_][\w-]*\}/.test(tref);
+    if (hasTokens) {
+      const result = evaluateTileTemplate(tref, extent.getInputs(), extent.units);
+      if (result.kind === 'error') {
+        console.warn(
+          `<map-link rel="tile" type="${linkType}">: ${result.reason}`
+        );
+        return;
+      }
+      if (result.kind === 'wms-tile') {
+        console.warn(
+          `<map-link rel="tile" type="${linkType}"> tref="${tref}": ` +
+            'WMS-per-tile bbox variables are not supported on vector-tile trefs. ' +
+            'Use zoom / column / row inputs, or (for pmtiles) a variable-free archive URL.'
+        );
+        return;
+      }
+      resolvedUrl = this.#resolveAgainstBase(result.url);
+    } else {
+      if (linkType === MVT_TILE_TYPE) {
+        console.warn(
+          `<map-link rel="tile" type="${linkType}"> tref="${tref}": ` +
+            'XYZ MVT tref must include `{z}`/`{x}`/`{y}` (or `<map-input>`- ' +
+            'declared substitutes); a variable-free tref would fetch the same ' +
+            'tile URL for every viewport.'
+        );
+        return;
+      }
+      resolvedUrl = this.#resolveAgainstBase(tref);
+    }
+
+    await viewer.whenReady();
+    if (!this.#connected) return;
+
+    const id = `map-link-${++nextLinkId}`;
+    const attribution = this.#extractAttribution();
+    const spec = this.#extentSpec();
+    const common = {
+      id,
+      styleLayers: style.layers,
+      visible: extent.renders,
+      ...(style.glyphs !== undefined ? { glyphs: style.glyphs } : {}),
+      ...(attribution !== undefined ? { attribution } : {}),
+      ...spec
+    };
+
+    this.#handle =
+      linkType === PMTILES_TILE_TYPE
+        ? viewer.renderer.createVectorTileLayer({
+            source: 'pmtiles',
+            tileUrl: resolvedUrl,
+            ...common
+          })
+        : viewer.renderer.createVectorTileLayer({
+            source: 'xyz-mvt',
+            tiles: [resolvedUrl],
+            scheme: this.tms ? 'tms' : 'xyz',
+            ...common
+          });
+
+    this.#registeredId = id;
+    extent.group.addLayer(this.#handle);
+    extent.viewer?.notifyLayersChanged();
+    extent.validateDisabled();
+  }
+
+  /**
+   * Locate an applicable pmtiles JSON stylesheet for this link.
+   *
+   * Search rules mirror MapML.js's `<map-link>._createTemplatedLink()`
+   * pmtiles branch in `src/map-link.js`:
+   *
+   *   1. **Remote-layer (shadow-hosted) authoring**: the link lives
+   *      inside a `<map-layer src="\u2026">`'s shadow root. First look
+   *      inside the enclosing `<map-extent>`; if not found there,
+   *      look at direct-child stylesheets of the shadow root
+   *      (`:host > \u2026` in CSS terms).
+   *   2. **Local authoring**: walk the ancestor chain looking for a
+   *      `<map-extent>` / `<map-layer>` / `<layer->` that contains
+   *      the stylesheet. First match wins; document-order does the
+   *      right thing when multiple stylesheets are in scope, matching
+   *      MapML.js's "first stylesheet within scope" semantics.
+   */
+  #findPmtilesStylesheet(): MapLink | null {
+    const layer = this.parentLayer;
+    const isRemoteLayer = layer !== null && layer.hasAttribute('src');
+    if (isRemoteLayer) {
+      // Prefer a stylesheet in the enclosing map-extent.
+      const extent = this.parentExtent;
+      const inExtent = extent?.querySelector(MAPLIBRE_STYLE_SELECTOR) as
+        | MapLink
+        | null;
+      if (inExtent) return inExtent;
+      // Fall back to direct children of the layer's shadow root
+      // (`:host > selector`). Slot-crossing lookups aren't needed
+      // here because remote-content stylesheets sit as light-DOM
+      // children of the fetched MapML doc's `<map-layer>`, which we
+      // graft into the layer's shadow root at connect time.
+      const root = this.getRootNode();
+      if (root instanceof ShadowRoot) {
+        for (const child of Array.from(root.children)) {
+          if (child.matches(MAPLIBRE_STYLE_SELECTOR)) {
+            return child as MapLink;
+          }
+        }
+      }
+      return null;
+    }
+    // Local authoring: walk ancestors, checking each container-like
+    // element for a stylesheet child.
+    let el: Element | null = this.parentElement;
+    while (el) {
+      const tag = el.tagName;
+      if (tag === 'MAP-EXTENT' || tag === 'MAP-LAYER' || tag === 'LAYER-') {
+        const found = el.querySelector(MAPLIBRE_STYLE_SELECTOR) as
+          | MapLink
+          | null;
+        if (found) return found;
+      }
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  /**
+   * The parsed MapLibre style JSON, once
+   * {@link whenPmtilesStyleReady} has resolved. `null` before the
+   * first successful fetch (and after teardown). Consumed by sibling
+   * `<map-link rel="tile" type="application/pmtiles">` links via
+   * {@link #findPmtilesStylesheet}.
+   */
+  get pmtilesStyle(): {
+    layers: ReadonlyArray<Record<string, unknown>>;
+    glyphs?: string;
+  } | null {
+    return this.#pmtilesStyle;
+  }
+
+  /**
+   * Resolves once this link's pmtiles JSON stylesheet has been
+   * fetched and parsed. Returns a rejected promise on fetch failure
+   * or when the link is not a pmtiles stylesheet (so a consumer that
+   * awaits this on the wrong link doesn't hang indefinitely).
+   *
+   * Public because sibling `<map-link rel="tile"
+   * type="application/pmtiles">` links await it before creating
+   * their vector-tile layer. The promise identity is reset on each
+   * `href` change / teardown, matching the token-based fetch-flap
+   * suppression used elsewhere in this file.
+   */
+  whenPmtilesStyleReady(): Promise<void> {
+    if (this.rel !== 'stylesheet' || this.type !== MAPLIBRE_STYLE_JSON_TYPE) {
+      return Promise.reject(
+        new Error(
+          `whenPmtilesStyleReady called on a <map-link> that isn't a MapLibre-style JSON stylesheet ` +
+            `(rel="${this.rel}", type="${this.type}").`
+        )
+      );
+    }
+    // Already resolved: return a resolved promise cheaply.
+    if (this.#pmtilesStyle !== null) return Promise.resolve();
+    // In-flight fetch: piggyback on the existing promise.
+    if (this.#pmtilesStyleReady !== null) return this.#pmtilesStyleReady;
+    // No fetch has been started yet (link may not have run its
+    // `#apply()` pass, e.g. called before connectedCallback).
+    // Create the ready promise now; #applyPmtilesStylesheet will
+    // resolve/reject it when it fetches.
+    this.#pmtilesStyleReady = new Promise<void>((resolve, reject) => {
+      this.#pmtilesStyleReadyResolve = resolve;
+      this.#pmtilesStyleReadyReject = reject;
+    });
+    return this.#pmtilesStyleReady;
   }
 
   /**
@@ -1261,6 +1644,16 @@ export class MapLink extends HTMLElement {
       );
       return;
     }
+    // Branch on `type`: the JSON MapLibre-style variant is a distinct
+    // pipeline from CSS. It doesn't register with the layer's style
+    // aggregator (nothing to compile into paint expressions or mirror
+    // into a `<style>`); it just fetches the JSON, parses it, and
+    // signals sibling pmtiles tile links via
+    // {@link whenPmtilesStyleReady}.
+    if (this.type === MAPLIBRE_STYLE_JSON_TYPE) {
+      await this.#applyPmtilesStylesheet(href);
+      return;
+    }
     // Walk up to the enclosing `<map-layer>`. Missing → the link is
     // used out-of-context; log and bail. Direct-child-of-viewer
     // authoring isn't in scope for v1 — style scoping is per-layer.
@@ -1317,6 +1710,108 @@ export class MapLink extends HTMLElement {
     this.#stylesheetContributor.cssText = text;
     this.#stylesheetContributor.isActive = true;
     this.#stylesheetOwner?.notifyStylesChanged();
+  }
+
+  /**
+   * Fetch a MapLibre-style JSON document at `href` and store the
+   * parsed result on {@link #pmtilesStyle}. Signals sibling pmtiles
+   * tile links via the {@link whenPmtilesStyleReady} promise.
+   *
+   * Unlike the CSS stylesheet path, this variant does NOT register
+   * with the enclosing `<map-layer>`'s style aggregator \u2014 the
+   * output is consumed directly by the pmtiles tile-link renderer,
+   * not compiled into paint expressions for feature layers.
+   *
+   * The ready promise identity is captured at fetch start and
+   * released on completion. Consumers calling
+   * {@link whenPmtilesStyleReady} before this method runs get a
+   * pre-allocated promise that resolves when this method finishes.
+   *
+   * Concurrency: same monotonic-token guard as the CSS branch.
+   * Errors reject the ready promise so awaiting consumers unblock
+   * (rather than hang) on a broken stylesheet.
+   */
+  async #applyPmtilesStylesheet(href: string): Promise<void> {
+    // Materialise the ready promise up-front so pmtiles tile links
+    // that call `whenPmtilesStyleReady()` mid-fetch get a
+    // subscription to *this* fetch's outcome (rather than a
+    // resolved promise for the previous fetch's payload).
+    if (this.#pmtilesStyleReady === null) {
+      this.#pmtilesStyleReady = new Promise<void>((resolve, reject) => {
+        this.#pmtilesStyleReadyResolve = resolve;
+        this.#pmtilesStyleReadyReject = reject;
+      });
+    }
+
+    const token = ++this.#stylesheetFetchToken;
+    const resolvedUrl = this.#resolveAgainstBase(href);
+    let json: unknown;
+    try {
+      const response = await fetch(resolvedUrl);
+      if (!response.ok) {
+        const err = new Error(
+          `HTTP ${response.status} fetching stylesheet at ${href}`
+        );
+        console.warn(
+          `<map-link rel="stylesheet" href="${href}">: ${err.message}; ignoring.`
+        );
+        this.#pmtilesStyleReadyReject?.(err);
+        this.#pmtilesStyleReadyResolve = null;
+        this.#pmtilesStyleReadyReject = null;
+        return;
+      }
+      json = await response.json();
+    } catch (err) {
+      const wrapped =
+        err instanceof Error ? err : new Error(String(err));
+      console.warn(
+        `<map-link rel="stylesheet" href="${href}">: fetch failed \u2014 ${wrapped.message}`
+      );
+      this.#pmtilesStyleReadyReject?.(wrapped);
+      this.#pmtilesStyleReadyResolve = null;
+      this.#pmtilesStyleReadyReject = null;
+      return;
+    }
+    // Newer fetch already started (href changed, or link torn down
+    // + re-applied). Discard our response.
+    if (token !== this.#stylesheetFetchToken) return;
+    if (!this.#connected) return;
+
+    // Validate the parsed shape. MapLibre style specs are objects
+    // with a `layers` array; treat anything else as an authoring
+    // error and reject.
+    if (
+      typeof json !== 'object' ||
+      json === null ||
+      !Array.isArray((json as { layers?: unknown }).layers)
+    ) {
+      const err = new Error(
+        'MapLibre style JSON is missing a `layers` array; nothing to render.'
+      );
+      console.warn(
+        `<map-link rel="stylesheet" href="${href}"> type="${MAPLIBRE_STYLE_JSON_TYPE}": ${err.message}`
+      );
+      this.#pmtilesStyleReadyReject?.(err);
+      this.#pmtilesStyleReadyResolve = null;
+      this.#pmtilesStyleReadyReject = null;
+      return;
+    }
+
+    this.#pmtilesStyle = {
+      layers: (json as { layers: ReadonlyArray<Record<string, unknown>> })
+        .layers,
+      // Forward the optional `glyphs` field so pmtiles tile links can
+      // wire `map.setGlyphs(...)`. The value can be omitted entirely,
+      // in which case any `symbol` layer with a `text-field` will
+      // silently render nothing — the standard MapLibre behaviour
+      // when a font server isn't configured.
+      ...(typeof (json as { glyphs?: unknown }).glyphs === 'string'
+        ? { glyphs: (json as { glyphs: string }).glyphs }
+        : {})
+    };
+    this.#pmtilesStyleReadyResolve?.();
+    this.#pmtilesStyleReadyResolve = null;
+    this.#pmtilesStyleReadyReject = null;
   }
 
   /**
@@ -1559,6 +2054,23 @@ export class MapLink extends HTMLElement {
       this.#stylesheetOwner = null;
     }
 
+    // MapLibre-style JSON stylesheet: bump the fetch token so any
+    // in-flight fetch discards its response, drop the parsed style,
+    // and reject any awaiting `whenPmtilesStyleReady()` promise so
+    // consumers unblock rather than hang across a teardown.
+    if (
+      this.#pmtilesStyle !== null ||
+      this.#pmtilesStyleReady !== null
+    ) {
+      this.#stylesheetFetchToken++;
+      this.#pmtilesStyle = null;
+      const reject = this.#pmtilesStyleReadyReject;
+      this.#pmtilesStyleReady = null;
+      this.#pmtilesStyleReadyResolve = null;
+      this.#pmtilesStyleReadyReject = null;
+      reject?.(new Error('<map-link> was torn down before stylesheet loaded'));
+    }
+
     // `rel="style"` alternate-style radio option: drop the DOM
     // reference so the next `#apply()` builds a fresh element and
     // the layer control rebuild picks it up. No unregister needed
@@ -1591,6 +2103,97 @@ export class MapLink extends HTMLElement {
     // visible template on an extent should flip it (and its owning
     // layer) back to disabled without waiting for the next `moveend`.
     extent?.validateDisabled();
+  }
+
+  /**
+   * Derive the source-spec extent slice ({@link RasterTileLayerOptions.minzoom}
+   * / {@link RasterTileLayerOptions.maxzoom} /
+   * {@link RasterTileLayerOptions.bounds}) that the renderer should
+   * apply from the link's {@link extent} getter. Returns an object
+   * ready to spread into the layer options; empty when the link has
+   * no derivable extent (no tref / no parent extent).
+   *
+   * Priority (folded into `.extent`):
+   *   - **zoom range** \u2014 parent-extent `<map-meta name="zoom">`
+   *     \u2192 parent-layer `<map-meta name="zoom">` \u2192 sibling
+   *     `<map-input type="zoom">` `min`/`max` \u2192 projection default.
+   *   - **spatial bounds** \u2014 referenced `<map-input type="location">`
+   *     min/max (interpreted at the sibling zoom input's `value`
+   *     when the axes are in tilematrix/tcrs space \u2014 exactly the
+   *     "z binds x/y" contract) \u2192 parent extent's
+   *     `<map-meta name="extent">` \u2192 parent layer's
+   *     `<map-meta name="extent">` \u2192 projection default.
+   *
+   * The zoom-range fallback to "projection default" and the bounds
+   * fallback to "projection default" both mean "no useful
+   * constraint", so we deliberately suppress those cases: pushing
+   * `minzoom: 0, maxzoom: 24` and world-wide `bounds` to MapLibre
+   * would be no-ops that just add noise to the serialised style.
+   * We only forward values that came from a `<map-meta>` or
+   * `<map-input>` \u2014 anything else is "unset".
+   */
+  #extentSpec(): {
+    minzoom?: number;
+    maxzoom?: number;
+    bounds?: [number, number, number, number];
+  } {
+    const parent = this.parentExtent;
+    if (parent === null) return {};
+    const allInputs = parent.getInputs();
+    const tokens = trefTokens(this.tref);
+    const referenced =
+      tokens.length === 0
+        ? allInputs
+        : allInputs.filter((i) => tokens.includes(i.name));
+
+    const out: {
+      minzoom?: number;
+      maxzoom?: number;
+      bounds?: [number, number, number, number];
+    } = {};
+
+    // Zoom: prefer extent-meta \u2192 layer-meta \u2192 input min/max.
+    // Skip the "projection default" fallback \u2014 that's not a real
+    // constraint. Also skip when there's neither a zoom input nor
+    // any `<map-meta name="zoom">` in scope.
+    const extentZm = parent.zoomMeta;
+    const layerZm = this.parentLayer?.zoomMeta ?? null;
+    const inputZ = inputsToZoomRange(referenced);
+    if (extentZm !== null) {
+      out.minzoom = extentZm.min;
+      out.maxzoom = extentZm.max;
+    } else if (layerZm !== null) {
+      out.minzoom = layerZm.min;
+      out.maxzoom = layerZm.max;
+    } else if (inputZ !== null) {
+      out.minzoom = inputZ.minZoom;
+      out.maxzoom = inputZ.maxZoom;
+    }
+
+    // Bounds: prefer `<map-input type="location">` min/max
+    // (interpreted at the sibling zoom input's `value` for
+    // tilematrix / tcrs axes \u2014 the "z binds x/y" contract) \u2192
+    // extent-meta \u2192 layer-meta. Skip the projection default.
+    const pcrs = inputsToPcrsBounds(referenced, parent.units);
+    if (pcrs !== null) {
+      // Convert PCRS \u2192 GCRS (WGS84 degrees) for MapLibre's
+      // source-spec `bounds` field.
+      const gcrs = pcrsBoundsToGcrs(pcrs, parent.units);
+      if (gcrs !== null) out.bounds = gcrs;
+    } else {
+      const em = parent.extentMeta;
+      if (em !== null) {
+        const gcrs = pcrsBoundsToGcrs(em.bounds, parent.units);
+        if (gcrs !== null) out.bounds = gcrs;
+      } else {
+        const lm = this.parentLayer?.extentMeta ?? null;
+        if (lm !== null) {
+          const gcrs = pcrsBoundsToGcrs(lm.bounds, parent.units);
+          if (gcrs !== null) out.bounds = gcrs;
+        }
+      }
+    }
+    return out;
   }
 
   /**
@@ -1652,6 +2255,28 @@ function formatLicenseLink(title: string, href: string): string {
   const text = escapeHtml(title || href);
   if (!href) return text;
   return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${text}</a>`;
+}
+
+/**
+ * Convert a PCRS bbox (projection meters) to a MapLibre-shaped
+ * `[west, south, east, north]` GCRS bbox (WGS84 degrees) for the
+ * `bounds` field on a source spec.
+ *
+ * Returns `null` for non-OSMTILE projections \u2014 the port doesn't
+ * carry the pcrs\u2192gcrs transforms for other projections yet. Same
+ * v1 block as everywhere else; the caller silently omits `bounds`
+ * in that case (matches "no useful constraint").
+ */
+function pcrsBoundsToGcrs(
+  bounds: PcrsBounds,
+  projection: string
+): [number, number, number, number] | null {
+  if (projection !== 'OSMTILE') return null;
+  const [minX, minY] = bounds.min;
+  const [maxX, maxY] = bounds.max;
+  const [west, south] = osmtilePcrsToGcrs(minX, minY);
+  const [east, north] = osmtilePcrsToGcrs(maxX, maxY);
+  return [west, south, east, north];
 }
 
 function escapeHtml(s: string): string {
