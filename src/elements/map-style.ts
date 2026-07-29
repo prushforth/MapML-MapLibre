@@ -50,14 +50,16 @@
  * v1 aggregation model puts all features under one MapLibre source
  * per layer, so per-source scoping *is* per-layer scoping.
  *
- * ## Media queries (Track C, deferred)
+ * ## Media queries
  *
- * The `media` attribute is observed but not yet evaluated. When the
- * media-query bridge lands (`viewer.matchMedia`), a non-matching
- * media flip will remove this element's contribution from the
- * registry until it flips back. For now, a non-empty `media`
- * attribute logs a one-shot warning and the styles apply
- * unconditionally.
+ * The `media` attribute gates whether this style contributes to the
+ * layer's paint + shadow-root DOM. When the query doesn't match, the
+ * mirrored `<style>` is removed and the aggregator filters this
+ * contributor out (via {@link MapStyle.isActive}); when it matches,
+ * both come back. Ports MapML.js's `_registerMediaQuery` from
+ * `../MapML.js/src/map-style.js`. See
+ * [src/elements/matchMedia.ts](./matchMedia.ts) for the map-flavoured
+ * feature set that queries can reference.
  *
  * ## Lifecycle
  *
@@ -102,6 +104,35 @@ export class MapStyle extends HTMLElement {
 
   #connected = false;
 
+  /**
+   * Live matcher returned by {@link MapmlViewer.matchMedia} while the
+   * `media` attribute is populated. `null` when the attribute is
+   * absent / empty, or before the initial async registration
+   * completes. Owned by this element; disposed in
+   * {@link #teardownMediaQuery}.
+   */
+  #mql: MediaQueryList | null = null;
+  /**
+   * Bound change handler shared across the `#mql` lifetime. Retained
+   * so `removeEventListener` sees the same identity used at
+   * registration time — MediaQueryList keys listeners by identity.
+   */
+  #mqlChangeHandler: (() => void) | null = null;
+  /**
+   * Monotonic token bumped on every {@link #registerMediaQuery} call.
+   * When {@link MapmlViewer.whenReady} resolves we bail if the token
+   * has since moved — protects against a stale async registration
+   * clobbering a fresher `media` value or a disconnect.
+   */
+  #mqlRegisterToken = 0;
+  /**
+   * Whether the `media` query currently matches. Default `true` when
+   * the attribute is absent (matches unconditionally). Exposed
+   * indirectly via {@link isActive} to the layer aggregator; changes
+   * here trigger a `notifyStylesChanged` on the owning layer.
+   */
+  #mediaMatches = true;
+
   connectedCallback(): void {
     if (this.#connected) return;
     this.#connected = true;
@@ -125,23 +156,36 @@ export class MapStyle extends HTMLElement {
       this.#owningLayer.registerStyle(this);
     }
 
-    if (this.hasAttribute('media')) {
-      this.#warnMediaNotImplemented();
-    }
-
-    this.#installMirroredStyle();
     this.#installObserver();
+
+    // Media-query gate. If `media` is set, defer the mirror install
+    // to the first change-handler pass so a non-matching query
+    // starts off inactive without a wasted install/remove
+    // round-trip. Matches MapML.js's `<map-style>.connectedCallback`
+    // dispatch in `src/map-style.js`.
+    const mq = this.getAttribute('media') ?? '';
+    if (mq !== '') {
+      void this.#registerMediaQuery(mq);
+    } else {
+      this.#installMirroredStyle();
+    }
   }
 
   disconnectedCallback(): void {
     if (!this.#connected) return;
     this.#connected = false;
+    this.#teardownMediaQuery();
     this.#observer?.disconnect();
     this.#observer = null;
     this.#removeMirroredStyle();
     this.#owningLayer?.unregisterStyle(this);
     this.#owningLayer = null;
     this.#owningViewer = null;
+    // Reset for a possible future reconnection (e.g. re-parenting
+    // during a layer-control drag). `isActive` needs to start off
+    // in the same "matches unconditionally" state a fresh element
+    // would have.
+    this.#mediaMatches = true;
   }
 
   attributeChangedCallback(
@@ -151,12 +195,7 @@ export class MapStyle extends HTMLElement {
   ): void {
     if (!this.#connected) return;
     if (name === 'media' && oldValue !== newValue) {
-      if (newValue !== null && newValue !== '') {
-        this.#warnMediaNotImplemented();
-      }
-      // No behaviour change until Track C lands; the compile-then-
-      // rebuild path stays the same.
-      this.#owningLayer?.notifyStylesChanged();
+      void this.#registerMediaQuery(newValue ?? '');
     }
   }
 
@@ -171,13 +210,40 @@ export class MapStyle extends HTMLElement {
   }
 
   /**
+   * The current `media` attribute value, or empty string when absent.
+   * Non-empty values are compiled by
+   * {@link MapmlViewer.matchMedia} into a live matcher that gates
+   * whether this style contributes to the layer's paint. Matches
+   * MapML.js's `<map-style>.media` in `src/map-style.js`.
+   *
+   * Property writes reflect to the attribute so
+   * `style.media = '(map-zoom: 13)'` behaves the same as
+   * `style.setAttribute('media', '(map-zoom: 13)')`. Setting to the
+   * empty string / null / undefined removes the attribute (matches
+   * `<map-link>.media`; MapML.js writes the empty string as-is, but
+   * either shape triggers the "empty media matches" branch).
+   */
+  get media(): string {
+    return this.getAttribute('media') ?? '';
+  }
+  set media(value: string) {
+    if (value === '' || value === null || value === undefined) {
+      this.removeAttribute('media');
+    } else {
+      this.setAttribute('media', value);
+    }
+  }
+
+  /**
    * Whether this style is currently "live" (contributing to the
-   * layer's paint). Always true in v1 — media-query gating lands
-   * with Track C. Exposed so the layer's aggregator can filter
-   * inactive contributors uniformly.
+   * layer's paint). Tracks the current `media` query verdict:
+   * `true` when the attribute is absent or matching, `false` while
+   * a non-matching query is installed. The layer's aggregator
+   * filters inactive contributors uniformly (same predicate used by
+   * `<map-link rel="stylesheet">`).
    */
   get isActive(): boolean {
-    return true;
+    return this.#mediaMatches;
   }
 
   #installObserver(): void {
@@ -214,14 +280,91 @@ export class MapStyle extends HTMLElement {
     this.#mirroredStyle = null;
   }
 
-  #mediaWarned = false;
-  #warnMediaNotImplemented(): void {
-    if (this.#mediaWarned) return;
-    this.#mediaWarned = true;
-    console.warn(
-      '<map-style media="…">: media-query evaluation is not implemented ' +
-        'in this build; the styles will apply unconditionally. ' +
-        'Track C will wire `viewer.matchMedia` to gate contribution.'
-    );
+  /**
+   * Wire (or rewire) this element's `media` gate. Ports MapML.js's
+   * `<map-style>._registerMediaQuery` in `src/map-style.js`.
+   *
+   * - When `mq` is a non-empty string, we await
+   *   `viewer.whenReady()` (matchMedia reads the viewer's extent
+   *   for the `map-*-easting` / `map-*-northing` features), build
+   *   a fresh `MediaQueryList`, seed `#mediaMatches` from the
+   *   initial verdict via {@link #applyMediaMatch}, then subscribe
+   *   to the `change` event.
+   * - When `mq` is empty, we tear the matcher down and force
+   *   `#mediaMatches = true` — mirroring MapML.js's "no / empty
+   *   media attribute matches" branch.
+   *
+   * Idempotent per attribute value. The change handler is bound
+   * lazily on the first call so `removeEventListener` sees the
+   * same identity across re-registrations.
+   */
+  async #registerMediaQuery(mq: string): Promise<void> {
+    if (this.#mqlChangeHandler === null) {
+      this.#mqlChangeHandler = (): void => {
+        if (this.#mql === null) return;
+        this.#applyMediaMatch(this.#mql.matches);
+      };
+    }
+    this.#teardownMediaQuery();
+
+    if (mq === '') {
+      // Empty / removed media attribute: matches unconditionally.
+      this.#applyMediaMatch(true);
+      return;
+    }
+
+    const viewer = this.#owningViewer;
+    if (viewer === null) return;
+
+    this.#mqlRegisterToken += 1;
+    const token = this.#mqlRegisterToken;
+    await viewer.whenReady();
+    if (
+      token !== this.#mqlRegisterToken ||
+      !this.#connected ||
+      (this.getAttribute('media') ?? '') !== mq
+    ) {
+      return;
+    }
+    this.#mql = viewer.matchMedia(mq);
+    this.#applyMediaMatch(this.#mql.matches);
+    this.#mql.addEventListener('change', this.#mqlChangeHandler);
+  }
+
+  /**
+   * Tear down the current `#mql` subscription, if any. Idempotent.
+   * Retains `#mqlChangeHandler` across calls so a subsequent
+   * registration reuses the same bound identity.
+   */
+  #teardownMediaQuery(): void {
+    if (this.#mql !== null && this.#mqlChangeHandler !== null) {
+      this.#mql.removeEventListener('change', this.#mqlChangeHandler);
+    }
+    this.#mql = null;
+  }
+
+  /**
+   * Sync `#mediaMatches` + mirrored `<style>` presence + layer
+   * aggregator notification with the current media-query verdict.
+   * Called from every {@link #registerMediaQuery} entry point and
+   * from the `change` handler. Idempotent when the verdict hasn't
+   * flipped.
+   */
+  #applyMediaMatch(matches: boolean): void {
+    const wasActive = this.#mediaMatches;
+    const hadMirror = this.#mirroredStyle !== null;
+    this.#mediaMatches = matches;
+    if (matches && !hadMirror) {
+      this.#installMirroredStyle();
+    } else if (!matches && hadMirror) {
+      this.#removeMirroredStyle();
+    }
+    // Only re-notify when the `isActive` verdict actually changed:
+    // the layer's aggregator re-runs the compile pass on every
+    // notify, so this keeps steady-state moveend / observer
+    // triggers cheap.
+    if (matches !== wasActive) {
+      this.#owningLayer?.notifyStylesChanged();
+    }
   }
 }

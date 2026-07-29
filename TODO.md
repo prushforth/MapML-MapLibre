@@ -895,38 +895,43 @@ starting" \u2192 "further out".
   Sources:
   [../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js](../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js).
   What's still missing is the **`media` attribute** on
-  `<map-style>` and `<map-layer>` — those elements
-  need to call `viewer.matchMedia(this.media)` in their
+  `<map-layer>` — the element needs to call
+  `viewer.matchMedia(this.media)` in its
   `attributeChangedCallback`, dispose the returned matcher on
-  disconnect, and skip apply/tear-down + layer-control registration
-  while the query is not matching. `<map-link>` is done: it
-  observes `media`, subscribes via `viewer.matchMedia(mq)`, and
-  drives `this.disabled = !mql.matches` — the existing disabled
-  cascade (link → extent → layer) picks up the rest for free. See
-  [src/elements/map-link.ts](src/elements/map-link.ts)
-  (`#registerMediaQuery` + `#teardownMediaQuery`) and
-  [tests/map-link-media.spec.ts](tests/map-link-media.spec.ts)
-  (5 tests porting
-  `../MapML.js/test/e2e/elements/map-link/map-link-media.test.js`).
-  `<map-style>` is currently stubbed in
-  [src/elements/map-style.ts](src/elements/map-style.ts), which
-  observes the `media` attribute and logs a one-shot warning; the
-  compiler in
-  [src/core/mapStyleCompiler.ts](src/core/mapStyleCompiler.ts) has
-  Track-C comments. Slice scope for the next pass:
-    1. Wire `MapStyle` (attach/detach the contributor when the
-       query flips) and `MapLayer` (fully drop off the layer control
-       + renderer while the query doesn't match, matching MapML.js's
-       "REALLY disabled" semantic) to register + dispose
-       media-query listeners.
+  disconnect, and — unlike `<map-link>` / `<map-style>` — fully
+  drop off the layer control + renderer while the query is not
+  matching (MapML.js's "REALLY disabled" semantic). `<map-link>`
+  and `<map-style>` are done:
+    - `<map-link>` observes `media`, subscribes via
+      `viewer.matchMedia(mq)`, and drives
+      `this.disabled = !mql.matches` — the existing disabled
+      cascade (link \u2192 extent \u2192 layer) picks up the rest for free.
+      See [src/elements/map-link.ts](src/elements/map-link.ts)
+      (`#registerMediaQuery` + `#teardownMediaQuery`) and
+      [tests/map-link-media.spec.ts](tests/map-link-media.spec.ts)
+      (5 tests).
+    - `<map-style>` gates its `isActive` verdict on the query
+      and (un)installs its mirrored shadow-root `<style>` in
+      lockstep; a non-matching query drops the contributor from
+      the layer's paint aggregator via `notifyStylesChanged`. See
+      [src/elements/map-style.ts](src/elements/map-style.ts)
+      (`#registerMediaQuery` + `#applyMediaMatch`) and
+      [tests/map-style-media.spec.ts](tests/map-style-media.spec.ts)
+      (7 tests).
+  Slice scope for the next pass (`<map-layer media>`):
+    1. Wire `MapLayer` to register + dispose a media-query
+       listener; on a non-matching flip, fully drop off the layer
+       control + renderer (MapML.js's "REALLY disabled" — not
+       merely `disabled=true`, but actually not present in either
+       place, and not fetching a remote `src=` either).
     2. Unblock the previously SKIP'd
        [map-layer/map-layer-media.test.js](../MapML.js/test/e2e/elements/map-layer/map-layer-media.test.js)
-       / [map-link/map-link-stylesheet-media.test.js](../MapML.js/test/e2e/elements/map-link/map-link-stylesheet-media.test.js)
-       / [map-style/map-style-media.test.js](../MapML.js/test/e2e/elements/map-style/map-style-media.test.js)
+       and
+       [map-link/map-link-stylesheet-media.test.js](../MapML.js/test/e2e/elements/map-link/map-link-stylesheet-media.test.js)
        ports.
     3. Route the double-range shape
-       (`(11 < map-zoom <= 18)` — MapML.js's own fixture uses it) through
-       [src/elements/matchMedia.ts](src/elements/matchMedia.ts).
+       (`(11 < map-zoom <= 18)` — MapML.js's own fixtures use it)
+       through [src/elements/matchMedia.ts](src/elements/matchMedia.ts).
        Today the range solver only handles the single-op shape
        (`(map-zoom > 12)`); the double-range parser node
        (`context: 'range', ops: 2, minOp, minValue, maxOp, maxValue`)

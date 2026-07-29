@@ -10,7 +10,9 @@
  * descendant / combinator, `*`) are skipped with a warning. `@media`,
  * `@supports`, and other at-rules are skipped in v1; media-query
  * gating lives on the `<map-style media="…">` attribute instead
- * (evaluated via `viewer.matchMedia` — Track C).
+ * (evaluated via `viewer.matchMedia` — see
+ * [../elements/map-style.ts](../elements/map-style.ts)'s
+ * `#registerMediaQuery`).
  *
  * Declaration values are stored as source text (via `css-tree`'s
  * `generate()`), which lets MapLibre's own colour + number parsers
@@ -101,7 +103,8 @@ export function compileMapStyle(cssText: string): CompiledStyle {
     if (node.type === 'Atrule') {
       // v1: no `@media` / `@supports` / `@keyframes` / `@font-face`
       // inside `<map-style>`. Media-query gating lives on the
-      // element's `media` attribute (Track C).
+      // element's `media` attribute (see
+      // `../elements/map-style.ts` `#registerMediaQuery`).
       warnings.push(
         `<map-style>: @${node.name} is not supported (use the media attribute for zoom-scoped styling)`
       );

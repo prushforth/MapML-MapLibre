@@ -133,7 +133,7 @@ parity for the underlying behaviour.
 | elements/map-link/map-link-stylesheet-media.test.js | SKIP | n/a | | matchMedia + stylesheet. |
 | elements/map-link/map-link.test.js | PORT | partially done | [tests/smoke.spec.ts](tests/smoke.spec.ts) | "Extent bounds set by associated map-inputs min/max" partially covered (we install a layer at all). Other bounds-derivation tests pending the meta/bounds work. |
 | elements/map-link/pmtiles/map-link-pmtiles-styles.test.js | DEFER | pending | | pmtiles vector styles. Behind pmtiles loader. |
-| elements/map-style/map-style-media.test.js | SKIP | n/a | | matchMedia + `<map-style>`. |
+| elements/map-style/map-style-media.test.js | PORT | done | [tests/map-style-media.spec.ts](tests/map-style-media.spec.ts) | `<map-style media="…">` gate on the layer's paint-style aggregator + shadow-root mirrored `<style>`. 7 tests: initial matching contribution, non-matching keeps mirror out of shadow root, zoom-driven contributor swap (orange \u2192 pink), removing `media` promotes a non-matching contributor, setting non-matching drops an active one (both mid-flight setter + `setAttribute`), matching-again re-promotes, invalid-mq mid-flight drops. Assertions read MapLibre's compiled `fill-color` case expression via `map.getPaintProperty` instead of the upstream image snapshots \u2014 avoids paint-timing flakiness and pins the same cascade semantics upstream tests target. |
 | elements/map-style/map-style.test.js | DEFER | pending | | `<map-style>` element not implemented. |
 | elements/map-tile/map-tile-row-col-zoom-immutable.test.js | DEFER | pending | | `<map-tile>` element not implemented. |
 | elements/map-tile/map-tile.test.js | DEFER | pending | | as above. |
