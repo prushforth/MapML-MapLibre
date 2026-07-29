@@ -930,13 +930,22 @@ starting" \u2192 "further out".
       `solveRangeFeature` branch handles unchanged
       ([src/elements/matchMedia.test.ts](src/elements/matchMedia.test.ts)
       pins this via a dedicated case).
-  Remaining follow-ups:
-    1. Port MapML.js's
-       [map-link/map-link-stylesheet-media.test.js](../MapML.js/test/e2e/elements/map-link/map-link-stylesheet-media.test.js)
-       \u2014 the shape is the same as `map-link-media.test.js` but
-       under `rel="stylesheet"`; the current
-       `<map-link>` media path already handles it via the same
-       `disabled` cascade, so this is a test-only slice.
+    - `<map-link rel="stylesheet" media="\u2026">` \u2014 test-only slice
+      on top of the `<map-link>` media cascade; the stylesheet
+      contributor already tracks
+      `#stylesheetContributor.isActive` and gets re-registered
+      via the shared `#apply` / `#teardown` lifecycle when
+      `disabled` flips. See
+      [tests/map-link-stylesheet-media.spec.ts](tests/map-link-stylesheet-media.spec.ts)
+      (4 tests) + [demo/map-link-stylesheet-media.html](demo/map-link-stylesheet-media.html).
+      Includes the upstream "disabled overrides the media query
+      because they compete to change it" case \u2014 an author write
+      to `disabled = false` wins over the media matcher's most
+      recent verdict until the next `change` event fires.
+  No remaining follow-ups for `viewer.matchMedia` \u2014 all three
+  attribute consumers (`<map-link>`, `<map-style>`, `<map-layer>`)
+  and both `<map-link>` `rel` variants (`tile` / `image` /
+  `features` / `query` / `stylesheet`) are wired.
 - **URL paste content-type sniff** — pasting an absolute URL always
   appends a `<map-layer src="\u2026">` today. MapML.js additionally
   `fetch`es the URL and, on `Content-Type: application/json` /
