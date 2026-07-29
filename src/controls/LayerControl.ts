@@ -51,7 +51,9 @@ export class LayerControl implements IControl {
     toggle.title = 'Layers';
     toggle.setAttribute('role', 'button');
     toggle.setAttribute('aria-label', 'Layers');
-    toggle.innerHTML = LAYERS_ICON_SVG;
+    // Icon is applied via CSS background-image on
+    // .leaflet-control-layers-toggle (layerControl.css) using MapML.js's
+    // stacked-layers SVG data URI — matches the MapML.js reference.
 
     const list = document.createElement('div');
     list.className = 'leaflet-control-layers-list';
@@ -209,14 +211,4 @@ export class LayerControl implements IControl {
     first?.focus();
   }
 }
-
-/** Inline SVG of three stacked layers; mirrors Leaflet's bundled icon visually. */
-const LAYERS_ICON_SVG = /* svg */ `
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" focusable="false">
-  <g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
-    <polygon points="16,4 28,11 16,18 4,11" fill="currentColor" fill-opacity="0.15"/>
-    <polyline points="4,17 16,24 28,17"/>
-    <polyline points="4,23 16,30 28,23"/>
-  </g>
-</svg>`;
 

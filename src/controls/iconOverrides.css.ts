@@ -33,7 +33,30 @@ const FULLSCREEN_SPRITE_URL =
   // eslint-disable-next-line @typescript-eslint/quotes -- data URI must stay one string
   "url(\"data:image/svg+xml,%0A%3Csvg width='26' height='52' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'%3E%3Cg transform='translate(0 -1000.4)'%3E%3Cuse transform='translate(0 26)' width='100%25' height='100%25' xlink:href='%23a'/%3E%3Cuse transform='translate(0 26)' width='100%25' height='100%25' xlink:href='%23b'/%3E%3Cuse transform='translate(0 26)' width='100%25' height='100%25' xlink:href='%23c'/%3E%3Cuse transform='translate(0 26)' width='100%25' height='100%25' xlink:href='%23d'/%3E%3Cpath id='a' transform='translate(0 1000.4)' d='M5 15v6h6v-2H7v-4z' color='%23000' fill='%23000'/%3E%3Cpath id='b' transform='translate(0 1000.4)' d='M21 15v6h-6v-2h4v-4z' color='%23000' fill='%23000'/%3E%3Cpath d='M10 1037.4v4l1 1h4l1-1v-4l-1-1h-4z' color='%23000' fill='%23000'/%3E%3Cpath id='d' d='M5 1011.4v-6h6v2H7v4z' color='%23000' fill='%23000'/%3E%3Cpath id='c' d='M21 1011.4v-6h-6v2h4v4z' color='%23000' fill='%23000'/%3E%3C/g%3E%3C/svg%3E\")";
 
+/**
+ * MapML.js's attribution-summary icon, verbatim from
+ * `MapML.js/src/mapml/control/AttributionButton.js` `_update()`. It's
+ * Material Design's info-outline glyph: a hollow circle with a solid
+ * `i` inside. MapML.js embeds the SVG directly in the DOM using
+ * `fill="currentColor"`; we serve it as a background-image so the fill
+ * has to be an explicit colour — MapML.js's default `color: currentColor`
+ * on `.leaflet-container .leaflet-control-attribution` resolves to
+ * `#000` for its light chrome, so we bake in `#000` here.
+ */
+const ATTRIB_INFO_SVG_URL =
+  // eslint-disable-next-line @typescript-eslint/quotes -- data URI must stay one string
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000'%3E%3Cpath d='M0 0h24v24H0V0z' fill='none'/%3E%3Cpath d='M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z'/%3E%3C/svg%3E\")";
+
 export const iconOverridesCss = /* css */ `
+/* MapML.js sizes every control button uniformly at 44 x 44 with a 34px
+   glyph (see MapML.js/src/mapml.css .leaflet-bar a and
+   .leaflet-control-layers-toggle). MapLibre's defaults are 29 x 29 with
+   SVG background icons. Scale the whole ctrl-group up to match. */
+.maplibregl-ctrl-group button {
+  width: 44px;
+  height: 44px;
+}
+
 /* Zoom in / out: replace MapLibre's plus/minus SVG background on the
    icon span with MapML.js-parity text glyphs. Content goes through the
    span's own ::before so the button's default flex-centering (from
@@ -45,7 +68,7 @@ export const iconOverridesCss = /* css */ `
   align-items: center;
   justify-content: center;
   font-family: 'Lucida Console', Monaco, monospace;
-  font-size: 22px;
+  font-size: 34px;
   font-weight: 700;
   line-height: 1;
   color: #333;
@@ -62,20 +85,36 @@ export const iconOverridesCss = /* css */ `
    .maplibregl-ctrl-shrink (exit), so we set the same sprite on both and
    choose which half via background-position.
 
-   Sizing: the native sprite is 26 x 52 (two 26 x 26 frames stacked).
-   We stretch it to 100% wide, 200% tall so each frame fills the icon
-   span exactly, matching MapLibre's other icons which also fill the
-   span. Enter frame lives at 'center 0%'; exit at 'center 100%'. */
+   Sizing: MapML.js/src/mapml.css uses background-size: 38px 76px inside
+   its 44 x 44 button, with background-position: 3px 3px for enter and
+   3px -35px for exit. We now match that button size exactly (see
+   .maplibregl-ctrl-group button rule above), so those numbers apply
+   verbatim — MapML.js parity. */
 .maplibregl-ctrl-group button.maplibregl-ctrl-fullscreen .maplibregl-ctrl-icon,
 .maplibregl-ctrl-group button.maplibregl-ctrl-shrink .maplibregl-ctrl-icon {
   background-image: ${FULLSCREEN_SPRITE_URL};
   background-repeat: no-repeat;
-  background-size: 100% 200%;
+  background-size: 38px 76px;
 }
 .maplibregl-ctrl-group button.maplibregl-ctrl-fullscreen .maplibregl-ctrl-icon {
-  background-position: center 0%;
+  background-position: 3px 3px;
 }
 .maplibregl-ctrl-group button.maplibregl-ctrl-shrink .maplibregl-ctrl-icon {
-  background-position: center 100%;
+  background-position: 3px -35px;
+}
+
+/* Attribution summary button: MapML.js paints an info-outline glyph
+   inside a 30 x 30 white circle (MapML.js/src/mapml.css lines 189-210).
+   MapLibre's default is 24 x 24 with a semi-transparent-white bg and
+   its own filled 'i' icon. Override to match MapML.js visually. */
+.maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-button {
+  background-color: #fff;
+  background-image: ${ATTRIB_INFO_SVG_URL};
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 30px 30px;
+  border-radius: 50%;
+  width: 30px;
+  height: 30px;
 }
 `;
