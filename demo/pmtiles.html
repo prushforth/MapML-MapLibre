@@ -99,5 +99,37 @@
         </map-extent>
       </map-layer>
     </template>
+
+    <template data-testid="tpl-two-stylesheets">
+      <!--
+        Two sibling stylesheets in the same scope. The first
+        (light, 8 layers) wins by document order per MapML.js's
+        "first stylesheet within scope, :not([disabled])"
+        contract; flipping `disabled` on either link switches
+        which one the tile link paints with, via the runtime
+        cascade wired in `<map-link>`'s `attributeChangedCallback`.
+      -->
+      <map-layer data-testid="lyr-switch" label="Spearfish switch" checked>
+        <map-link
+          data-testid="ss-light"
+          rel="stylesheet"
+          type="application/vnd.maplibre-style+json"
+          href="./data/pmtiles-style.json"
+        ></map-link>
+        <map-link
+          data-testid="ss-dark"
+          rel="stylesheet"
+          type="application/vnd.maplibre-style+json"
+          href="./data/pmtiles-style-dark.json"
+        ></map-link>
+        <map-extent units="OSMTILE" checked>
+          <map-link
+            rel="tile"
+            type="application/pmtiles"
+            tref="./data/spearfish.pmtiles"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+    </template>
   </body>
 </html>

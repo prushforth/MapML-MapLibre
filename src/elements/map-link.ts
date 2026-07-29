@@ -235,6 +235,27 @@ export class MapLink extends HTMLElement {
   #pmtilesStyleReadyResolve: (() => void) | null = null;
   #pmtilesStyleReadyReject: ((err: Error) => void) | null = null;
   /**
+   * For `rel="tile"` vector-tile links: the `<map-link
+   * rel="stylesheet" type="application/vnd.maplibre-style+json">`
+   * currently backing this link's rendered layers, or `null` when the
+   * link is inactive. Set at the tail of {@link #applyVectorTile},
+   * cleared by {@link #teardown}. Consumed by
+   * {@link refreshIfStylesheetChanged} so a sibling stylesheet's
+   * enable/disable cascade skips tile links whose active stylesheet
+   * wouldn't change anyway \u2014 avoiding redundant renderer teardowns.
+   */
+  #activeStylesheet: MapLink | null = null;
+  /**
+   * Monotonic guard for {@link #applyVectorTile}'s async path. Bumped
+   * by {@link #teardown} (and at entry to `#applyVectorTile`) so any
+   * `await`s that resume with a stale token bail out before creating
+   * a duplicate MapLibre source / style layers. Same shape as
+   * `#stylesheetFetchToken` \u2014 without it, a `refresh()` fired mid-
+   * flight would race two `createVectorTileLayer` calls and leak the
+   * older handle.
+   */
+  #vectorTileApplyToken = 0;
+  /**
    * The `<div>` returned by {@link getLayerControlOption} for a
    * `rel="style"` / `rel="self style"` / `rel="style self"` link —
    * a radio input + label that the enclosing `<map-layer>`'s
@@ -687,6 +708,20 @@ export class MapLink extends HTMLElement {
     if (this.rel === 'features') {
       this.parentLayer?.notifyFeaturesChanged();
     }
+    // A `rel="stylesheet" type="application/vnd.maplibre-style+json"`
+    // link's `disabled` (or `href`) toggle changes which stylesheet
+    // sibling vector-tile links should pick. Cascade the re-pick
+    // through {@link refreshIfStylesheetChanged} so untouched links
+    // (those whose active stylesheet wouldn't change) short-circuit
+    // without a MapLibre teardown. Matches MapML.js's
+    // "first stylesheet within scope, `:not([disabled])`" contract
+    // dynamically rather than only at initial apply.
+    if (
+      this.rel === 'stylesheet' &&
+      this.type === MAPLIBRE_STYLE_JSON_TYPE
+    ) {
+      this.#refreshVectorTileSiblings();
+    }
   }
 
   /**
@@ -701,6 +736,74 @@ export class MapLink extends HTMLElement {
     if (!this.#connected) return;
     this.#teardown();
     void this.#apply();
+  }
+
+  /**
+   * Vector-tile-specific variant of {@link refresh}: for a
+   * `rel="tile"` link whose `type` is one of the vector-tile MIMEs,
+   * inspect which stylesheet {@link #findPmtilesStylesheet} would
+   * pick right now, and only tear down + re-apply when that answer
+   * differs from the currently active stylesheet
+   * (`#activeStylesheet`). A no-op for any other link.
+   *
+   * Called from a sibling `rel="stylesheet"
+   * type="application/vnd.maplibre-style+json"` link on
+   * enable/disable / `href` / `media` transitions via
+   * {@link #refreshVectorTileSiblings}, so the "first stylesheet
+   * within scope, `:not([disabled])`" contract stays live across
+   * runtime toggles (light/dark theme switch, `disabled` toggles
+   * from author code, etc.). Skipping the teardown when the pick
+   * wouldn't change avoids a MapLibre source rebuild + tile
+   * re-fetch on every stylesheet edit.
+   */
+  refreshIfStylesheetChanged(): void {
+    if (!this.#connected) return;
+    if (this.rel !== 'tile') return;
+    if (!VECTOR_TILE_TYPES.includes(this.type)) return;
+    const desired = this.#findPmtilesStylesheet();
+    if (desired === this.#activeStylesheet) return;
+    this.#teardown();
+    void this.#apply();
+  }
+
+  /**
+   * Iterate every vector-tile link in this stylesheet's scope and
+   * ask each to re-pick its stylesheet. Called from
+   * {@link attributeChangedCallback} on `disabled` / `href` toggles
+   * of a `rel="stylesheet"
+   * type="application/vnd.maplibre-style+json"` link, and from the
+   * success path of {@link #applyPmtilesStylesheet} (which fires on
+   * initial load + dynamic append), so the "first stylesheet within
+   * scope in document order" invariant matches MapML.js's
+   * `map-link[rel="stylesheet"][type="\u2026"]:not([disabled])`
+   * selector semantic dynamically \u2014 not only at initial apply.
+   *
+   * Scope walks the same containers `#findPmtilesStylesheet` would
+   * search: this stylesheet's parent container (map-extent, map-
+   * layer, layer-, or a shadow root for remote layers). Every
+   * light-DOM descendant of that container whose tag is `map-link`
+   * and whose `rel` / `type` mark it as a vector-tile link gets
+   * `refreshIfStylesheetChanged()`. No shadow-boundary crossing:
+   * remote-hosted stylesheets and remote-hosted tile links share
+   * the same shadow root and are both direct/deep light-DOM
+   * descendants of it.
+   */
+  #refreshVectorTileSiblings(): void {
+    if (this.rel !== 'stylesheet') return;
+    if (this.type !== MAPLIBRE_STYLE_JSON_TYPE) return;
+    const scope = this.parentNode;
+    if (scope === null) return;
+    // `parentNode` is either the container element (light DOM) or a
+    // ShadowRoot (remote-hosted). Both accept `querySelectorAll`.
+    const selector =
+      `map-link[rel="tile"][type="${PMTILES_TILE_TYPE}"], ` +
+      `map-link[rel="tile"][type="${MVT_TILE_TYPE}"]`;
+    const links = (scope as ParentNode).querySelectorAll(selector);
+    for (const el of Array.from(links)) {
+      if (el instanceof MapLink) {
+        el.refreshIfStylesheetChanged();
+      }
+    }
   }
 
   async #apply(): Promise<void> {
@@ -883,6 +986,11 @@ export class MapLink extends HTMLElement {
    * "first stylesheet within scope" semantics).
    */
   async #applyVectorTile(viewer: MapmlViewer): Promise<void> {
+    // Snapshot our monotonic token so post-await continuations can
+    // detect a mid-flight teardown/refresh (`#teardown` bumps this
+    // to signal "start over"). Every `await` below is followed by
+    // a token check.
+    const token = ++this.#vectorTileApplyToken;
     const tref = this.tref;
     const linkType = this.type;
     if (!tref) {
@@ -925,7 +1033,14 @@ export class MapLink extends HTMLElement {
       );
       return;
     }
-    if (!this.#connected) return;
+    // Bail if a `refresh()` / `disconnectedCallback` bumped the token
+    // (or disconnected us) while we were awaiting the stylesheet.
+    if (
+      token !== this.#vectorTileApplyToken ||
+      !this.#connected
+    ) {
+      return;
+    }
     const style = stylesheetLink.pmtilesStyle;
     if (!style || !Array.isArray(style.layers) || style.layers.length === 0) {
       console.warn(
@@ -976,7 +1091,14 @@ export class MapLink extends HTMLElement {
     }
 
     await viewer.whenReady();
-    if (!this.#connected) return;
+    // Second token check: `refresh()` may have fired again while
+    // the map was warming up.
+    if (
+      token !== this.#vectorTileApplyToken ||
+      !this.#connected
+    ) {
+      return;
+    }
 
     const id = `map-link-${++nextLinkId}`;
     const attribution = this.#extractAttribution();
@@ -1005,6 +1127,10 @@ export class MapLink extends HTMLElement {
           });
 
     this.#registeredId = id;
+    // Record which stylesheet backed this handle so a later cascade
+    // (see `refreshIfStylesheetChanged`) can decide whether a
+    // re-apply is actually necessary.
+    this.#activeStylesheet = stylesheetLink;
     extent.group.addLayer(this.#handle);
     extent.viewer?.notifyLayersChanged();
     extent.validateDisabled();
@@ -1812,6 +1938,23 @@ export class MapLink extends HTMLElement {
     this.#pmtilesStyleReadyResolve?.();
     this.#pmtilesStyleReadyResolve = null;
     this.#pmtilesStyleReadyReject = null;
+    // Cascade to sibling vector-tile links now that this stylesheet
+    // has usable `layers[]`. Two authoring paths matter:
+    //   * Dynamic append \u2014 a stylesheet added at runtime via
+    //     `layer.append(link)` shows up here (its `connectedCallback`
+    //     fires `#apply` -> `#applyPmtilesStylesheet`). Sibling tile
+    //     links registered before we existed had `#activeStylesheet
+    //     === null`; they now re-pick us.
+    //   * `href` swap on an existing stylesheet \u2014 the fetched
+    //     `layers[]` may differ from what its consumers were painting
+    //     with. `refreshIfStylesheetChanged` skips consumers whose
+    //     stylesheet identity didn't change (they'll pick us up
+    //     again but the layer object is the same), so this is a
+    //     no-op cascade for the common case.
+    // Tile links awaiting `whenPmtilesStyleReady()` unblock via the
+    // resolver above and don't need the cascade; the cascade covers
+    // the "no consumer was waiting yet" case.
+    this.#refreshVectorTileSiblings();
   }
 
   /**
@@ -2007,6 +2150,12 @@ export class MapLink extends HTMLElement {
   }
 
   #teardown(): void {
+    // Invalidate any in-flight `#applyVectorTile` so its post-await
+    // continuations bail before double-registering a layer. Cheap
+    // \u2014 the token is a number.
+    this.#vectorTileApplyToken++;
+    this.#activeStylesheet = null;
+
     const viewer = this.viewer ?? this.#owningViewer;
     const map = viewer?.renderer.map;
 

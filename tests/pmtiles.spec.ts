@@ -22,8 +22,8 @@ const FIXTURE = '/demo/pmtiles.html';
 interface StyleLayerInfo {
   id: string;
   type: string;
-  source?: string;
-  sourceLayer?: string;
+  source?: string | undefined;
+  sourceLayer?: string | undefined;
 }
 
 async function pmtilesLayers(page: Page): Promise<StyleLayerInfo[]> {
@@ -218,5 +218,70 @@ test.describe('pmtiles vector-tile pipeline', () => {
         })
       )
       .toBe(true);
+  });
+
+  test('flipping `disabled` on a stylesheet cascades \u2014 the tile link re-picks the next-in-scope enabled stylesheet', async ({
+    page
+  }) => {
+    // Ports MapML.js's `map-link-pmtiles-styles.html` light/dark
+    // fixture pattern. Two sibling stylesheets share a scope with
+    // one pmtiles tile link; the tile link paints with whichever
+    // stylesheet is first in document order and `:not([disabled])`.
+    // Runtime `disabled` toggles must cascade through
+    // `<map-link>`'s attributeChangedCallback so the tile link
+    // switches without the author having to remove/re-append the
+    // element.
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+
+    // Remove the default lyr-light so only the switching layer is
+    // in play, then graft the two-stylesheets template into the
+    // viewer.
+    await page.evaluate(() => {
+      document.querySelector('map-layer[data-testid="lyr-light"]')?.remove();
+      const tpl = document.querySelector(
+        'template[data-testid="tpl-two-stylesheets"]'
+      ) as HTMLTemplateElement;
+      const viewer = document.querySelector('mapml-viewer') as HTMLElement;
+      viewer.appendChild(tpl.content.cloneNode(true));
+    });
+
+    // Initial: light stylesheet (first in DOM, enabled) wins \u2014 8 style layers.
+    await expect
+      .poll(() => pmtilesLayers(page).then((l) => l.length))
+      .toBe(8);
+
+    // Flip the light stylesheet to disabled. The tile link must
+    // re-pick the dark stylesheet (4 layers) via the cascade.
+    await page.evaluate(() => {
+      document
+        .querySelector('map-link[data-testid="ss-light"]')
+        ?.setAttribute('disabled', '');
+    });
+    await expect
+      .poll(() => pmtilesLayers(page).then((l) => l.length))
+      .toBe(4);
+
+    // Re-enable light \u2014 tile link should switch back (first in
+    // document order wins again).
+    await page.evaluate(() => {
+      document
+        .querySelector('map-link[data-testid="ss-light"]')
+        ?.removeAttribute('disabled');
+    });
+    await expect
+      .poll(() => pmtilesLayers(page).then((l) => l.length))
+      .toBe(8);
+
+    // Disabling dark while light is enabled should be a no-op for
+    // the tile link (light was already the active pick).
+    await page.evaluate(() => {
+      document
+        .querySelector('map-link[data-testid="ss-dark"]')
+        ?.setAttribute('disabled', '');
+    });
+    // No churn expected: still 8 layers.
+    const layersAfter = await pmtilesLayers(page);
+    expect(layersAfter.length).toBe(8);
   });
 });

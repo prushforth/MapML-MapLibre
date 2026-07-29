@@ -24,8 +24,8 @@ const FIXTURE = '/demo/mvt-tiles.html';
 interface StyleLayerInfo {
   id: string;
   type: string;
-  source?: string;
-  sourceLayer?: string;
+  source?: string | undefined;
+  sourceLayer?: string | undefined;
 }
 
 async function mvtLayers(page: Page): Promise<StyleLayerInfo[]> {
@@ -184,7 +184,9 @@ test.describe('XYZ MVT vector-tile pipeline', () => {
       };
       const out: string[] = [];
       for (const [id, spec] of Object.entries(v.renderer.map.getStyle().sources)) {
-        if (id.startsWith('map-link-') && spec.tiles) out.push(spec.tiles[0]);
+        if (id.startsWith('map-link-') && spec.tiles && spec.tiles[0]) {
+          out.push(spec.tiles[0]);
+        }
       }
       return out;
     });

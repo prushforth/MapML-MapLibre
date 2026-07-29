@@ -832,6 +832,14 @@ starting" \u2192 "further out".
       [src/elements/map-link.ts](src/elements/map-link.ts). Same
       pipeline for both MIMEs; the source-spec shape is chosen off
       the link's `type` attribute at handle-construction time.
+      Runtime cascade for stylesheet enable/disable/`href` toggles
+      via `refreshIfStylesheetChanged` /
+      `#refreshVectorTileSiblings` \u2014 sibling vector-tile links
+      re-pick their stylesheet on each transition, matching MapML.js's
+      "first stylesheet within scope, `:not([disabled])`" contract
+      dynamically instead of only at initial apply. Guarded by a
+      per-link monotonic `#vectorTileApplyToken` so mid-flight
+      teardown/re-apply doesn't leak duplicate MapLibre sources.
     - MVT XYZ fixture: a covering set of `.mvt` tiles extracted
       from the Spearfish pmtiles archive into
       [demo/data/mvt/{z}/{x}/{y}.mvt](demo/data/mvt/) so the demo
@@ -839,37 +847,25 @@ starting" \u2192 "further out".
       dependency.
     - Fixtures + tests:
       [demo/pmtiles.html](demo/pmtiles.html) +
-      [tests/pmtiles.spec.ts](tests/pmtiles.spec.ts) (5 pmtiles tests)
-      and [demo/mvt-tiles.html](demo/mvt-tiles.html) +
-      [tests/mvt-tiles.spec.ts](tests/mvt-tiles.spec.ts) (5 MVT XYZ
+      [tests/pmtiles.spec.ts](tests/pmtiles.spec.ts) (6 pmtiles
+      tests, including a light/dark stylesheet-switch smoke that
+      flips `disabled` between two sibling stylesheets and asserts
+      the tile link's style layers re-pick) and
+      [demo/mvt-tiles.html](demo/mvt-tiles.html) +
+      [tests/mvt-tiles.spec.ts](tests/mvt-tiles.spec.ts) (7 MVT XYZ
       tests: `{ tiles: […] }` source spec with no `pmtiles://`
       prefix, plain-HTTP tile fetches at real z/x/y coords,
       `<map-input>`-driven token rewriting, variable-free tref
       warns and skips, tokens without matching `<map-input>` warns
-      and skips).
+      and skips, `<map-input>` min/max → source
+      `bounds`/`minzoom`/`maxzoom` with zoom-input `value=` binding,
+      and zoom-to-layer regression for input-derived extent).
     - Reference: MapML.js's
       [../MapML.js/src/mapml/layers/TemplatedPMTilesLayer.js](../MapML.js/src/mapml/layers/TemplatedPMTilesLayer.js)
       for the map-link → layer wiring pattern; ignore its Leaflet-
       specific composition (`protomapsL.leafletLayer` / `PAINT_RULES`).
 
   Remaining gaps:
-    - **Media-query-driven light/dark stylesheet switching** \u2014
-      MapML.js's [pmtiles styles fixture](../MapML.js/test/e2e/elements/map-link/pmtiles/map-link-pmtiles-styles.html)
-      has two sibling stylesheets and the tile link picks whichever
-      is `:not([disabled])`. Our port respects this at *initial*
-      apply, but if a sibling stylesheet flips `disabled` later
-      (media match / manual toggle), pre-registered vector-tile links
-      keep their old layers. Fix: on stylesheet enable/disable, walk
-      siblings and `refresh()` any vector-tile links whose active
-      stylesheet is *this one* (teardown case) or which currently
-      have no stylesheet (enable case). Same shape as
-      [`MapExtent.refreshLinks`](src/elements/map-extent.ts) already
-      does for `<map-select>` changes.
-    - **Live stylesheet reload on `href` change** \u2014 related to
-      above. Today an `href` swap on the stylesheet link bumps
-      `#stylesheetFetchToken` and drops `#pmtilesStyle`, but sibling
-      vector-tile links whose layer already rendered from the
-      previous stylesheet don't automatically re-apply.
     - **Non-OSMTILE projections** \u2014 the vector source is
       registered as-is; MapLibre's own web-mercator assumption
       applies. Same block as everywhere else in v1.
