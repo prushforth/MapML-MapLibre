@@ -47,6 +47,20 @@ const ATTRIB_INFO_SVG_URL =
   // eslint-disable-next-line @typescript-eslint/quotes -- data URI must stay one string
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000'%3E%3Cpath d='M0 0h24v24H0V0z' fill='none'/%3E%3Cpath d='M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z'/%3E%3C/svg%3E\")";
 
+/**
+ * MapML.js-parity geolocate icon. MapML.js's `GeolocationButton` wraps
+ * `leaflet.locatecontrol`, which renders FontAwesome's `location-arrow`
+ * glyph — a solid paper-airplane pointing upper-right. Material
+ * Design's `near_me` has the same silhouette, so we use it as a
+ * dependency-free stand-in. Applied to every geolocate state class
+ * (default / active / background / waiting / active-error) since
+ * MapML.js uses a single glyph across all states and communicates the
+ * state via container border colour, not icon swap.
+ */
+const GEOLOCATE_ARROW_SVG_URL =
+  // eslint-disable-next-line @typescript-eslint/quotes -- data URI must stay one string
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000'%3E%3Cpath d='M21 3L3 10.53v.98l6.84 2.65L12.48 21h.98L21 3z'/%3E%3C/svg%3E\")";
+
 export const iconOverridesCss = /* css */ `
 /* MapML.js sizes every control button uniformly at 44 x 44 with a 34px
    glyph (see MapML.js/src/mapml.css .leaflet-bar a and
@@ -116,5 +130,23 @@ export const iconOverridesCss = /* css */ `
   border-radius: 50%;
   width: 30px;
   height: 30px;
+}
+
+/* Geolocate button: replace MapLibre's compass-crosshair SVG with
+   MapML.js's paper-airplane arrow (Material Design near_me — same
+   silhouette as leaflet.locatecontrol's FontAwesome location-arrow).
+   Sized 24 x 24 centred inside the 44 x 44 button. Applied to all
+   state classes so tracking / background / error still use the same
+   glyph (MapML.js communicates state via container styling, not icon
+   swap). */
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate .maplibregl-ctrl-icon,
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate-active .maplibregl-ctrl-icon,
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate-background .maplibregl-ctrl-icon,
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate-waiting .maplibregl-ctrl-icon,
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate-active-error .maplibregl-ctrl-icon {
+  background-image: ${GEOLOCATE_ARROW_SVG_URL};
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 24px 24px;
 }
 `;
