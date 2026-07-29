@@ -155,8 +155,28 @@ export class MapLibreRenderer implements MapRenderer {
    */
   #mapmlLocale: Locale = defaultLocale;
 
-  init({ container, projection, center, zoom, minZoom, maxZoom, controls, locale, mapmlLocale }: RendererInitOptions): void {
+  /**
+   * Viewer-supplied callback for `<map-a>`-wrapped feature activation
+   * via mouse click or keyboard Enter / Space. Undefined when the
+   * embedding surface didn't wire feature links (e.g. tests that
+   * instantiate the renderer directly).
+   */
+  #onFeatureLinkActivate: ((item: FeatureFocusItem) => void) | undefined;
+
+  init({
+    container,
+    projection,
+    center,
+    zoom,
+    minZoom,
+    maxZoom,
+    controls,
+    locale,
+    mapmlLocale,
+    onFeatureLinkActivate
+  }: RendererInitOptions): void {
     if (mapmlLocale) this.#mapmlLocale = mapmlLocale;
+    this.#onFeatureLinkActivate = onFeatureLinkActivate;
     const opts: maplibregl.MapOptions = {
       container,
       style: EMPTY_STYLE,
@@ -230,6 +250,12 @@ export class MapLibreRenderer implements MapRenderer {
           .setLngLat(lngLat)
           .setText(item.caption)
           .addTo(currentMap);
+      },
+      // Enter / Space activation on a `<map-a>`-wrapped feature
+      // dispatches through the viewer-supplied callback so the
+      // renderer stays agnostic of `<mapml-viewer>` / `<map-layer>`.
+      (item) => {
+        this.#onFeatureLinkActivate?.(item);
       }
     );
 
@@ -523,6 +549,23 @@ export class MapLibreRenderer implements MapRenderer {
   #onFeatureClick = (e: maplibregl.MapLayerMouseEvent): void => {
     const map = this.#map;
     if (!map) return;
+    // Prefer a `<map-a>`-wrapped hit over a plain `<map-properties>`
+    // hit when both are stacked under the cursor — matches MapML.js
+    // where `attachLinkHandler`'s `mouseup` fires
+    // `Util._handleLink` before the layer's own click-popup
+    // binding (linked path is painted on top). When there's no
+    // link under the cursor, fall through to the properties popup.
+    const linkHit = this.#pickTopFeature(e, 'linkHref');
+    if (linkHit !== null) {
+      const item = this.#featureFocusIndex?.getItem(
+        String(linkHit.source ?? ''),
+        Number(linkHit.id ?? -1)
+      );
+      if (item !== undefined) {
+        this.#onFeatureLinkActivate?.(item);
+      }
+      return;
+    }
     const feature = this.#pickTopFeature(e, 'propertiesHtml');
     if (feature === null) return;
     this.#openFeatureContentPopupAt(
@@ -1085,7 +1128,7 @@ export class MapLibreRenderer implements MapRenderer {
    */
   #pickTopFeature(
     e: maplibregl.MapLayerMouseEvent,
-    requireProperty?: 'caption' | 'propertiesHtml'
+    requireProperty?: 'caption' | 'propertiesHtml' | 'linkHref'
   ): maplibregl.MapGeoJSONFeature | null {
     const map = this.#map;
     if (!map) return null;

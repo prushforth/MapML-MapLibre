@@ -682,6 +682,7 @@ export class MapLayer extends HTMLElement {
         featureEl: child,
         caption: typeof props.caption === 'string' ? props.caption : '',
         hasPopup: typeof props.propertiesHtml === 'string' && props.propertiesHtml !== '',
+        hasLink: typeof props.linkHref === 'string' && props.linkHref !== '',
         centerLng,
         centerLat,
         bboxWest,

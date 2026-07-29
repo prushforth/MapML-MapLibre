@@ -298,7 +298,7 @@ export class MapFeature extends HTMLElement {
     // child element carries no class of its own.
     const featureClassTokens = readClassTokens(this);
     const out: GeoJSON.Feature[] = [];
-    for (const { shape, source } of shapesWithSource) {
+    for (const { shape, source, linkWrapper } of shapesWithSource) {
       const perShape: Record<string, unknown> = { ...sharedProperties };
       const tokens =
         readClassTokens(source) ??
@@ -307,6 +307,22 @@ export class MapFeature extends HTMLElement {
       if (tokens !== null) {
         perShape.className = tokens.join(' ');
         perShape.classNames = tokens;
+      }
+      // `<map-a>` wrapper (innermost) around this shape → bake the
+      // link's `href` / `target` / `type` / `inplace` into the
+      // emitted feature's properties so the renderer's click handler
+      // and the FeatureFocusIndex's Enter/Space handler can dispatch
+      // via `handleFeatureLink` without re-crawling the DOM.
+      if (linkWrapper !== null) {
+        const href = linkWrapper.getAttribute('href');
+        if (href !== null && href !== '') {
+          perShape.linkHref = href;
+          const target = linkWrapper.getAttribute('target');
+          if (target !== null && target !== '') perShape.linkTarget = target;
+          const type = linkWrapper.getAttribute('type');
+          if (type !== null && type !== '') perShape.linkType = type;
+          if (linkWrapper.hasAttribute('inplace')) perShape.linkInplace = true;
+        }
       }
       // Emit exactly one Feature via `shapesToGeoJson` on a single-
       // element shape list so the projection + CS conversion stays

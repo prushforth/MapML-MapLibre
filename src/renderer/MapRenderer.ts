@@ -43,6 +43,20 @@ export interface RendererInitOptions {
    * once-per-install policy).
    */
   mapmlLocale?: Locale;
+  /**
+   * Callback fired when the user activates a `<map-a>`-wrapped
+   * feature via mouse click or keyboard Enter/Space. Reciever is
+   * responsible for dispatching the link (see
+   * `../core/featureLinks.ts#handleFeatureLink` for the MapML.js
+   * `Util._handleLink` port). Optional — when absent, feature-link
+   * activation is a no-op and the popup pipeline continues to
+   * handle `<map-properties>` as before.
+   *
+   * Kept as an init-time hook (rather than an event on the map) so
+   * the renderer doesn't have to know about `<mapml-viewer>` — the
+   * viewer wires the callback with a bound `this`.
+   */
+  onFeatureLinkActivate?: (item: FeatureFocusItem) => void;
 }
 
 export interface RasterTileLayerOptions {

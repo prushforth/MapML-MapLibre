@@ -25,6 +25,14 @@ export interface FeatureFocusItem {
   caption: string;
   /** True when the feature carries `<map-properties>` and can open a popup. */
   hasPopup: boolean;
+  /**
+   * True when the feature is wrapped in a `<map-a href>` link
+   * (`linkHref` present in `properties`). Keyboard Enter/Space
+   * activation dispatches via
+   * {@link import('../core/featureLinks').handleFeatureLink}
+   * before falling through to any `<map-properties>` popup.
+   */
+  hasLink: boolean;
   /** Feature centroid — [longitude, latitude]. Used to project to screen. */
   centerLng: number;
   centerLat: number;
@@ -80,6 +88,21 @@ export type OpenFeaturePopupHandler = (
   item: FeatureFocusItem,
   sourceProxy: HTMLElement,
   lngLat: LngLat
+) => void;
+
+/**
+ * Callback fired when a focus proxy activates a `<map-a>` link via
+ * Enter / Space. Semantic parity with MapML.js's per-`<map-a>`
+ * `keypress`+`Enter/Space` branch in
+ * `../MapML.js/src/mapml/features/path.js#attachLinkHandler`. The
+ * renderer wires this up to
+ * {@link import('../core/featureLinks').handleFeatureLink} so the
+ * link dispatch shares its `<map-layer>` insertion / `window.open`
+ * / `_top` navigation logic with the mouse-click path.
+ */
+export type ActivateFeatureLinkHandler = (
+  item: FeatureFocusItem,
+  sourceProxy: HTMLElement
 ) => void;
 
 /**
@@ -152,6 +175,13 @@ export class FeatureFocusIndex {
   #locale: Locale;
   #openPopup: OpenFeaturePopupHandler;
   /**
+   * Renderer-supplied callback for `<map-a>`-wrapped feature
+   * activation via Enter / Space. Fires only when the focused item's
+   * baked `properties` carry a `linkHref` string. See
+   * {@link ActivateFeatureLinkHandler}.
+   */
+  #onActivateLink: ActivateFeatureLinkHandler;
+  /**
    * Renderer-supplied callback for the on-focus caption tooltip.
    * Fires with the focused item (and its centroid `LngLat`) on
    * `focusin`; fires with `(null, null)` on container-wide
@@ -193,12 +223,14 @@ export class FeatureFocusIndex {
     map: MapLibreMap,
     locale: Locale,
     openPopup: OpenFeaturePopupHandler,
-    onFocusCaption: FocusCaptionHandler = () => {}
+    onFocusCaption: FocusCaptionHandler = () => {},
+    onActivateLink: ActivateFeatureLinkHandler = () => {}
   ) {
     this.#map = map;
     this.#locale = locale;
     this.#openPopup = openPopup;
     this.#onFocusCaption = onFocusCaption;
+    this.#onActivateLink = onActivateLink;
 
     // Anchor the proxy container between the canvas and the control
     // container so the natural tab order is canvas → proxies →
@@ -301,6 +333,19 @@ export class FeatureFocusIndex {
     if (idx >= 0) this.#setCurrent(idx);
     entry.proxy.focus();
     return true;
+  }
+
+  /**
+   * Look up the {@link FeatureFocusItem} registered for the given
+   * (source, feature) pair. Returns `undefined` when nothing matches.
+   * Used by the renderer's mouse-click path to resolve a
+   * `MapGeoJSONFeature` hit back to the authoring `<map-feature>`
+   * element so `handleFeatureLink` can address the owning
+   * `<map-layer>` for `_self` / `_parent` link semantics.
+   */
+  getItem(sourceId: string, featureId: number): FeatureFocusItem | undefined {
+    const key = FeatureFocusIndex.#keyOf(sourceId, featureId);
+    return this.#entries.get(key)?.item;
   }
 
   destroy(): void {
@@ -607,11 +652,22 @@ export class FeatureFocusIndex {
       case 'Enter':
       case ' ':
       case 'Spacebar': {
+        // Precedence: `<map-a>` link wins over `<map-properties>`
+        // popup on keyboard activation (matches MapML.js —
+        // `attachLinkHandler`'s `keypress` branch fires
+        // `Util._handleLink` and doesn't open the popup for the
+        // same feature). A feature with neither is a no-op.
+        const entry = this.#sorted[idx]!;
+        if (entry.item.hasLink) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.#onActivateLink(entry.item, entry.proxy);
+          return;
+        }
         // Only open a popup for features that declared
         // `<map-properties>`. Keyboard activation of a caption-only
         // feature is a no-op (matches MapML.js's `onEachFeature`
         // guard: `if (options.properties) L.marker.bindPopup(...)`).
-        const entry = this.#sorted[idx]!;
         if (!entry.item.hasPopup) return;
         e.preventDefault();
         e.stopPropagation();

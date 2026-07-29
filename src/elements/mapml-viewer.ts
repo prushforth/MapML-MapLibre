@@ -38,6 +38,8 @@ import { featurePopupCss } from '../renderer/featurePopup.css';
 import { featureFocusCss } from '../renderer/FeatureFocusIndex';
 import { type Locale, getViewerLocale, M } from '../i18n/locale';
 import type { QueryFeatureProperties } from '../core/queryResponse';
+import { handleFeatureLink, readFeatureLink } from '../core/featureLinks';
+import { MapFeature } from './map-feature';
 import type { MapLayer } from './map-layer';
 import type { MapExtent } from './map-extent';
 import type { MapLink } from './map-link';
@@ -362,7 +364,24 @@ ${featureFocusCss}`;
       // renderer-owned surfaces MapLibre doesn't localise for us
       // (feature-popup "Zoom to here" link + `dfFeatureCaption`
       // fallback heading).
-      mapmlLocale: this.locale
+      mapmlLocale: this.locale,
+      // `<map-a>`-wrapped feature activation (mouse click or
+      // keyboard Enter/Space on a focused proxy). Route through
+      // {@link handleFeatureLink} so `_self` / `_parent` / `_blank`
+      // / `_top` semantics + `#z,lon,lat` pan-only shape work
+      // identically across input modalities. Keeping this outside
+      // the renderer means the renderer stays free of any
+      // `<mapml-viewer>` / `<map-layer>` imports.
+      onFeatureLinkActivate: (item) => {
+        const link = readFeatureLink(item.properties);
+        if (link === null) return;
+        // `item.featureEl` is the `<map-feature>` that emitted
+        // this focus item; walk to its owning `<map-layer>` for
+        // the `_self` in-place-replace semantics.
+        const owningLayer =
+          item.featureEl instanceof MapFeature ? item.featureEl.parentLayer : null;
+        handleFeatureLink(this, owningLayer, link);
+      }
     };
     // Honour viewer-level <map-meta name="zoom" content="min=…,max=…">
     // as the renderer's zoom bounds. Layer-level meta is handled

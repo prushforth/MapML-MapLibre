@@ -2,6 +2,7 @@ import { MapmlViewer } from './elements/mapml-viewer';
 import { MapLayer } from './elements/map-layer';
 import { MapExtent } from './elements/map-extent';
 import { MapFeature } from './elements/map-feature';
+import { MapA } from './elements/map-a';
 import { MapInput } from './elements/map-input';
 import { MapLink } from './elements/map-link';
 import { MapMeta } from './elements/map-meta';
@@ -15,6 +16,7 @@ export {
   MapLayer,
   MapExtent,
   MapFeature,
+  MapA,
   MapInput,
   MapLink,
   MapMeta,
@@ -114,6 +116,7 @@ if (typeof customElements !== 'undefined') {
   define('map-layer', MapLayer);
   define('map-extent', MapExtent);
   define('map-feature', MapFeature);
+  define('map-a', MapA);
   define('map-input', MapInput);
   define('map-meta', MapMeta);
   define('map-select', MapSelect);

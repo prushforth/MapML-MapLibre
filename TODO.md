@@ -852,28 +852,6 @@ starting" \u2192 "further out".
   custom element; `mapml2geojson` already unwraps `<map-a>` wrappers
   around geometries but nothing renders / navigates them. Close to
   starting.
-- **Control-icon overrides for visual parity with MapML.js** — swap
-  MapLibre's default control icons (zoom in / zoom out / fullscreen /
-  geolocate / attribution `i`) for our own inline-SVG data URIs so
-  the viewer's chrome looks the same as MapML.js's. MapML.js overrides
-  the same slots via CSS `background-image: url("data:image/svg+xml,…")`
-  in `../MapML.js/src/mapml/../mapml.css:225-303` and inline SVG in
-  `../MapML.js/src/mapml/control/AttributionButton.js:63` — copy those
-  data URIs into a new `iconOverrides.css.ts` and inject alongside
-  `layerControlCss` / `reloadButtonCss` in
-  [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts) (see
-  the `style.textContent` block in the constructor). Sub-tasks:
-    1. New `src/controls/iconOverrides.css.ts` exporting a
-       backtick-string of `.maplibregl-ctrl-zoom-in`,
-       `-zoom-out`, `-fullscreen`, `-geolocate`, `-attrib`
-       overrides.
-    2. Wire into the viewer's shadow-root style string.
-    3. Follow-up: `@media (prefers-color-scheme: dark)` variants
-       for each icon so the viewer picks up the user's system
-       preference automatically. Deferred — icons + palette
-       first, dark-mode swap second. Not urgent, but nice-to-have
-       for screenshot testing (identical MapML-MapLibre and
-       MapML.js screenshots make diffs meaningful).
 - **PMTiles support** — `<map-link rel="tile" type="application/pmtiles">`
   + `<map-link rel="stylesheet" type="application/pmtiles+stylesheet">`.
   MapLibre is a first-class PMTiles target: the `pmtiles` npm package
@@ -937,9 +915,6 @@ starting" \u2192 "further out".
        `map-*-northing`) and on `prefers-color-scheme` change.
     3. Wire `MapLink`, `MapStyle`, `MapLayer` to register + dispose
        media-query listeners; teardown → re-apply on flip.
-    4. Cross-refs the dark-mode icon overrides above:
-       `<map-style media="(prefers-color-scheme: dark)">` becomes
-       a real authoring tool once media queries evaluate.
 - **URL paste content-type sniff** — pasting an absolute URL always
   appends a `<map-layer src="\u2026">` today. MapML.js additionally
   `fetch`es the URL and, on `Content-Type: application/json` /

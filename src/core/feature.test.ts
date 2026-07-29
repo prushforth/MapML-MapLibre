@@ -211,7 +211,11 @@ describe('shapesFromGeometry', () => {
   });
 
   it('ignores unsupported geometry element names', () => {
-    const g = geometry([shape('map-geometrycollection', ['0 0 1 1'])]);
+    // `<map-circle>` isn't a real MapML shape element; skipped silently
+    // (matches MapML.js's forgiving `_convertMarkup` pass, which only
+    // recognises the primitive shapes plus the `<map-a>` / `<map-span>`
+    // / `<map-geometrycollection>` wrappers).
+    const g = geometry([shape('map-circle', ['0 0 1 1'])]);
     expect(shapesFromGeometry(g)).toEqual([]);
   });
 
