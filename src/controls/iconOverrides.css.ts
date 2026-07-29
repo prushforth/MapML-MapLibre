@@ -62,13 +62,19 @@ const GEOLOCATE_ARROW_SVG_URL =
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000'%3E%3Cpath d='M21 3L3 10.53v.98l6.84 2.65L12.48 21h.98L21 3z'/%3E%3C/svg%3E\")";
 
 export const iconOverridesCss = /* css */ `
-/* MapML.js sizes every control button uniformly at 44 x 44 with a 34px
-   glyph (see MapML.js/src/mapml.css .leaflet-bar a and
-   .leaflet-control-layers-toggle). MapLibre's defaults are 29 x 29 with
-   SVG background icons. Scale the whole ctrl-group up to match. */
+/* MapML.js sizes its control buttons at 39 x 40 with a 1px border
+   (Leaflet default), and MapLibre defaults to 29 x 29 with a 2px
+   box-shadow ring. Split the difference at a uniform 40 x 40 and
+   trim the ring to 1px to match MapML.js's border weight.
+
+   The box-shadow selector must include :not(:empty) to out-specify
+   MapLibre's own .maplibregl-ctrl-group:not(:empty) rule. */
+.maplibregl-ctrl-group:not(:empty) {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1);
+}
 .maplibregl-ctrl-group button {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
 }
 
 /* Zoom in / out: replace MapLibre's plus/minus SVG background on the
@@ -82,7 +88,7 @@ export const iconOverridesCss = /* css */ `
   align-items: center;
   justify-content: center;
   font-family: 'Lucida Console', Monaco, monospace;
-  font-size: 34px;
+  font-size: 30px;
   font-weight: 700;
   line-height: 1;
   color: #333;
@@ -100,21 +106,19 @@ export const iconOverridesCss = /* css */ `
    choose which half via background-position.
 
    Sizing: MapML.js/src/mapml.css uses background-size: 38px 76px inside
-   its 44 x 44 button, with background-position: 3px 3px for enter and
-   3px -35px for exit. We now match that button size exactly (see
-   .maplibregl-ctrl-group button rule above), so those numbers apply
-   verbatim — MapML.js parity. */
+   its 44 x 44 button. Scaled proportionally for our 40 x 40 button:
+   34 x 68 sprite, position 3px 3px (enter) / 3px -31px (exit). */
 .maplibregl-ctrl-group button.maplibregl-ctrl-fullscreen .maplibregl-ctrl-icon,
 .maplibregl-ctrl-group button.maplibregl-ctrl-shrink .maplibregl-ctrl-icon {
   background-image: ${FULLSCREEN_SPRITE_URL};
   background-repeat: no-repeat;
-  background-size: 38px 76px;
+  background-size: 34px 68px;
 }
 .maplibregl-ctrl-group button.maplibregl-ctrl-fullscreen .maplibregl-ctrl-icon {
   background-position: 3px 3px;
 }
 .maplibregl-ctrl-group button.maplibregl-ctrl-shrink .maplibregl-ctrl-icon {
-  background-position: 3px -35px;
+  background-position: 3px -31px;
 }
 
 /* Attribution summary button: MapML.js paints an info-outline glyph

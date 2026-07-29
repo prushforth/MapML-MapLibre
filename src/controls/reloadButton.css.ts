@@ -4,16 +4,16 @@
  * MapLibre's default `.maplibregl-ctrl-group button` is a 29×29 px block
  * with no font size set on it, which makes the inherited `↺` glyph
  * render small and off-centre. These rules flex-centre the inner span
- * and bump the glyph size to match MapML.js's `.mapml-reload-button`
- * (44×44 button, 34px glyph — see MapML.js/src/mapml.css line 107).
+ * and size the button to match the rest of our controls (40×40 with a
+ * 30px glyph — see `iconOverrides.css`).
  */
 export const reloadButtonCss = /* css */ `
 .mapml-reload-button button.mapml-button {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   color: #333;
 }
@@ -24,7 +24,7 @@ export const reloadButtonCss = /* css */ `
   justify-content: center;
   width: 100%;
   height: 100%;
-  font-size: 34px;
+  font-size: 30px;
   font-weight: 700;
   line-height: 1;
 }
