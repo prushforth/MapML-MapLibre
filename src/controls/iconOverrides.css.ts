@@ -52,14 +52,38 @@ const ATTRIB_INFO_SVG_URL =
  * `leaflet.locatecontrol`, which renders FontAwesome's `location-arrow`
  * glyph — a solid paper-airplane pointing upper-right. Material
  * Design's `near_me` has the same silhouette, so we use it as a
- * dependency-free stand-in. Applied to every geolocate state class
- * (default / active / background / waiting / active-error) since
- * MapML.js uses a single glyph across all states and communicates the
- * state via container border colour, not icon swap.
+ * dependency-free stand-in.
+ *
+ * `leaflet.locatecontrol` communicates state via fill colour on the
+ * same silhouette (see its own CSS, `L.Control.Locate.css`):
+ *   - OFF        → `black`
+ *   - ACTIVE     → `rgb(32, 116, 182)`  (blue)   — Leaflet's `.active`
+ *                                                  (tracking, not following)
+ *   - FOLLOWING  → `rgb(252, 132, 40)`  (orange) — Leaflet's `.following`
+ *                                                  (tracking + centred on user)
+ *
+ * MapLibre's `GeolocateControl` uses class modifiers on the button:
+ *   - default (no modifier)              → OFF
+ *   - `.maplibregl-ctrl-geolocate-active`     → FOLLOWING (ACTIVE_LOCK)
+ *   - `.maplibregl-ctrl-geolocate-background` → ACTIVE, not following
+ *                                                (user panned away)
+ * so we emit three separately-tinted background-images and let the
+ * later cascade rules for `-active` / `-background` win over the base
+ * black icon. WAITING and ACTIVE_ERROR keep the black icon — MapML.js
+ * doesn't distinguish those visually either (leaflet.locatecontrol
+ * swaps to a black spinner glyph, but that's out of scope here).
  */
-const GEOLOCATE_ARROW_SVG_URL =
+const GEOLOCATE_ARROW_SVG_URL_BLACK =
   // eslint-disable-next-line @typescript-eslint/quotes -- data URI must stay one string
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000'%3E%3Cpath d='M21 3L3 10.53v.98l6.84 2.65L12.48 21h.98L21 3z'/%3E%3C/svg%3E\")";
+// FOLLOWING (ACTIVE_LOCK): orange rgb(252, 132, 40) = #fc8428
+const GEOLOCATE_ARROW_SVG_URL_ORANGE =
+  // eslint-disable-next-line @typescript-eslint/quotes -- data URI must stay one string
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fc8428'%3E%3Cpath d='M21 3L3 10.53v.98l6.84 2.65L12.48 21h.98L21 3z'/%3E%3C/svg%3E\")";
+// BACKGROUND (last-known): blue rgb(32, 116, 182) = #2074b6
+const GEOLOCATE_ARROW_SVG_URL_BLUE =
+  // eslint-disable-next-line @typescript-eslint/quotes -- data URI must stay one string
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%232074b6'%3E%3Cpath d='M21 3L3 10.53v.98l6.84 2.65L12.48 21h.98L21 3z'/%3E%3C/svg%3E\")";
 
 export const iconOverridesCss = /* css */ `
 /* MapML.js sizes its control buttons at 39 x 40 with a 1px border
@@ -139,16 +163,44 @@ export const iconOverridesCss = /* css */ `
 /* Geolocate button: replace MapLibre's compass-crosshair SVG with
    MapML.js's paper-airplane arrow (Material Design near_me — same
    silhouette as leaflet.locatecontrol's FontAwesome location-arrow).
-   Sized 24 x 24 centred inside the 44 x 44 button. Applied to all
-   state classes so tracking / background / error still use the same
-   glyph (MapML.js communicates state via container styling, not icon
-   swap). */
-.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate .maplibregl-ctrl-icon,
-.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate-active .maplibregl-ctrl-icon,
-.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate-background .maplibregl-ctrl-icon,
-.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate-waiting .maplibregl-ctrl-icon,
-.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate-active-error .maplibregl-ctrl-icon {
-  background-image: ${GEOLOCATE_ARROW_SVG_URL};
+   Sized 24 x 24 centred inside the 40 x 40 button.
+
+   MapML.js communicates tracking state via icon fill colour rather
+   than glyph swap (see leaflet.locatecontrol's L.Control.Locate.css):
+     - default   -> black arrow
+     - active    (following, ACTIVE_LOCK) -> orange arrow
+     - background (last-known, panned away) -> blue arrow
+
+   SPECIFICITY NOTE: MapLibre's own maplibre-gl.css targets state
+   variants with a compound selector:
+     .maplibregl-ctrl button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active .maplibregl-ctrl-icon
+   which is (0,4,1). We must match or exceed that — and appear later
+   in source order — to win the cascade. Hence every state override
+   below uses the same compound .maplibregl-ctrl-geolocate.<state>
+   shape. The OFF-state rule only needs (0,3,1) because MapLibre's
+   corresponding rule is also (0,3,1) and ours comes later. */
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate .maplibregl-ctrl-icon {
+  background-image: ${GEOLOCATE_ARROW_SVG_URL_BLACK};
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 24px 24px;
+}
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-waiting .maplibregl-ctrl-icon,
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active-error .maplibregl-ctrl-icon,
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-background-error .maplibregl-ctrl-icon {
+  background-image: ${GEOLOCATE_ARROW_SVG_URL_BLACK};
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 24px 24px;
+}
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active .maplibregl-ctrl-icon {
+  background-image: ${GEOLOCATE_ARROW_SVG_URL_ORANGE};
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 24px 24px;
+}
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-background .maplibregl-ctrl-icon {
+  background-image: ${GEOLOCATE_ARROW_SVG_URL_BLUE};
   background-repeat: no-repeat;
   background-position: center;
   background-size: 24px 24px;
