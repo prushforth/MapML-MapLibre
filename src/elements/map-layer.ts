@@ -81,7 +81,7 @@ let nextFeatureLayerId = 0;
  * and the `checked` state, and toggles `checked` when the user clicks.
  */
 export class MapLayer extends HTMLElement {
-  static readonly observedAttributes = ['checked', 'label', 'hidden', 'opacity', 'disabled', 'src'] as const;
+  static readonly observedAttributes = ['checked', 'label', 'hidden', 'opacity', 'disabled', 'src', 'media'] as const;
 
   /**
    * Internal {@link MapmlLayerGroup} that owns:
@@ -155,6 +155,48 @@ export class MapLayer extends HTMLElement {
    * `validateDisabled`, matching MapML.js.
    */
   #writingDisabled = false;
+
+  /**
+   * Live matcher returned by {@link MapmlViewer.matchMedia} while the
+   * `media` attribute is populated. `null` when the attribute is
+   * absent / empty / whitespace-only, or before the initial async
+   * registration completes. Owned by this layer; disposed in
+   * {@link #teardownMediaQuery}.
+   */
+  #mql: MediaQueryList | null = null;
+  /**
+   * Bound change handler shared across the `#mql` lifetime. Retained
+   * so `removeEventListener` sees the same identity used at
+   * registration time — MediaQueryList keys listeners by identity.
+   */
+  #mqlChangeHandler: (() => void) | null = null;
+  /**
+   * Monotonic token bumped on every {@link #registerMediaQuery} call.
+   * When {@link MapmlViewer.whenReady} resolves we bail if the token
+   * has since moved — protects against a stale async registration
+   * clobbering a fresher `media` value or a disconnect.
+   */
+  #mqlRegisterToken = 0;
+  /**
+   * Whether the `media` query currently matches. Default `true` when
+   * the attribute is absent / empty / whitespace-only (matches
+   * unconditionally, mirroring MapML.js's "no / empty media
+   * attribute matches" branch). When `false`, the layer is REALLY
+   * disabled — unregistered from the viewer (out of the layer
+   * control) and detached from `renderer.root` (nothing paints) —
+   * matching MapML.js's `<map-layer>._registerMediaQuery` +
+   * `_onRemove` / `_onAdd` cycle.
+   */
+  #mediaMatches = true;
+  /**
+   * `true` while {@link #deactivateForMedia} has torn the layer off
+   * the viewer + renderer root. Guards against
+   * `#activateForMedia` doing redundant work when the layer is
+   * already active, and vice versa. Distinct from `#mediaMatches`
+   * so a fresh (never-activated) element doesn't run the
+   * activate branch spuriously.
+   */
+  #mediaDeactivated = false;
 
   /**
    * Direct `<map-feature>` children currently tracked for the layer's
@@ -309,6 +351,33 @@ export class MapLayer extends HTMLElement {
    */
   get disabled(): boolean {
     return this.hasAttribute('disabled');
+  }
+
+  /**
+   * The current `media` attribute value, or empty string when absent.
+   * When non-empty, the layer is gated by a {@link MediaQueryList}
+   * the viewer builds via {@link MapmlViewer.matchMedia}: whenever
+   * the query does not match, the layer is REALLY disabled — the
+   * `disabled` attribute is set (as a state marker), the layer is
+   * removed from the layer control (via
+   * `viewer.unregisterLayer`), and its group is detached from
+   * `renderer.root` (so nothing paints). `src=` fetches are aborted
+   * via the standard `#remoteLoadToken` bump. Mirrors MapML.js's
+   * `<map-layer>._registerMediaQuery` / `_onRemove` / `_onAdd`.
+   *
+   * Setting the empty string / null / undefined removes the
+   * attribute — matches the setter used by `<map-link>` and
+   * `<map-style>`.
+   */
+  get media(): string {
+    return this.getAttribute('media') ?? '';
+  }
+  set media(value: string) {
+    if (value === '' || value === null || value === undefined) {
+      this.removeAttribute('media');
+    } else {
+      this.setAttribute('media', value);
+    }
   }
 
   get label(): string {
@@ -921,12 +990,26 @@ export class MapLayer extends HTMLElement {
     if (this.hasAttribute('src')) {
       void this.#loadRemote();
     }
+    // Register the `media` gate after the initial setup. If the
+    // query doesn't match, `#registerMediaQuery` will call
+    // `#deactivateForMedia` — a small wasted round-trip (register,
+    // then immediately unregister) but keeps the "matches from the
+    // start" fast path allocation-free. Matches MapML.js's
+    // `<map-layer>.connectedCallback` ordering, which does the
+    // same "apply then media-gate" dance.
+    const mq = this.getAttribute('media') ?? '';
+    if (mq !== '') {
+      void this.#registerMediaQuery(mq);
+    }
   }
 
   disconnectedCallback(): void {
     // See connectedCallback: skip unregister when the layer is only
     // being re-parented as part of a drag-to-reorder DOM shuffle.
     if (this.hasAttribute('data-moving')) return;
+    // Drop the media-query subscription first so a resolving async
+    // registration can't race the rest of the teardown.
+    this.#teardownMediaQuery();
     // Symmetric with the connectedCallback bind — remove with the
     // exact same function identity so the listener actually detaches.
     this.removeEventListener('changestyle', this.#changeStyleListener);
@@ -958,6 +1041,12 @@ export class MapLayer extends HTMLElement {
     this.#owningViewer?.renderer.root.removeLayer(this.#group);
     this.#owningViewer?.unregisterLayer(this);
     this.#owningViewer = null;
+    // Reset media-query state so a possible future reconnection
+    // (re-parenting during layer-control drag, or JS-driven
+    // append after detach) starts from the same "matches
+    // unconditionally" state a fresh element would have.
+    this.#mediaMatches = true;
+    this.#mediaDeactivated = false;
   }
 
   attributeChangedCallback(
@@ -965,12 +1054,25 @@ export class MapLayer extends HTMLElement {
     _oldValue: string | null,
     newValue: string | null
   ): void {
+    if (name === 'media') {
+      // Media changes route through the media-query pipeline. The
+      // pre-connect burst is a no-op — `connectedCallback` runs the
+      // initial registration itself.
+      if (!this.isConnected) return;
+      void this.#registerMediaQuery(newValue ?? '');
+      return;
+    }
     if (name === 'src') {
       // Attribute observer fires both for the initial parse-time
       // attribute (before `connectedCallback`) and for later
       // mutations. Gate on `isConnected` so the pre-connect burst is
       // a no-op — `connectedCallback` runs the initial load.
       if (!this.isConnected) return;
+      // Media-deactivated: don't spin up a fetch while the layer is
+      // supposed to be REALLY disabled. The pending `src` value is
+      // preserved as an attribute; the `#activateForMedia` path
+      // will pick it up on re-enable.
+      if (this.#mediaDeactivated) return;
       if (newValue === null) {
         // `src` removed: tear down remote content and revert to
         // light-DOM authoring (the shadow root remains attached,
@@ -1046,6 +1148,13 @@ export class MapLayer extends HTMLElement {
    * extents lands in a defined state.
    */
   validateDisabled(): boolean {
+    // Media-forced disabled overrides the extent tally. The
+    // `disabled` attribute has already been written by
+    // {@link #deactivateForMedia}; short-circuit so a subsequent
+    // extent tally doesn't clear it. Matches MapML.js's semantic:
+    // a media-mismatched layer is disabled regardless of what its
+    // extents say (there's nothing to render either way).
+    if (!this.#mediaMatches) return true;
     let total = 0;
     let disabled = 0;
     for (const ext of this.#extents()) {
@@ -1462,6 +1571,217 @@ export class MapLayer extends HTMLElement {
     this.#fetchError = false;
     this.viewer?.notifyLayersChanged();
     this.validateDisabled();
+  }
+
+  /**
+   * Wire (or rewire) this layer's `media` gate.
+   *
+   * Ports MapML.js's `<map-layer>._registerMediaQuery` in
+   * `src/layer.js`. Idempotent per attribute value; the change
+   * handler is bound lazily on the first call so
+   * `removeEventListener` sees the same identity across
+   * re-registrations.
+   *
+   * - When `mq` is a non-empty / non-whitespace-only string, we
+   *   await `viewer.whenReady()` (matchMedia reads
+   *   `viewer.extent` for the bbox features), build a fresh
+   *   `MediaQueryList`, seed `#mediaMatches` from the initial
+   *   verdict via {@link #applyMediaMatch}, then subscribe to the
+   *   `change` event.
+   * - When `mq` is empty / whitespace-only, we tear the matcher
+   *   down and force `#mediaMatches = true` — mirroring
+   *   MapML.js's "no / empty media attribute matches" branch. Also
+   *   mirrors upstream's `_registerMediaQuery(newValue)` where
+   *   `newValue` is `null`.
+   *
+   * When the query stops matching, {@link #deactivateForMedia}
+   * fully unregisters the layer from the viewer (layer control),
+   * detaches its group from `renderer.root` (nothing paints), and
+   * aborts any in-flight remote fetch. When it starts matching
+   * again, {@link #activateForMedia} restores all three.
+   */
+  async #registerMediaQuery(mq: string): Promise<void> {
+    if (this.#mqlChangeHandler === null) {
+      this.#mqlChangeHandler = (): void => {
+        if (this.#mql === null) return;
+        this.#applyMediaMatch(this.#mql.matches);
+      };
+    }
+    this.#teardownMediaQuery();
+
+    // Whitespace-only or empty is equivalent to no media attribute —
+    // matches MapML.js's `<map-layer>` media-media test which uses
+    // `l.setAttribute('media', ' ')` to expect an "enabled" outcome.
+    const trimmed = mq.trim();
+    if (trimmed === '') {
+      this.#applyMediaMatch(true);
+      return;
+    }
+
+    const viewer = this.#owningViewer;
+    if (viewer === null) return;
+
+    this.#mqlRegisterToken += 1;
+    const token = this.#mqlRegisterToken;
+    await viewer.whenReady();
+    if (
+      token !== this.#mqlRegisterToken ||
+      !this.isConnected ||
+      (this.getAttribute('media') ?? '') !== mq
+    ) {
+      return;
+    }
+    this.#mql = viewer.matchMedia(mq);
+    this.#applyMediaMatch(this.#mql.matches);
+    this.#mql.addEventListener('change', this.#mqlChangeHandler);
+  }
+
+  /**
+   * Tear down the current `#mql` subscription, if any. Idempotent.
+   * Retains `#mqlChangeHandler` across calls so a subsequent
+   * registration reuses the same bound identity.
+   */
+  #teardownMediaQuery(): void {
+    if (this.#mql !== null && this.#mqlChangeHandler !== null) {
+      this.#mql.removeEventListener('change', this.#mqlChangeHandler);
+    }
+    this.#mql = null;
+  }
+
+  /**
+   * Sync `#mediaMatches` + activation state with the current
+   * media-query verdict. Called from every
+   * {@link #registerMediaQuery} entry point and from the `change`
+   * handler. Idempotent when the verdict hasn't flipped.
+   */
+  #applyMediaMatch(matches: boolean): void {
+    if (matches === this.#mediaMatches) {
+      // No verdict change, but the initial pass may still have
+      // pending activation work (e.g. connectedCallback registered
+      // us then `#registerMediaQuery` fires with matches=true).
+      // Both cases where `matches === this.#mediaMatches`:
+      //   - initial matches=true, deactivated=false: no-op.
+      //   - initial matches=false, deactivated=false: still need
+      //     to deactivate (handled below).
+      if (matches || this.#mediaDeactivated) return;
+    }
+    this.#mediaMatches = matches;
+    if (matches) {
+      this.#activateForMedia();
+    } else {
+      this.#deactivateForMedia();
+    }
+  }
+
+  /**
+   * REALLY disable the layer — unregister from the viewer (drops
+   * the fieldset from the layer control), detach its group from
+   * `renderer.root` (nothing paints), bump the remote-load token
+   * to abort any in-flight fetch, and set `disabled=""` as a
+   * user-visible state marker.
+   *
+   * Idempotent. Guarded by `#mediaDeactivated` so a spurious
+   * repeated call is cheap. Ports MapML.js's `_onRemove` slice used
+   * inside the media change handler.
+   */
+  #deactivateForMedia(): void {
+    if (this.#mediaDeactivated) return;
+    this.#mediaDeactivated = true;
+
+    // Abort any in-flight remote fetch. `#loadRemote` compares the
+    // token after each `await`; a bump here causes it to bail.
+    this.#remoteLoadToken++;
+    // For remote (`src=`) layers, drop the grafted shadow content
+    // so features / extents / links inside disconnect and clean up
+    // their own state via their own `disconnectedCallback`s.
+    // Inline (light-DOM) authoring is left alone — those elements
+    // are not part of the shadow, and MapML.js also doesn't touch
+    // light-DOM children unless `src` is set (`if (this.src)
+    // this.innerHTML = ''` in `src/layer.js`).
+    if (this.hasAttribute('src') && this.shadowRoot) {
+      this.shadowRoot.replaceChildren();
+    }
+    // Tear down the aggregated feature composite; inline features
+    // still exist in the DOM but their handle is gone. On re-enable
+    // we rebuild via `notifyFeaturesChanged`.
+    if (this.#featureHandle !== null) {
+      this.#group.removeLayer(this.#featureHandle);
+      this.#featureHandle.remove();
+      this.#featureHandle = null;
+    }
+
+    // Detach the group from `renderer.root` — this is what actually
+    // stops the layer painting. Child extent / link handles stay in
+    // the group (and re-attach with the group on re-enable), so we
+    // don't need to walk them individually.
+    this.#owningViewer?.renderer.root.removeLayer(this.#group);
+    // Unregister from the viewer's layer list — this is what drops
+    // the fieldset from the layer control.
+    this.#owningViewer?.unregisterLayer(this);
+
+    // Set the `disabled` state marker. Guard the observer so
+    // `attributeChangedCallback('disabled', …)` doesn't re-enter
+    // `validateDisabled`.
+    this.#writingDisabled = true;
+    try {
+      this.setAttribute('disabled', '');
+    } finally {
+      this.#writingDisabled = false;
+    }
+
+    this.#owningViewer?.notifyLayersChanged();
+  }
+
+  /**
+   * Undo {@link #deactivateForMedia}. Restores the viewer + renderer
+   * registration and, for `src=` layers, kicks off a fresh
+   * `#loadRemote`. Removes the `disabled` state marker (subsequent
+   * `validateDisabled` calls may re-add it based on the extent tally).
+   *
+   * Idempotent. Guarded by `#mediaDeactivated` so a spurious call
+   * is cheap.
+   */
+  #activateForMedia(): void {
+    if (!this.#mediaDeactivated) {
+      // The layer was never deactivated (media matched from the
+      // start) — no work to do beyond ensuring the disabled
+      // attribute reflects the extent tally.
+      this.validateDisabled();
+      return;
+    }
+    this.#mediaDeactivated = false;
+
+    // Restore renderer + layer-control registration in the same
+    // order as `connectedCallback`.
+    this.#owningViewer?.registerLayer(this);
+    const root = this.#owningViewer?.renderer.root;
+    if (root && !root.hasLayer(this.#group)) {
+      root.addLayer(this.#group);
+    }
+    this.#group.setChecked(this.checked);
+
+    // Clear the media-forced `disabled` state marker before
+    // re-tallying. `validateDisabled` may set it again if every
+    // extent is disabled, but that's the correct semantic.
+    this.#writingDisabled = true;
+    try {
+      this.removeAttribute('disabled');
+    } finally {
+      this.#writingDisabled = false;
+    }
+
+    // Restart the remote fetch (for `<map-layer src=…>`) so the
+    // shadow content re-grafts and its extents / features register.
+    // For inline (light-DOM) layers, re-run the aggregate rebuild
+    // so any registered features paint again.
+    if (this.hasAttribute('src')) {
+      void this.#loadRemote();
+    } else if (this.#features.size > 0) {
+      this.notifyFeaturesChanged();
+    }
+
+    this.validateDisabled();
+    this.#owningViewer?.notifyLayersChanged();
   }
 
   /**

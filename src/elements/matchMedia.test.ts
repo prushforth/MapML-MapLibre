@@ -165,6 +165,24 @@ describe('matchMedia — map-zoom', () => {
     expect(matchMedia.call(viewer, '(map-zoom > 15)').matches).toBe(false);
   });
 
+  it('supports the double-range shape (0 <= map-zoom <= 3)', () => {
+    // The media-query-solver decomposes double-range queries into two
+    // single-op unknown-feature callbacks (one for each side), so
+    // this is handled by the same solveRangeFeature branch as
+    // single-op queries. MapML.js's own fixtures use this shape
+    // (`(0 <= map-zoom <= 3)`, `(11 < map-zoom <= 18)`), so keep it
+    // pinned as a compatibility guarantee.
+    const viewer = new MockViewer();
+    viewer.zoom = 2;
+    expect(matchMedia.call(viewer, '(0 <= map-zoom <= 3)').matches).toBe(true);
+    viewer.zoom = 4;
+    expect(matchMedia.call(viewer, '(0 <= map-zoom <= 3)').matches).toBe(false);
+    viewer.zoom = 14;
+    expect(matchMedia.call(viewer, '(11 < map-zoom <= 18)').matches).toBe(true);
+    viewer.zoom = 10;
+    expect(matchMedia.call(viewer, '(11 < map-zoom <= 18)').matches).toBe(false);
+  });
+
   it('re-evaluates on map-moveend and fires change', () => {
     const viewer = new MockViewer();
     viewer.zoom = 10;

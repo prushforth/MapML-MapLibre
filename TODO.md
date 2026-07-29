@@ -894,14 +894,7 @@ starting" \u2192 "further out".
   [tests/match-media.spec.ts](tests/match-media.spec.ts) (9 Playwright).
   Sources:
   [../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js](../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js).
-  What's still missing is the **`media` attribute** on
-  `<map-layer>` — the element needs to call
-  `viewer.matchMedia(this.media)` in its
-  `attributeChangedCallback`, dispose the returned matcher on
-  disconnect, and — unlike `<map-link>` / `<map-style>` — fully
-  drop off the layer control + renderer while the query is not
-  matching (MapML.js's "REALLY disabled" semantic). `<map-link>`
-  and `<map-style>` are done:
+  All three consumers of `viewer.matchMedia(mq)` are wired:
     - `<map-link>` observes `media`, subscribes via
       `viewer.matchMedia(mq)`, and drives
       `this.disabled = !mql.matches` — the existing disabled
@@ -918,24 +911,32 @@ starting" \u2192 "further out".
       (`#registerMediaQuery` + `#applyMediaMatch`) and
       [tests/map-style-media.spec.ts](tests/map-style-media.spec.ts)
       (7 tests).
-  Slice scope for the next pass (`<map-layer media>`):
-    1. Wire `MapLayer` to register + dispose a media-query
-       listener; on a non-matching flip, fully drop off the layer
-       control + renderer (MapML.js's "REALLY disabled" — not
-       merely `disabled=true`, but actually not present in either
-       place, and not fetching a remote `src=` either).
-    2. Unblock the previously SKIP'd
-       [map-layer/map-layer-media.test.js](../MapML.js/test/e2e/elements/map-layer/map-layer-media.test.js)
-       and
+    - `<map-layer>` implements the "REALLY disabled" semantic:
+      on a non-matching flip, the layer is unregistered from the
+      viewer (dropped from the layer control), its group is
+      detached from `renderer.root` (nothing paints), and any
+      in-flight `src=` fetch is aborted via `#remoteLoadToken`.
+      The `disabled` attribute is set as a state marker and
+      `validateDisabled` short-circuits so the extent tally can't
+      clear it while media doesn't match. See
+      [src/elements/map-layer.ts](src/elements/map-layer.ts)
+      (`#registerMediaQuery` + `#deactivateForMedia` +
+      `#activateForMedia`) and
+      [tests/map-layer-media.spec.ts](tests/map-layer-media.spec.ts)
+      (7 tests). Double-range shape
+      (`(0 <= map-zoom <= 3)`) works too \u2014 the
+      media-query-solver decomposes it into two single-op
+      `solveUnknownFeature` callbacks that the existing
+      `solveRangeFeature` branch handles unchanged
+      ([src/elements/matchMedia.test.ts](src/elements/matchMedia.test.ts)
+      pins this via a dedicated case).
+  Remaining follow-ups:
+    1. Port MapML.js's
        [map-link/map-link-stylesheet-media.test.js](../MapML.js/test/e2e/elements/map-link/map-link-stylesheet-media.test.js)
-       ports.
-    3. Route the double-range shape
-       (`(11 < map-zoom <= 18)` — MapML.js's own fixtures use it)
-       through [src/elements/matchMedia.ts](src/elements/matchMedia.ts).
-       Today the range solver only handles the single-op shape
-       (`(map-zoom > 12)`); the double-range parser node
-       (`context: 'range', ops: 2, minOp, minValue, maxOp, maxValue`)
-       falls through to `'unknown'`.
+       \u2014 the shape is the same as `map-link-media.test.js` but
+       under `rel="stylesheet"`; the current
+       `<map-link>` media path already handles it via the same
+       `disabled` cascade, so this is a test-only slice.
 - **URL paste content-type sniff** — pasting an absolute URL always
   appends a `<map-layer src="\u2026">` today. MapML.js additionally
   `fetch`es the URL and, on `Content-Type: application/json` /
