@@ -60,7 +60,7 @@ const ABSOLUTE_URL_RE = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
  * `self`, `license`, `stylesheet`, …) are recognised but currently no-ops.
  */
 export class MapLink extends HTMLElement {
-  static readonly observedAttributes = ['rel', 'tref', 'type', 'tms', 'disabled', 'href'] as const;
+  static readonly observedAttributes = ['rel', 'tref', 'type', 'tms', 'disabled', 'href', 'media'] as const;
 
   /**
    * Renderer-side layer id we registered under. Retained for logging
@@ -154,6 +154,35 @@ export class MapLink extends HTMLElement {
   #owningViewer: MapmlViewer | null = null;
   #owningExtent: MapExtent | null = null;
 
+  /**
+   * Live matcher returned by {@link MapmlViewer.matchMedia} while the
+   * `media` attribute is populated. `null` when the attribute is
+   * absent / empty, or before the initial async registration completes.
+   * Owned by this link; disposed in {@link #teardownMediaQuery}.
+   */
+  #mql: MediaQueryList | null = null;
+  /**
+   * Bound change handler shared across the `#mql` lifetime.
+   * Retained so `removeEventListener` sees the same identity used at
+   * registration time — MapLibre / MediaQueryList both key listeners
+   * by identity, and re-binding on every registration would leak the
+   * previous closure.
+   *
+   * The handler's job is trivial: flip `this.disabled` to match the
+   * inverted verdict. All downstream teardown/reapply cascades
+   * through the existing `disabled` attributeChangedCallback path
+   * (which calls {@link #teardown} + {@link #apply}), matching
+   * MapML.js's `<map-link>._registerMediaQuery` shape.
+   */
+  #mqlChangeHandler: (() => void) | null = null;
+  /**
+   * Monotonic token bumped on every {@link #registerMediaQuery} call.
+   * When {@link MapmlViewer.whenReady} resolves we bail if the token
+   * has since moved — protects against a stale async registration
+   * clobbering a fresher `media` value or a disconnect.
+   */
+  #mqlRegisterToken = 0;
+
   get rel(): string {
     return (this.getAttribute('rel') ?? '').toLowerCase();
   }
@@ -192,6 +221,25 @@ export class MapLink extends HTMLElement {
   set disabled(value: boolean) {
     if (value) this.setAttribute('disabled', '');
     else this.removeAttribute('disabled');
+  }
+
+  /**
+   * The current `media` attribute value, or empty string when absent.
+   * When non-empty, the link is gated by a {@link MediaQueryList} the
+   * viewer builds via {@link MapmlViewer.matchMedia}: whenever the
+   * query does not match, this link is `disabled` (via {@link disabled}),
+   * which cascades through the existing extent/layer disabled tally.
+   * Matches MapML.js's `<map-link>.media` on `src/map-link.js`.
+   */
+  get media(): string {
+    return this.getAttribute('media') ?? '';
+  }
+  set media(value: string) {
+    if (value === '' || value === null || value === undefined) {
+      this.removeAttribute('media');
+    } else {
+      this.setAttribute('media', value);
+    }
   }
 
   get viewer(): MapmlViewer | null {
@@ -485,6 +533,16 @@ export class MapLink extends HTMLElement {
     ) as MapExtent | null;
     this.#connected = true;
     void this.#apply();
+    // Register the media-query gate after the initial apply, matching
+    // MapML.js's `<map-link>.connectedCallback` ordering. When the
+    // media query doesn't match, `#registerMediaQuery` sets
+    // `this.disabled = true`, which triggers the usual
+    // `attributeChangedCallback` → `#teardown` cascade — a small
+    // wasted round-trip on the mismatch case, but keeps the
+    // "matches from the start" fast path allocation-free.
+    if (this.media !== '') {
+      void this.#registerMediaQuery(this.media);
+    }
   }
 
   disconnectedCallback(): void {
@@ -492,13 +550,29 @@ export class MapLink extends HTMLElement {
     // being re-parented as part of a drag-to-reorder DOM shuffle.
     if (this.closest('[data-moving]')) return;
     this.#connected = false;
+    this.#teardownMediaQuery();
     this.#teardown();
     this.#owningViewer = null;
     this.#owningExtent = null;
   }
 
-  attributeChangedCallback(): void {
+  attributeChangedCallback(
+    name: string,
+    oldValue: string | null,
+    newValue: string | null
+  ): void {
     if (!this.#connected) return;
+    if (name === 'media') {
+      // Media changes route through the media-query pipeline, which
+      // in turn drives `disabled` — that then re-enters
+      // `attributeChangedCallback('disabled', …)` and runs the usual
+      // teardown + apply below. Skipping the direct teardown here
+      // avoids a redundant round-trip on the (common) mismatch case.
+      if (oldValue !== newValue) {
+        void this.#registerMediaQuery(newValue ?? '');
+      }
+      return;
+    }
     // Simplest correct strategy: tear down and re-register.
     this.#teardown();
     void this.#apply();
@@ -1357,6 +1431,84 @@ export class MapLink extends HTMLElement {
    */
   getLayerControlOption(): HTMLDivElement | null {
     return this.#styleOption;
+  }
+
+  /**
+   * Wire (or rewire) this link's `media` gate.
+   *
+   * Ports MapML.js's `<map-link>._registerMediaQuery` in
+   * `src/map-link.js`. Idempotent per attribute value; the change
+   * handler is bound lazily on the first call so
+   * `removeEventListener` sees the same identity across
+   * re-registrations.
+   *
+   * - When `mq` is a non-empty string, we await the viewer's
+   *   `whenReady` (`viewer.matchMedia` needs a live extent for the
+   *   `map-*-easting` / `map-*-northing` features), build a fresh
+   *   `MediaQueryList`, run the change handler once to seed
+   *   `disabled`, and subscribe to the `change` event.
+   * - When `mq` is empty, we tear the matcher down and force
+   *   `disabled = false`, mirroring MapML.js's "no / empty media
+   *   attribute matches" branch.
+   *
+   * All downstream teardown / re-apply cascades through the
+   * `disabled` attribute observer — we intentionally don't call
+   * `#apply` / `#teardown` here directly, so this method has a
+   * single side effect (`this.disabled = …`) and stays cheap on
+   * repeated calls.
+   */
+  async #registerMediaQuery(mq: string): Promise<void> {
+    if (this.#mqlChangeHandler === null) {
+      this.#mqlChangeHandler = (): void => {
+        if (this.#mql === null) return;
+        this.disabled = !this.#mql.matches;
+      };
+    }
+    // Drop any prior subscription first, in every branch — a media
+    // attribute swap (or removal) is authoritative.
+    this.#teardownMediaQuery();
+
+    if (mq === '') {
+      // Empty / removed media attribute: matches unconditionally.
+      // Force `disabled = false`; the attribute observer will fire
+      // `#apply` if we were previously disabled.
+      this.disabled = false;
+      return;
+    }
+
+    const viewer = this.viewer ?? this.#owningViewer;
+    if (viewer === null) return;
+
+    // Guard against a stale `whenReady` resolution clobbering a
+    // fresher `media` value. Bumped for each registration; the
+    // resolve callback bails if the token has moved.
+    this.#mqlRegisterToken += 1;
+    const token = this.#mqlRegisterToken;
+    await viewer.whenReady();
+    if (
+      token !== this.#mqlRegisterToken ||
+      !this.#connected ||
+      this.media !== mq
+    ) {
+      return;
+    }
+    this.#mql = viewer.matchMedia(mq);
+    // Initial evaluation seeds `disabled` before we subscribe, so
+    // the attribute observer runs at most once per registration.
+    this.#mqlChangeHandler();
+    this.#mql.addEventListener('change', this.#mqlChangeHandler);
+  }
+
+  /**
+   * Tear down the current `#mql` subscription, if any. Idempotent.
+   * Retains `#mqlChangeHandler` across calls so a subsequent
+   * registration reuses the same bound identity.
+   */
+  #teardownMediaQuery(): void {
+    if (this.#mql !== null && this.#mqlChangeHandler !== null) {
+      this.#mql.removeEventListener('change', this.#mqlChangeHandler);
+    }
+    this.#mql = null;
   }
 
   #teardown(): void {

@@ -137,25 +137,15 @@ Sources of truth:
 
 - **Back/Forward UI** — shipped via the context menu (Alt+ArrowLeft /
   Alt+ArrowRight and the menu items themselves). A dedicated toolbar
-  button pair is not planned.
+  button pair is a potential extension to go alongside the reload button.
 - **Context-menu integration** — shipped. The menu's Back / Forward /
   Reload items toggle in lockstep with the ReloadButton off
   `mapml:historychanged`.
 - **Projection changes are captured but not restored on reload** —
   N/A while MapML-MapLibre only ships OSMTILE. The history entry
-  carries a `projection` field but there's nothing meaningful to
+  carries a `projection` field so there's nothing meaningful to
   restore across a single-projection viewer. Revisit alongside
-  `rel="alternate"` projection negotiation (see the out-of-scope
-  section) — at that point `reload()` should restore projection along
-  with centre / zoom.
-- **`lat` / `lon` / `zoom` attributes don't reflect on `moveend`** —
-  MapML.js writes the current centre + zoom back to the viewer's
-  attributes after every `moveend` so the DOM is a live snapshot of
-  the map's state (useful for view-source, screenshots, and page
-  reloads). MapML-MapLibre reads the attributes at connect time but
-  never writes them. Add a `moveend` reflector on `<mapml-viewer>`;
-  guard against feedback loops via a `#writingViewAttrs` flag so
-  the attribute observer doesn't re-drive `jumpTo` on our own writes.
+  `view="globe"` / `view="perspective"` etc  — at that point `reload()` should restore projection AND view along  with centre / zoom + pitch or whatever attribute values relate to the view.
 - **Initial-view drift** — the captured initial entry is whatever the
   map's center/zoom is at the `load` event. If the page sets `lat`/`lon`/
   `zoom` *after* connect, the "initial" entry will be from before that
@@ -905,24 +895,42 @@ starting" \u2192 "further out".
   Sources:
   [../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js](../MapML.js/src/mapml/elementSupport/viewers/matchMedia.js).
   What's still missing is the **`media` attribute** on
-  `<map-link>`, `<map-style>`, and `<map-layer>` — those elements
+  `<map-style>` and `<map-layer>` — those elements
   need to call `viewer.matchMedia(this.media)` in their
   `attributeChangedCallback`, dispose the returned matcher on
   disconnect, and skip apply/tear-down + layer-control registration
-  while the query is not matching. Currently stubbed in
+  while the query is not matching. `<map-link>` is done: it
+  observes `media`, subscribes via `viewer.matchMedia(mq)`, and
+  drives `this.disabled = !mql.matches` — the existing disabled
+  cascade (link → extent → layer) picks up the rest for free. See
+  [src/elements/map-link.ts](src/elements/map-link.ts)
+  (`#registerMediaQuery` + `#teardownMediaQuery`) and
+  [tests/map-link-media.spec.ts](tests/map-link-media.spec.ts)
+  (5 tests porting
+  `../MapML.js/test/e2e/elements/map-link/map-link-media.test.js`).
+  `<map-style>` is currently stubbed in
   [src/elements/map-style.ts](src/elements/map-style.ts), which
   observes the `media` attribute and logs a one-shot warning; the
   compiler in
   [src/core/mapStyleCompiler.ts](src/core/mapStyleCompiler.ts) has
   Track-C comments. Slice scope for the next pass:
-    1. Wire `MapLink`, `MapStyle`, `MapLayer` to register + dispose
-       media-query listeners; teardown → re-apply on flip.
+    1. Wire `MapStyle` (attach/detach the contributor when the
+       query flips) and `MapLayer` (fully drop off the layer control
+       + renderer while the query doesn't match, matching MapML.js's
+       "REALLY disabled" semantic) to register + dispose
+       media-query listeners.
     2. Unblock the previously SKIP'd
        [map-layer/map-layer-media.test.js](../MapML.js/test/e2e/elements/map-layer/map-layer-media.test.js)
-       / [map-link/map-link-media.test.js](../MapML.js/test/e2e/elements/map-link/map-link-media.test.js)
        / [map-link/map-link-stylesheet-media.test.js](../MapML.js/test/e2e/elements/map-link/map-link-stylesheet-media.test.js)
        / [map-style/map-style-media.test.js](../MapML.js/test/e2e/elements/map-style/map-style-media.test.js)
        ports.
+    3. Route the double-range shape
+       (`(11 < map-zoom <= 18)` — MapML.js's own fixture uses it) through
+       [src/elements/matchMedia.ts](src/elements/matchMedia.ts).
+       Today the range solver only handles the single-op shape
+       (`(map-zoom > 12)`); the double-range parser node
+       (`context: 'range', ops: 2, minOp, minValue, maxOp, maxValue`)
+       falls through to `'unknown'`.
 - **URL paste content-type sniff** — pasting an absolute URL always
   appends a `<map-layer src="\u2026">` today. MapML.js additionally
   `fetch`es the URL and, on `Content-Type: application/json` /

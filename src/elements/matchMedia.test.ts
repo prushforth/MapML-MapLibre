@@ -127,12 +127,12 @@ describe('matchMedia — map-projection', () => {
   it('re-evaluates on map-projectionchange and fires a change event', () => {
     const viewer = new MockViewer();
     viewer.projection = 'OSMTILE';
-    const mql = matchMedia.call(viewer, '(map-projection: cbmtile)');
+    const mql = matchMedia.call(viewer, '(map-projection: globe)');
     const onChange = vi.fn();
     mql.addEventListener('change', onChange);
     expect(mql.matches).toBe(false);
 
-    viewer.projection = 'CBMTILE';
+    viewer.projection = 'GLOBE';
     viewer.emit('map-projectionchange');
 
     expect(mql.matches).toBe(true);
