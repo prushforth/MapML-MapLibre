@@ -284,4 +284,57 @@ test.describe('pmtiles vector-tile pipeline', () => {
     const layersAfter = await pmtilesLayers(page);
     expect(layersAfter.length).toBe(8);
   });
+
+  test('swapping `href` on an in-scope stylesheet live-reloads sibling tile links', async ({
+    page
+  }) => {
+    // Regression: an `href` swap on an already-active
+    // `<map-link rel="stylesheet"
+    // type="application/vnd.maplibre-style+json">` must re-run the
+    // sibling `rel="tile"` link's `#applyVectorTile` against the newly
+    // fetched `layers[]`. Identity of the stylesheet element is
+    // unchanged, so the pre-fix identity check in
+    // `refreshIfStylesheetChanged` short-circuited and left the tile
+    // link painting with the stale layers (light \u2014 8 style layers)
+    // even after the JSON body changed (dark \u2014 4 style layers).
+    //
+    // The generation counter bumped inside `#applyPmtilesStylesheet`
+    // is what turns the identity match into a mismatch; verify the
+    // sibling actually re-picks up the new `layers[]`.
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+
+    // Initial fixture: light stylesheet backs the tile link \u2014 8 style
+    // layers rendered.
+    await expect
+      .poll(() => pmtilesLayers(page).then((l) => l.length))
+      .toBe(8);
+
+    // Swap the stylesheet's `href` to the dark JSON (4 layers).
+    await page.evaluate(() => {
+      const link = document.querySelector(
+        'map-layer[data-testid="lyr-light"] > map-link[rel="stylesheet"]'
+      ) as HTMLElement;
+      link.setAttribute('href', './data/pmtiles-style-dark.json');
+    });
+
+    // Sibling tile link should re-apply against the dark JSON's 4
+    // `layers[]`. Poll rather than assert-once so the async fetch +
+    // re-apply cascade has time to land.
+    await expect
+      .poll(() => pmtilesLayers(page).then((l) => l.length))
+      .toBe(4);
+
+    // Swap back to light (8 layers) to confirm the cascade isn't a
+    // one-way trap.
+    await page.evaluate(() => {
+      const link = document.querySelector(
+        'map-layer[data-testid="lyr-light"] > map-link[rel="stylesheet"]'
+      ) as HTMLElement;
+      link.setAttribute('href', './data/pmtiles-style.json');
+    });
+    await expect
+      .poll(() => pmtilesLayers(page).then((l) => l.length))
+      .toBe(8);
+  });
 });

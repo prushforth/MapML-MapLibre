@@ -246,6 +246,29 @@ export class MapLink extends HTMLElement {
    */
   #activeStylesheet: MapLink | null = null;
   /**
+   * The {@link #pmtilesStyleGeneration} value of {@link #activeStylesheet}
+   * at the time {@link #applyVectorTile} last consumed it. Used by
+   * {@link refreshIfStylesheetChanged} to force a re-apply when the
+   * stylesheet element identity is unchanged but its `href` swapped
+   * (and thus the fetched `layers[]` differ from what we painted with).
+   * Without this, an `href` swap on an in-scope stylesheet would leave
+   * sibling tile links painting with the pre-swap style layers because
+   * the identity check alone can't tell same-element / new-content
+   * apart.
+   */
+  #activeStylesheetGeneration = 0;
+  /**
+   * Monotonic counter bumped at the start of every
+   * {@link #applyPmtilesStylesheet} run (i.e. every `href` swap /
+   * initial load / dynamic append). Consumed by sibling tile links
+   * via {@link #activeStylesheetGeneration} to detect "same stylesheet
+   * element, new fetched content" \u2014 a case the identity check in
+   * {@link refreshIfStylesheetChanged} can't catch. Never reset; a
+   * teardown + reconnect will still increment past whatever a stale
+   * consumer recorded, so the mismatch triggers the expected refresh.
+   */
+  #pmtilesStyleGeneration = 0;
+  /**
    * Monotonic guard for {@link #applyVectorTile}'s async path. Bumped
    * by {@link #teardown} (and at entry to `#applyVectorTile`) so any
    * `await`s that resume with a stale token bail out before creating
@@ -761,7 +784,18 @@ export class MapLink extends HTMLElement {
     if (this.rel !== 'tile') return;
     if (!VECTOR_TILE_TYPES.includes(this.type)) return;
     const desired = this.#findPmtilesStylesheet();
-    if (desired === this.#activeStylesheet) return;
+    // Identity match: same stylesheet element still wins the pick.
+    // Compare the recorded generation against the current one to
+    // catch the "same element, `href` swapped" case where the fetched
+    // `layers[]` differ from what we painted with. When identity
+    // differs (or one side is null) a re-apply is always warranted.
+    if (
+      desired === this.#activeStylesheet &&
+      (desired === null ||
+        desired.#pmtilesStyleGeneration === this.#activeStylesheetGeneration)
+    ) {
+      return;
+    }
     this.#teardown();
     void this.#apply();
   }
@@ -1129,8 +1163,12 @@ export class MapLink extends HTMLElement {
     this.#registeredId = id;
     // Record which stylesheet backed this handle so a later cascade
     // (see `refreshIfStylesheetChanged`) can decide whether a
-    // re-apply is actually necessary.
+    // re-apply is actually necessary. The generation snapshot lets
+    // us also catch same-identity / new-content changes (i.e. `href`
+    // swap on the stylesheet) where the identity check alone would
+    // pass and miss the update.
     this.#activeStylesheet = stylesheetLink;
+    this.#activeStylesheetGeneration = stylesheetLink.#pmtilesStyleGeneration;
     extent.group.addLayer(this.#handle);
     extent.viewer?.notifyLayersChanged();
     extent.validateDisabled();
@@ -1858,6 +1896,17 @@ export class MapLink extends HTMLElement {
    * (rather than hang) on a broken stylesheet.
    */
   async #applyPmtilesStylesheet(href: string): Promise<void> {
+    // Bump the generation before we start the new fetch so sibling
+    // tile links inspecting {@link refreshIfStylesheetChanged} see a
+    // mismatch against the generation they recorded on their last
+    // apply. Without this, an `href` swap on an in-scope stylesheet
+    // would leave siblings painting with the stale `layers[]` (the
+    // identity check alone can't distinguish "same element / new
+    // content"). Bumping *before* the fetch (rather than on success)
+    // ensures the synchronous `#refreshVectorTileSiblings()` call from
+    // `attributeChangedCallback` sees the new generation and forces a
+    // re-apply that then awaits this fetch's `whenPmtilesStyleReady()`.
+    this.#pmtilesStyleGeneration++;
     // Materialise the ready promise up-front so pmtiles tile links
     // that call `whenPmtilesStyleReady()` mid-fetch get a
     // subscription to *this* fetch's outcome (rather than a
@@ -1947,10 +1996,10 @@ export class MapLink extends HTMLElement {
     //     === null`; they now re-pick us.
     //   * `href` swap on an existing stylesheet \u2014 the fetched
     //     `layers[]` may differ from what its consumers were painting
-    //     with. `refreshIfStylesheetChanged` skips consumers whose
-    //     stylesheet identity didn't change (they'll pick us up
-    //     again but the layer object is the same), so this is a
-    //     no-op cascade for the common case.
+    //     with. `refreshIfStylesheetChanged` catches this via the
+    //     `#pmtilesStyleGeneration` bump at the top of this method
+    //     (identity is unchanged but generation moved), so consumers
+    //     tear down and re-apply against the new `layers[]`.
     // Tile links awaiting `whenPmtilesStyleReady()` unblock via the
     // resolver above and don't need the cascade; the cascade covers
     // the "no consumer was waiting yet" case.
@@ -2155,6 +2204,7 @@ export class MapLink extends HTMLElement {
     // \u2014 the token is a number.
     this.#vectorTileApplyToken++;
     this.#activeStylesheet = null;
+    this.#activeStylesheetGeneration = 0;
 
     const viewer = this.viewer ?? this.#owningViewer;
     const map = viewer?.renderer.map;

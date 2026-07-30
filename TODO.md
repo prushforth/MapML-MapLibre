@@ -866,9 +866,6 @@ starting" \u2192 "further out".
       specific composition (`protomapsL.leafletLayer` / `PAINT_RULES`).
 
   Remaining gaps:
-    - **Non-OSMTILE projections** \u2014 the vector source is
-      registered as-is; MapLibre's own web-mercator assumption
-      applies. Same block as everywhere else in v1.
     - **Attribution from archive metadata** \u2014 every pmtiles
       archive carries a TileJSON-ish header with `attribution`.
       Today attribution comes solely from `<map-link rel="license">`
