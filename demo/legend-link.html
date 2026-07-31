@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>&lt;map-link rel=&quot;legend&quot;&gt; demo</title>
+    <script type="module" src="../src/index.ts"></script>
+    <style>
+      html, body { height: 100%; }
+      * { margin: 0; padding: 0; }
+      mapml-viewer:defined {
+        max-width: 100%;
+        width: 100%;
+        height: 100%;
+        border: none;
+        vertical-align: middle;
+      }
+      mapml-viewer:not(:defined) > * { display: none; }
+      map-layer { display: none; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Three layers exercise every branch of the
+      `<map-link rel="legend">` port:
+
+        1. `remote-legend-layer` fetches a MapML doc that carries a
+           `<map-link rel="legend">` in its `<map-head>`. The
+           layer's row in the layer control renders its title as an
+           anchor targeting that URL.
+        2. `inline-legend-layer` authors the same relationship
+           inline: a `<map-link rel="legend">` sits directly under
+           `<map-layer>`, no `src` fetch involved.
+        3. `unsafe-legend-layer` authors an unsafe scheme
+           (`javascript:`); the port must sanitize it away and fall
+           back to plain-text rendering.
+        4. `plain-layer` has no legend link at all — its row
+           remains plain text.
+    -->
+    <mapml-viewer
+      projection="OSMTILE"
+      zoom="2"
+      lat="45.4"
+      lon="-75.7"
+      controls
+      data-testid="viewer"
+    >
+      <map-layer
+        src="data/legend-link.mapml"
+        label="Remote legend"
+        checked
+        data-testid="remote-legend-layer"
+      ></map-layer>
+      <map-layer label="Inline legend" data-testid="inline-legend-layer">
+        <map-link
+          rel="legend"
+          href="https://example.com/inline-legend.png"
+          title="Inline legend"
+        ></map-link>
+      </map-layer>
+      <map-layer label="Unsafe legend" data-testid="unsafe-legend-layer">
+        <map-link
+          rel="legend"
+          href="javascript:alert(1)"
+          title="Unsafe legend"
+        ></map-link>
+      </map-layer>
+      <map-layer label="Plain layer" data-testid="plain-layer"></map-layer>
+    </mapml-viewer>
+  </body>
+</html>

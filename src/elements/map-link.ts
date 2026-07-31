@@ -127,7 +127,11 @@ const ABSOLUTE_URL_RE = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
  * MapLibre-native `{x}/{y}/{z}` tokens for the OSMTILE / Web Mercator case.
  *
  * Other `rel` values (`features`, `image`, `query`, `style`, `alternate`,
- * `self`, `license`, `stylesheet`, …) are recognised but currently no-ops.
+ * `self`, `license`, `legend`, `stylesheet`, …) are recognised but
+ * currently no-ops in `#apply()`. `rel="legend"` is consumed
+ * declaratively by the owning `<map-layer>`'s layer-control row
+ * (see {@link MapLayer.legendUrl}) — no renderer registration is
+ * needed for it.
  */
 export class MapLink extends HTMLElement {
   static readonly observedAttributes = ['rel', 'tref', 'type', 'tms', 'disabled', 'href', 'media'] as const;
