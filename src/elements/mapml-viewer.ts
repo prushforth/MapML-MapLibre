@@ -29,6 +29,8 @@ import { contextMenuCss } from '../controls/contextMenu.css';
 import { iconOverridesCss } from '../controls/iconOverrides.css';
 import { pasteToViewer } from '../controls/contextMenuCopyPaste';
 import { LayerContextMenu } from '../controls/LayerContextMenu';
+import { MapmlSearchControl } from '../controls/MapmlSearchControl';
+import { searchControlCss } from '../controls/searchControl.css';
 import { ControlsTokenList, CONTROLSLIST_TOKENS } from '../core/controlsList';
 import { MapmlAttributionControl } from '../controls/MapmlAttributionControl';
 import { MapmlGeolocateControl } from '../controls/MapmlGeolocateControl';
@@ -142,12 +144,6 @@ export class MapmlViewer extends HTMLElement {
    * attribute without hitting an infinite loop via `attributeChangedCallback`).
    */
   #controlsList: ControlsTokenList | null = null;
-  /**
-   * Set to `true` after warning once about the `search` token, which is
-   * accepted but has no UI yet. Reset by {@link #uninstallControls} so a
-   * fresh install can warn again if the token is later re-added.
-   */
-  #searchWarned = false;
 
   #history: HistoryEntry[] = [];
   #historyIndex = -1;
@@ -313,7 +309,8 @@ ${contextMenuCss}
 ${iconOverridesCss}
 ${crosshairCss}
 ${featurePopupCss}
-${featureFocusCss}`;
+${featureFocusCss}
+${searchControlCss}`;
     root.appendChild(style);
 
     this.#container = document.createElement('div');
@@ -1727,10 +1724,22 @@ ${featureFocusCss}`;
     const list = this.#controlsList;
     const has = (token: string): boolean => !!list && list.contains(token);
 
-    // top-left: zoom, reload, fullscreen
+    // top-left: zoom, search, reload, fullscreen (order matches
+    // MapML.js `_createControls`; MapLibre stacks each position
+    // vertically in install order).
     if (!this.#controls.nav && !has('nozoom')) {
       this.#controls.nav = new maplibregl.NavigationControl({ showCompass: false });
       this.#renderer.addControl(this.#controls.nav, 'top-left');
+    }
+    if (!this.#controls.search && has('search')) {
+      // Matches MapML.js's `_createControls`: search is the 2nd
+      // top-left slot, immediately after zoom and before reload.
+      // The button is always accepted; the search UI gracefully
+      // no-ops when no checked `<map-layer>` advertises a
+      // `<map-link rel="search">`.
+      const search = new MapmlSearchControl(this);
+      this.#controls.search = search;
+      this.#renderer.addControl(search, 'top-left');
     }
     if (!this.#controls.reload && !has('noreload')) {
       this.#controls.reload = new ReloadButton(this);
@@ -1784,16 +1793,6 @@ ${featureFocusCss}`;
       );
       this.#controls.geolocate = geolocate;
       this.#renderer.addControl(geolocate, 'bottom-right');
-    }
-    if (has('search') && !this.#searchWarned) {
-      // SearchButton is not implemented yet (blocked on <map-link rel="search">).
-      // Accept the token so authors can start using it, but warn once so
-      // the missing UI isn't silent.
-      console.warn(
-        '<mapml-viewer>: controlslist token "search" is accepted but the ' +
-          'search UI is not yet implemented in MapML-MapLibre.'
-      );
-      this.#searchWarned = true;
     }
   }
 
@@ -2138,9 +2137,6 @@ ${featureFocusCss}`;
       }
       delete this.#controls[key];
     }
-    // Reset one-shot warnings so a subsequent re-install can warn again
-    // if the token is still (or now) present.
-    this.#searchWarned = false;
   }
 }
 
@@ -2152,6 +2148,7 @@ interface ControlsBag {
   scale?: MapmlScaleControl;
   geolocate?: MapmlGeolocateControl;
   layerContextMenu?: LayerContextMenu;
+  search?: MapmlSearchControl;
 }
 
 interface HistoryEntry {

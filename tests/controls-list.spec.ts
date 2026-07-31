@@ -160,18 +160,52 @@ test.describe('controlslist attribute', () => {
     await expect(page.locator('mapml-viewer .mapml-reload-button')).toHaveCount(0);
   });
 
-  test('search token is accepted but warns (no UI implemented yet)', async ({ page }) => {
-    const warnings: string[] = [];
-    page.on('console', (msg) => {
-      if (msg.type() === 'warning') warnings.push(msg.text());
-    });
+  test('controlslist="search" installs the search button', async ({ page }) => {
     await gotoFixture(page);
     await setControlsList(page, 'search');
-    // Attribute stored, warning emitted, no crash.
     const attr = await page.evaluate(() =>
       document.querySelector('mapml-viewer')!.getAttribute('controlslist')
     );
     expect(attr).toBe('search');
-    expect(warnings.some((w) => /search/i.test(w) && /not yet implemented/i.test(w))).toBe(true);
+    await expect(page.locator('mapml-viewer .mapml-search-button')).toHaveCount(1);
+  });
+
+  test('controlsList.add("search") reflects to the attribute AND installs the button', async ({
+    page
+  }) => {
+    await gotoFixture(page);
+    await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as HTMLElement & {
+        controlsList: { add: (t: string) => void };
+      };
+      v.controlsList.add('search');
+    });
+    await page.waitForTimeout(50);
+    const attr = await page.evaluate(() =>
+      document.querySelector('mapml-viewer')!.getAttribute('controlslist')
+    );
+    expect(attr).toBe('search');
+    await expect(page.locator('mapml-viewer .mapml-search-button')).toHaveCount(1);
+  });
+
+  test('controlsList.remove("search") hides the button and reflects to the attribute', async ({
+    page
+  }) => {
+    await gotoFixture(page);
+    await setControlsList(page, 'search');
+    await expect(page.locator('mapml-viewer .mapml-search-button')).toHaveCount(1);
+
+    await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as HTMLElement & {
+        controlsList: { remove: (t: string) => void };
+      };
+      v.controlsList.remove('search');
+    });
+    await page.waitForTimeout(50);
+    const attr = await page.evaluate(() =>
+      document.querySelector('mapml-viewer')!.getAttribute('controlslist')
+    );
+    expect(attr).toBe('');
+    await expect(page.locator('mapml-viewer .mapml-search-button')).toHaveCount(0);
   });
 });

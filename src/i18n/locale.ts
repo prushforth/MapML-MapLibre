@@ -73,6 +73,15 @@ export interface Locale {
   btnLocTrackLastKnown: string;
   btnMyLocTrackOn: string;
   btnMyLastKnownLocTrackOn: string;
+  // Search control — matches MapML.js `SearchButton`
+  /** `title` / `aria-label` for the search-open button. */
+  btnSearch: string;
+  /** `title` / `aria-label` for the search panel's close button. */
+  btnSearchClose: string;
+  /** `placeholder` for the search input. */
+  searchPlaceholder: string;
+  /** Fallback label when a search result feature has no name-like property. */
+  searchResultWithNoName: string;
   // Layer/extent right-click submenus
   lmZoomToLayer: string;
   lmCopyLayer: string;
@@ -194,6 +203,10 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'btnLocTrackLastKnown',
   'btnMyLocTrackOn',
   'btnMyLastKnownLocTrackOn',
+  'btnSearch',
+  'btnSearchClose',
+  'searchPlaceholder',
+  'searchResultWithNoName',
   'lmZoomToLayer',
   'lmCopyLayer',
   'lmZoomToExtent',
