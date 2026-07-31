@@ -263,11 +263,14 @@ export async function writeToClipboard(text: string): Promise<void> {
  *      `<map-layer label="{locale.dfPastedLayer}" checked>` and
  *      appended. A `<map-meta name="projection">` inside the layer
  *      records the projection at paste time (matches MapML.js).
- *   3. Absolute URL \u2192 appended as `<map-layer src="{url}"
- *      label="{locale.dfLayer}" checked>`. No content-type sniffing:
- *      GeoJSON URLs are handled the same as MapML URLs for now (a
- *      future geojson2mapml port will branch inside the map-layer
- *      element instead of here).
+ *   3. Absolute URL \u2192 `fetch`ed and content-type-sniffed:
+ *      `application/json` / `application/geo+json` (or a
+ *      `.json` / `.geojson` extension when the header is missing
+ *      or generic) route through {@link MapmlViewer.geojson2mapml};
+ *      anything else appends `<map-layer src="{url}"
+ *      label="{locale.dfLayer}" checked>` and lets the remote-layer
+ *      pipeline drive the load. Mirrors MapML.js's
+ *      `Util._pasteLayer` fetch-then-branch.
  *   4. GeoJSON JSON text (Feature / FeatureCollection / Geometry)
  *      \u2192 handed to {@link MapmlViewer.geojson2mapml}, which
  *      builds and appends a `<map-layer>` containing one
@@ -311,18 +314,15 @@ export async function pasteToViewer(
   // Try URL. `new URL(text)` throws for relative or bare-string inputs;
   // we only accept absolute URLs to avoid accidental interpretation of
   // stray words in the clipboard as a layer src.
+  let parsedUrl: URL | undefined;
   try {
-    // eslint-disable-next-line no-new
-    new URL(text);
-    const src = text;
-    const label = locale.dfLayer;
-    viewer.insertAdjacentHTML(
-      'beforeend',
-      `<map-layer src="${escapeAttr(src)}" label="${escapeAttr(label)}" checked></map-layer>`
-    );
-    return;
+    parsedUrl = new URL(text);
   } catch {
-    // Not a URL; fall through.
+    // Not a URL; fall through to the JSON-text branch below.
+  }
+  if (parsedUrl) {
+    await pasteUrlToViewer(viewer, text, parsedUrl, locale);
+    return;
   }
 
   // Last resort: try GeoJSON. Recognise Feature / FeatureCollection /
@@ -339,6 +339,67 @@ export async function pasteToViewer(
   }
 
   console.log('MapML: paste ignored \u2014 unrecognised clipboard content.');
+}
+
+/**
+ * Fetch `url`, sniff the response's `Content-Type` (with a filename-
+ * extension fallback for servers that return generic `application/
+ * octet-stream` or drop the header entirely), and route
+ * GeoJSON-shaped responses through {@link MapmlViewer.geojson2mapml}.
+ * Any other content type (including network errors) falls back to
+ * appending a `<map-layer src="…">` \u2014 same conservative default
+ * MapML.js applies in its `_pasteLayer` else-branch.
+ */
+async function pasteUrlToViewer(
+  viewer: MapmlViewer,
+  raw: string,
+  parsed: URL,
+  locale: Locale
+): Promise<void> {
+  let contentType = '';
+  let body: string | undefined;
+  try {
+    const response = await fetch(raw);
+    contentType = (response.headers.get('Content-Type') ?? '')
+      .split(';')[0]!
+      .trim()
+      .toLowerCase();
+    // Only pull the body when we might need it; a HEAD-like flow
+    // isn't worth the extra request round-trip here.
+    if (isJsonContentType(contentType) || isJsonUrlExtension(parsed)) {
+      body = await response.text();
+    }
+  } catch {
+    // Network failure / CORS. Fall through to the `<map-layer src>`
+    // branch so the remote-layer pipeline can surface its own error.
+  }
+
+  if (body !== undefined) {
+    try {
+      const parsedBody: unknown = JSON.parse(body);
+      if (isGeoJsonInput(parsedBody)) {
+        viewer.geojson2mapml(parsedBody as GeoJsonInput);
+        return;
+      }
+    } catch {
+      // Not valid JSON despite the content-type. Fall through.
+    }
+  }
+
+  const label = locale.dfLayer;
+  viewer.insertAdjacentHTML(
+    'beforeend',
+    `<map-layer src="${escapeAttr(raw)}" label="${escapeAttr(label)}" checked></map-layer>`
+  );
+}
+
+function isJsonContentType(ct: string): boolean {
+  return ct === 'application/json' || ct === 'application/geo+json';
+}
+
+function isJsonUrlExtension(url: URL): boolean {
+  const ext = url.pathname.split('.').pop()?.toLowerCase() ?? '';
+  return ext === 'json' || ext === 'geojson';
 }
 
 /**

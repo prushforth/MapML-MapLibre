@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 
 /**
  * Context menu (MVP):
@@ -817,6 +817,116 @@ test.describe('ContextMenu \u2014 Paste', () => {
       return two.querySelectorAll('map-feature').length;
     });
     expect(featureCount).toBe(2);
+  });
+
+  test('P key with an absolute URL serving application/geo+json routes through geojson2mapml', async ({ page }) => {
+    // MapML.js `Util._pasteLayer` fetches the URL, reads `Content-Type`,
+    // and routes `application/json` / `application/geo+json` through
+    // `mapEl.geojson2mapml(...)` instead of appending a
+    // `<map-layer src>`. Assert the same content-type sniff here so
+    // pasting a GeoJSON URL materialises inline features.
+    const geojsonUrl = 'https://paste.example.test/cities.geojson';
+    await page.route(geojsonUrl, (route: Route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/geo+json',
+        body: JSON.stringify({
+          type: 'FeatureCollection',
+          name: 'URL-Sourced Cities',
+          features: [
+            {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [-75.69, 45.42] },
+              properties: { city: 'Ottawa' }
+            }
+          ]
+        })
+      })
+    );
+
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+
+    await page.evaluate((s) => navigator.clipboard.writeText(s), geojsonUrl);
+
+    await rightClickCanvas(page);
+    await page.keyboard.press('p');
+
+    await page.waitForFunction(() =>
+      (document.querySelector('mapml-viewer') as unknown as {
+        layers: readonly { label: string }[];
+      }).layers.some((l) => l.label === 'URL-Sourced Cities')
+    );
+
+    const shape = await viewer.evaluate((el) => {
+      const layers = (el as unknown as {
+        layers: readonly Element[];
+      }).layers;
+      const last = layers[layers.length - 1] as Element;
+      return {
+        // Sniff routed the URL through geojson2mapml, so no `src` on
+        // the new layer and inline `<map-feature>` children instead.
+        hasSrc: last.hasAttribute('src'),
+        featureCount: last.querySelectorAll('map-feature').length,
+        firstCoords:
+          last
+            .querySelector('map-geometry > map-point > map-coordinates')
+            ?.textContent?.trim() ?? ''
+      };
+    });
+    expect(shape.hasSrc).toBe(false);
+    expect(shape.featureCount).toBe(1);
+    expect(shape.firstCoords).toBe('-75.69 45.42');
+  });
+
+  test('P key with an absolute URL falls back to <map-layer src="…"> for non-JSON content types', async ({ page }) => {
+    // Non-JSON responses (e.g. `text/mapml`) keep the existing
+    // shape: append a `<map-layer src>` and let the remote-layer
+    // pipeline drive the fetch. Matches MapML.js's `else` branch in
+    // `Util._pasteLayer`.
+    const mapmlUrl = 'https://paste.example.test/remote.mapml';
+    await page.route(mapmlUrl, (route: Route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/mapml',
+        body: '<mapml-><map-head></map-head><map-body></map-body></mapml->'
+      })
+    );
+
+    await page.goto('/demo/');
+    const viewer = page.locator('mapml-viewer');
+    await viewer.locator('canvas.maplibregl-canvas').waitFor();
+
+    await page.evaluate((s) => navigator.clipboard.writeText(s), mapmlUrl);
+
+    const before = await viewer.evaluate(
+      (el) => (el as unknown as { layers: readonly unknown[] }).layers.length
+    );
+
+    await rightClickCanvas(page);
+    await page.keyboard.press('p');
+
+    await page.waitForFunction(
+      (count) =>
+        (document.querySelector('mapml-viewer') as unknown as {
+          layers: readonly unknown[];
+        }).layers.length > count,
+      before
+    );
+
+    const shape = await viewer.evaluate((el) => {
+      const layers = (el as unknown as {
+        layers: readonly Element[];
+      }).layers;
+      const last = layers[layers.length - 1] as Element;
+      return {
+        src: last.getAttribute('src') ?? '',
+        hasInlineFeature: !!last.querySelector('map-feature')
+      };
+    });
+    expect(shape.src).toBe(mapmlUrl);
+    expect(shape.hasInlineFeature).toBe(false);
   });
 });
 

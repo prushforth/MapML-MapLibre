@@ -170,12 +170,6 @@ Sources of truth:
 - **Debug Toggle** — shipped as a disabled `toggle-debug` menu item with
   its localized label + `D` shortcut. Enable it when the debug overlay
   itself lands (Phase D).
-- **URL paste — content-type sniff** — today URL paste always
-  assumes MapML. MapML.js additionally `fetch`es the URL, inspects
-  `Content-Type` (`application/json` / `application/geo+json`), and
-  routes GeoJSON URLs through `geojson2mapml` too. Small follow-up now
-  that the JSON branch is wired — the same helper handles both
-  paths.
 - **Copy → Location for non-OSMTILE + `map`/`tile` variants** —
   OSMTILE ships closed-form transforms for `gcrs` / `pcrs` / `tcrs` /
   `tilematrix`. Non-OSMTILE projections and the `map` / `tile` /
@@ -234,14 +228,6 @@ Sources of truth:
   `../MapML.js/src/mapml-viewer.js`.
 
 ### Remaining gaps
-
-- **`search` token no-ops with a one-shot warning** — SearchButton is not
-  implemented yet. The token is accepted (round-trips the attribute) but
-  emits `console.warn('… search UI is not yet implemented')` on install.
-  Remove the warning when SearchButton lands.
-- **`controlsList` on `web-map`** — MapML.js also exposes this on the
-  legacy `<web-map>` element. We ship `<mapml-viewer>` only, so N/A.
-
 
 ## Attribution control — *sacred*  *(done; gaps below)*
 
@@ -418,9 +404,6 @@ on [demo/i18n-options.html](demo/i18n-options.html).
   attribution popover. Not ported yet. When it lands, extend `Locale`
   with `kbdShortcuts`, `kbdMovement`, `kbd*` (all already in the
   vendored `mapml-extension` bundle) and consume them.
-- **Search UI strings** (`btnSearch` / `searchPlaceholder` /
-  `btnSearchClose`) — blocked on `SearchButton` port; already accepted
-  as a `controlslist` token with a one-shot warning.
 - **Geolocate: visible last-known tooltip** — for the BACKGROUND
   state, MapML.js/Leaflet still shows a hover-only tooltip; we set
   `title` + `aria-label` on the dot (both hover + AT visible) but
@@ -553,9 +536,6 @@ Sources of truth:
   GCRS using the OSMTILE closed-form Web Mercator math. CBMTILE /
   APSTILE / WGS84 will land alongside proj4 + the per-projection CRS
   tables (see `proj4 + non-OSMTILE CRS tables` in `tests-migration.md`).
-- **URL paste — content-type sniff** — see the note under
-  ContextMenu Paste; the same helper (`viewer.geojson2mapml`) is
-  already available, so URL paste just needs a `Content-Type` check.
 - **`M.mapml2geojson` doesn't take a `Location` header / URL input** —
   MapML.js's version is `Util.mapml2geojson(element, options)` only;
   no URL branch. We match. Included here for completeness so future
@@ -891,17 +871,7 @@ starting" \u2192 "further out".
       would want Playwright's `toHaveScreenshot` and a known-good
       baseline; deferred alongside the broader visual-regression
       story.
-- **URL paste content-type sniff** — pasting an absolute URL always
-  appends a `<map-layer src="\u2026">` today. MapML.js additionally
-  `fetch`es the URL and, on `Content-Type: application/json` /
-  `application/geo+json`, routes through `geojson2mapml`. Small
-  follow-up now that the JSON-text branch already uses that helper
-  (see [src/controls/contextMenuCopyPaste.ts](src/controls/contextMenuCopyPaste.ts)).
-- **`SearchButton`** — `controlslist` accepts a `search` token but
-  emits a one-shot warning on install; no UI yet. Ports MapML.js's
-  `../MapML.js/src/mapml/control/SearchButton.js`. Blocks the
-  `btnSearch` / `searchPlaceholder` / `btnSearchClose` locale keys
-  from being consumed.
+
 - **`FeatureIndexOverlay`** — visual "1..7" numbered nav overlay +
   number-key / Home / End / PgUp / PgDn shortcuts. Keyboard focus
   + arrow-key inter-feature navigation itself shipped alongside
@@ -920,10 +890,6 @@ starting" \u2192 "further out".
   the current centre + zoom back to the viewer's attributes after
   every `moveend`. MapML-MapLibre reads them at connect time but
   never writes them (see ReloadButton gaps above).
-- **Non-OSMTILE `<map-input>` axis/unit combinations** — needs
-  `proj4` + the per-projection CRS axis tables from
-  `../MapML.js/src/mapml/GlobalM.js`. Unlocks CBMTILE / APSTILE /
-  WGS84 across every feature that speaks PCRS/GCRS.
 - **Pulling the MapML core into `@mapml/core`** — parser, template
   engine, CRS metadata shared between MapML.js and MapML-MapLibre
   (plan Phase B).
