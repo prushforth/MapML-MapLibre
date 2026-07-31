@@ -111,7 +111,8 @@ export class MapmlViewer extends HTMLElement {
     'controls',
     'controlslist',
     'width',
-    'height'
+    'height',
+    'static'
   ] as const;
 
   static readonly HISTORY_LIMIT = 64;
@@ -439,6 +440,16 @@ ${searchControlCss}`;
     if (this.hasAttribute('controls')) {
       void this.#installControls();
     }
+
+    // Honour the initial `static` attribute state now that the map is
+    // created. Ports the trailing `this._toggleStatic()` in MapML.js's
+    // `connectedCallback`. Handler disable/enable is synchronous; the
+    // zoom-button toggle also runs after `#installControls` awaits
+    // whenReady, so re-run once controls settle.
+    this.#toggleStatic();
+    if (this.hasAttribute('static') && this.hasAttribute('controls')) {
+      void this.#renderer.whenReady().then(() => this.#toggleStatic());
+    }
   }
 
   disconnectedCallback(): void {
@@ -505,6 +516,8 @@ ${searchControlCss}`;
       }
     } else if (name === 'width' || name === 'height') {
       this.#applySizeAttribute(name);
+    } else if (name === 'static') {
+      this.#toggleStatic();
     }
   }
 
@@ -532,6 +545,24 @@ ${searchControlCss}`;
       this.setAttribute('controls', '');
     } else {
       this.removeAttribute('controls');
+    }
+  }
+
+  /**
+   * Boolean reflection of the `static` attribute. When present, disables
+   * all user-driven map interaction (drag pan, scroll/touch/double-click
+   * zoom, box zoom, keyboard, drag rotate) and disables the zoom-control
+   * buttons. Ports MapML.js's `get static() / set static(value)` in
+   * `src/mapml-viewer.js`.
+   */
+  get static(): boolean {
+    return this.hasAttribute('static');
+  }
+  set static(value: boolean) {
+    if (value) {
+      this.setAttribute('static', '');
+    } else {
+      this.removeAttribute('static');
     }
   }
 
@@ -2137,6 +2168,43 @@ ${searchControlCss}`;
       }
       delete this.#controls[key];
     }
+  }
+
+  /**
+   * Toggle MapLibre interaction handlers and the zoom-control buttons
+   * based on whether the `static` attribute is present. Ports MapML.js's
+   * `_toggleStatic` in `src/mapml-viewer.js`. Called from
+   * {@link attributeChangedCallback} and once from {@link connectedCallback}
+   * after the renderer is initialised so the initial attribute state is
+   * honoured.
+   */
+  #toggleStatic(): void {
+    const map = this.#renderer.map;
+    if (!map) return;
+    const isStatic = this.hasAttribute('static');
+    const handlers = [
+      map.dragPan,
+      map.scrollZoom,
+      map.doubleClickZoom,
+      map.touchZoomRotate,
+      map.touchPitch,
+      map.boxZoom,
+      map.keyboard,
+      map.dragRotate
+    ];
+    for (const h of handlers) {
+      if (!h) continue;
+      if (isStatic) h.disable();
+      else h.enable();
+    }
+    // The `nozoom` controlslist token / `controls` attribute may have
+    // suppressed the nav control entirely; guard with `?.`.
+    const zoomButtons = this.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+      '.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out'
+    );
+    zoomButtons?.forEach((btn) => {
+      btn.disabled = isStatic;
+    });
   }
 }
 
