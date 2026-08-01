@@ -412,6 +412,77 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
+   * Absolute URL of a legend document advertised by a `<map-link
+   * rel="legend">` inside this layer's {@link contentRoot}, or
+   * `null` when none is present (or the declared href fails
+   * sanitization).
+   *
+   * Mirrors MapML.js's `parseLicenseAndLegend()` in
+   * `src/mapml/layers/MapLayer.js`: pick the first
+   * `<map-link rel="legend">` under the layer, take its `href`
+   * attribute, and expose it as the destination for the
+   * layer-control row's title anchor
+   * (see {@link getLayerControlHTML}). The link may be authored
+   * inline as a direct child of `<map-layer>` (light-DOM) or
+   * grafted into the layer's shadow root from a fetched MapML
+   * doc's `<map-head>` (remote mode) — {@link contentRoot} unifies
+   * both cases.
+   *
+   * Base-URL resolution matches `<map-link>#getBaseUrl`: when the
+   * layer is in remote mode (`src` attribute present) relative
+   * hrefs resolve against the fetched doc's URL; otherwise against
+   * the host page's `baseURI`. Only `http:` / `https:` (or
+   * relatives that resolve to one of those) survive
+   * sanitization — `javascript:`, `data:`, `blob:`, `file:` and
+   * any other scheme are rejected at parse time so the layer-
+   * control row cannot become a script injection vector.
+   */
+  get legendUrl(): string | null {
+    // Walk direct children of `contentRoot` for the first
+    // `<map-link rel="legend">`. Iteration (rather than a
+    // `:scope > map-link[rel="legend"]` selector) mirrors the
+    // {@link label} getter's compatibility guard: `ShadowRoot`'s
+    // `querySelector(':scope > …')` isn't universally supported
+    // because `:scope`'s reference-node semantics for shadow roots
+    // are under-specified. `.children` iteration is safe on both
+    // the remote-content shape (children of the shadow root grafted
+    // from `<map-head>`) and the inline shape (light-DOM children
+    // of `<map-layer>`). Deeper links (inside a `<map-extent>`,
+    // say) are intentionally ignored — they're not the layer's
+    // legend.
+    for (const child of this.contentRoot.children) {
+      if (child.tagName.toLowerCase() !== 'map-link') continue;
+      if (child.getAttribute('rel') !== 'legend') continue;
+      const rawHref = child.getAttribute('href');
+      if (rawHref === null || rawHref === '') return null;
+      return sanitizeLegendHref(rawHref, this.#legendBaseUrl());
+    }
+    return null;
+  }
+
+  /**
+   * Base URL for resolving a `<map-link rel="legend">`'s `href`.
+   * Mirrors `<map-link>#getBaseUrl` for the layer scope: when this
+   * layer is running in remote mode, resolve against the fetched
+   * doc's URL (so a relative legend href in the remote doc points
+   * at the remote server); otherwise resolve against the host
+   * page's `baseURI`. Kept private — external callers should
+   * consume {@link legendUrl} which returns an already-resolved,
+   * already-sanitized URL.
+   */
+  #legendBaseUrl(): string {
+    const src = this.getAttribute('src');
+    if (src !== null && src !== '') {
+      try {
+        return new URL(src, this.baseURI).href;
+      } catch {
+        // Fall through to the page baseURI on a malformed src.
+      }
+    }
+    return this.baseURI;
+  }
+
+  /**
    * Parsed `<map-meta name="extent">` content as PCRS bounds (already
    * reprojected from whichever CS the author used) plus an optional
    * pinned zoom, or `null` when no such direct-child meta exists.
@@ -1256,7 +1327,30 @@ export class MapLayer extends HTMLElement {
     nameSpan.className = 'mapml-layer-item-name';
     const nameId = `mapml-layer-item-name-${nextControlId()}`;
     nameSpan.id = nameId;
-    nameSpan.textContent = this.label;
+    // A `<map-link rel="legend">` under this layer's contentRoot
+    // upgrades the title to a hyperlink (opens in a new tab).
+    // Matches MapML.js's `createLayerControlForLayer.js`:
+    //   if (this._layer._legendUrl) { … <a href=legendUrl target=_blank> … }
+    // The anchor sits inside the label so it inherits the layer-
+    // control row's styling, but `click` is stopped so the
+    // enclosing `<label>` doesn't also toggle the checkbox — the
+    // user's intent when clicking the legend link is to open the
+    // legend, not to switch layer visibility.
+    const legendUrl = this.legendUrl;
+    if (legendUrl !== null) {
+      const anchor = document.createElement('a');
+      anchor.href = legendUrl;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      anchor.textContent = this.label;
+      anchor.draggable = false;
+      anchor.addEventListener('click', (e) => {
+        e.stopPropagation();
+      });
+      nameSpan.appendChild(anchor);
+    } else {
+      nameSpan.textContent = this.label;
+    }
     fieldset.setAttribute('aria-labelledby', nameId);
     toggleLabel.appendChild(nameSpan);
 
@@ -1918,4 +2012,35 @@ export class MapLayer extends HTMLElement {
     this.setAttribute('src', absoluteUrl);
     return true;
   }
+}
+
+/**
+ * Resolve a `<map-link rel="legend">`'s raw `href` against the
+ * owning layer's base URL and reject any scheme that could turn
+ * the layer-control row's title anchor into a script-execution
+ * or data-URL vector. Only `http:` and `https:` (and relatives
+ * that resolve to one of those) survive.
+ *
+ * Matches MapML.js's `parseLicenseAndLegend()` shape but adds the
+ * scheme allow-list — MapML.js relies on trusting the fetched
+ * doc's contents; the port is stricter about untrusted input
+ * because the same code path serves both inline authoring and
+ * remote content.
+ *
+ * Returns `null` on:
+ *   - unparseable URL (malformed relative / absolute reference);
+ *   - non-http(s) scheme (e.g. `javascript:`, `data:`, `blob:`,
+ *     `file:`, `ftp:`, `mailto:`, …).
+ */
+function sanitizeLegendHref(rawHref: string, base: string): string | null {
+  let resolved: URL;
+  try {
+    resolved = new URL(rawHref, base);
+  } catch {
+    return null;
+  }
+  if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
+    return null;
+  }
+  return resolved.href;
 }
