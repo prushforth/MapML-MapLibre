@@ -107,6 +107,25 @@ export function handleFeatureLink(
   let target = link.linkTarget ?? '_self';
   if (type === 'text/html' && target !== '_blank') target = '_top';
 
+  // A `<map-a href>` is author-untrusted (a pasted/loaded
+  // `<map-feature>` is inserted verbatim). Every branch below
+  // navigates with `href` — `window.location.href`, `window.open`,
+  // or a `<map-layer src>` — so a `javascript:` href would execute
+  // on click. Reject anything that doesn't resolve to http(s).
+  // (Fragment-only links were already handled and returned above.)
+  let resolvedProtocol: string | null;
+  try {
+    resolvedProtocol = new URL(href, document.baseURI).protocol;
+  } catch {
+    resolvedProtocol = null;
+  }
+  if (resolvedProtocol !== 'http:' && resolvedProtocol !== 'https:') {
+    console.warn(
+      `MapML: ignoring map-a link with unsupported/unsafe URL: ${href}`
+    );
+    return;
+  }
+
   if (target === '_top') {
     window.location.href = href;
     return;

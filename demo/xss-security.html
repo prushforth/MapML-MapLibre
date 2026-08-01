@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>XSS security fixture</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      mapml-viewer {
+        display: block;
+        height: 100vh;
+      }
+      mapml-viewer:not(:defined) > * {
+        display: none;
+      }
+    </style>
+    <script type="module" src="../src/index.ts"></script>
+  </head>
+  <body>
+    <!--
+      Adversarial fixture backing [tests/xss-security.spec.ts](../tests/xss-security.spec.ts).
+      Every author-supplied URL here uses a `javascript:` scheme so the
+      spec can prove each sink refuses to execute it:
+
+        - The second layer carries a `<map-link rel="license"
+          href="javascript:…">` whose title must surface in the
+          attribution control as inert text — never as a clickable
+          `javascript:` anchor (`formatLicenseLink` → `sanitizeHttpUrl`).
+        - The linked feature wraps its geometry in `<map-a
+          href="javascript:…" target="_top" type="text/html">`;
+          activating it must NOT reach `window.location.href = href`
+          (`handleFeatureLink`'s scheme guard).
+
+      Each `javascript:` URL sets a `window.__…Xss` sentinel so a
+      regression flips the flag observably instead of relying on a
+      swallowed `alert`.
+    -->
+    <mapml-viewer
+      projection="OSMTILE"
+      lat="45.4"
+      lon="-75.7"
+      zoom="4"
+      controls
+      data-testid="viewer"
+    >
+      <map-layer label="OpenStreetMap" checked data-testid="evil-license-layer">
+        <map-link
+          rel="license"
+          href="https://www.openstreetmap.org/copyright"
+          title="© OpenStreetMap contributors"
+        ></map-link>
+        <!--
+          Adversarial sibling license: `#extractAttribution` scans
+          every `rel="license"` sibling of the tile link's owning
+          layer, so this surfaces in the attribution control right
+          beside the legitimate OSM one — as inert text, never as a
+          clickable `javascript:` anchor.
+        -->
+        <map-link
+          rel="license"
+          href="javascript:window.__licenseXss=1"
+          title="Evil License"
+        ></map-link>
+        <map-extent units="OSMTILE" checked hidden>
+          <map-input name="foo" type="zoom" min="0" max="19"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{foo}/{x}/{y}.png"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+
+      <map-layer label="Adversarial link feature" checked data-testid="evil-map-a-layer">
+        <map-feature data-testid="evil-map-a">
+          <map-featurecaption>Evil link feature</map-featurecaption>
+          <map-geometry cs="gcrs">
+            <map-a
+              href="javascript:window.__mapaXss=1"
+              target="_top"
+              type="text/html"
+            >
+              <map-point>
+                <map-coordinates>-75.7 45.4</map-coordinates>
+              </map-point>
+            </map-a>
+          </map-geometry>
+        </map-feature>
+      </map-layer>
+    </mapml-viewer>
+  </body>
+</html>

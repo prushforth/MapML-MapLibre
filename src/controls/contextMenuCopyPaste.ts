@@ -387,9 +387,18 @@ async function pasteUrlToViewer(
   }
 
   const label = locale.dfLayer;
+  // Scheme-allowlist the pasted URL before it becomes a
+  // `<map-layer src>`. Even though `raw` already parsed as an
+  // absolute URL, a `javascript:` / `data:` scheme must not ride
+  // into the layer src. Non-http(s) URLs are ignored.
+  const safeSrc = sanitizeHttpUrl(raw);
+  if (!safeSrc) {
+    console.warn(`MapML: ignoring paste of URL with disallowed scheme: ${raw}`);
+    return;
+  }
   viewer.insertAdjacentHTML(
     'beforeend',
-    `<map-layer src="${escapeAttr(raw)}" label="${escapeAttr(label)}" checked></map-layer>`
+    `<map-layer src="${escapeAttr(safeSrc)}" label="${escapeAttr(label)}" checked></map-layer>`
   );
 }
 
@@ -429,4 +438,19 @@ function isGeoJsonInput(v: unknown): boolean {
 /** Minimal attribute-value escaper for the URL branch of paste. */
 function escapeAttr(v: string): string {
   return v.replace(/"/g, '&quot;');
+}
+
+/**
+ * Resolve `raw` and return it only when the scheme is `http:`/
+ * `https:`. Returns `''` for other schemes and malformed URLs.
+ */
+function sanitizeHttpUrl(raw: string): string {
+  if (!raw) return '';
+  try {
+    const u = new URL(raw, document.baseURI);
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.href;
+  } catch {
+    // malformed URL — fall through to empty return
+  }
+  return '';
 }

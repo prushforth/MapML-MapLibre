@@ -2456,8 +2456,29 @@ export class MapLink extends HTMLElement {
 
 function formatLicenseLink(title: string, href: string): string {
   const text = escapeHtml(title || href);
-  if (!href) return text;
-  return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${text}</a>`;
+  // Scheme-allowlist the author-supplied href: a `javascript:` /
+  // `data:` license URL would otherwise execute on click even though
+  // the attribute value is HTML-escaped. Non-http(s) hrefs render as
+  // inert text. `noreferrer` closes the referrer-leak side channel.
+  const safeHref = sanitizeHttpUrl(href);
+  if (!safeHref) return text;
+  return `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+}
+
+/**
+ * Resolve `raw` against the document base and return it only when the
+ * scheme is `http:`/`https:`. Returns `''` for other schemes
+ * (`javascript:`, `data:`, `blob:`, …) and malformed URLs.
+ */
+function sanitizeHttpUrl(raw: string): string {
+  if (!raw) return '';
+  try {
+    const u = new URL(raw, document.baseURI);
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.href;
+  } catch {
+    // malformed URL — fall through to empty return
+  }
+  return '';
 }
 
 /**
