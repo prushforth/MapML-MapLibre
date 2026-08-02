@@ -388,10 +388,10 @@ test.describe('ContextMenu', () => {
     await expect(viewer.locator(MENU)).toBeHidden();
   });
 
-  test('Copy / Paste are enabled with localized labels; only Toggle Debug remains disabled', async ({ page }) => {
+  test('Copy / Paste / Toggle Debug are enabled with localized labels', async ({ page }) => {
     // Copy has a submenu popup (Map / Extent / Location) built as a
     // sibling of the main menu; Paste consumes the clipboard. Toggle
-    // Debug Mode still ships disabled until the debug overlay lands
+    // Debug Mode flips the debug overlay via viewer.toggleDebug().
     // \u2014 its localized label just reserves the slot.
     await page.goto('/demo/');
     const viewer = page.locator('mapml-viewer');
@@ -402,13 +402,11 @@ test.describe('ContextMenu', () => {
     const paste = viewer.locator(ITEM('paste'));
     const debug = viewer.locator(ITEM('toggle-debug'));
 
-    for (const item of [copy, paste]) {
+    for (const item of [copy, paste, debug]) {
       await expect(item).toBeVisible();
       await expect(item).toBeEnabled();
       await expect(item).toHaveAttribute('aria-disabled', 'false');
     }
-    await expect(debug).toBeDisabled();
-    await expect(debug).toHaveAttribute('aria-disabled', 'true');
 
     // English labels from the vendored mapml-extension bundle.
     await expect(copy.locator('> span').first()).toHaveText('Copy');
@@ -1027,8 +1025,9 @@ test.describe('ContextMenu \u2014 View Source', () => {
  *     find the fieldset; we open the menu directly (right-click for
  *     mouse-open assertions, Shift+F10 for keyboard-open) so the tests
  *     are resilient to layer-control layout changes.
- *   - Our `toggle-debug` item is present but permanently disabled
- *     (debug mode is a DEFER feature). Arrow-nav skips disabled items,
+ *   - Our `toggle-debug` item is enabled (it toggles the debug
+ *     overlay via `viewer.toggleDebug()`). Arrow-nav skips only the
+ *     disabled Back/Forward/Reload items,
  *     so a right-arrow-down cycle visits 5 items with an empty history
  *     (fullscreen \u2192 copy \u2192 paste \u2192 toggle-controls \u2192 view-source) and
  *     8 items after two history pushes (back \u2192 forward \u2192 reload \u2192 the
@@ -1077,12 +1076,14 @@ test.describe('ContextMenu \u2014 arrow-key navigation', () => {
     await page.keyboard.press('ArrowUp');
     expect(await focusedDataId(page)).toBe('copy');
 
-    // Three more ArrowDowns from Copy: Paste \u2192 Toggle Controls \u2192
-    // View Map Source (toggle-debug is skipped because it's disabled).
+    // Four more ArrowDowns from Copy: Paste \u2192 Toggle Controls \u2192
+    // View Map Source (toggle-debug is enabled and visited).
     await page.keyboard.press('ArrowDown');
     expect(await focusedDataId(page)).toBe('paste');
     await page.keyboard.press('ArrowDown');
     expect(await focusedDataId(page)).toBe('toggle-controls');
+    await page.keyboard.press('ArrowDown');
+    expect(await focusedDataId(page)).toBe('toggle-debug');
     await page.keyboard.press('ArrowDown');
     expect(await focusedDataId(page)).toBe('view-source');
 
@@ -1100,7 +1101,7 @@ test.describe('ContextMenu \u2014 arrow-key navigation', () => {
     page
   }) => {
     // Two history pushes \u2192 Back + Forward + Reload become enabled;
-    // toggle-debug remains disabled and is skipped. Full cycle:
+    // toggle-debug is enabled too. Full cycle:
     //   back \u2192 forward \u2192 reload \u2192 fullscreen \u2192 copy \u2192 paste \u2192
     //   toggle-controls \u2192 view-source \u2192 wrap to back.
     await page.goto('/demo/');
@@ -1134,6 +1135,7 @@ test.describe('ContextMenu \u2014 arrow-key navigation', () => {
       'copy',
       'paste',
       'toggle-controls',
+      'toggle-debug',
       'view-source',
       // Wrap-around.
       'back'

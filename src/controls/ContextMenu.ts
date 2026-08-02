@@ -18,13 +18,14 @@ import {
  * a submenu popup (Map / Extent / Location) mounted as a sibling of
  * the main menu in the viewer's shadow root; Paste consumes the
  * clipboard and delegates to {@link pasteToViewer}. Toggle Debug Mode
- * ships *disabled* until the debug overlay lands. View Source calls
+ * flips the debug overlay (tile grid + coordinate panel + layer
+ * bounding boxes) via {@link MapmlViewer.toggleDebug}. View Source calls
  * {@link MapmlViewer.viewSource}, which opens a new tab with the
  * pretty-printed viewer markup.
  *
  * Currently active items: Back / Forward / Reload / Fullscreen / Copy
  * (with Map / Extent / Location submenu) / Paste / Toggle Controls /
- * View Source. Deferred (disabled) item: Toggle Debug Mode.
+ * Toggle Debug Mode / View Source.
  *
  * The menu is rendered into the viewer's shadow root (not into a
  * MapLibre control well) so its positioning is unconstrained.
@@ -40,6 +41,7 @@ import {
  *
  *   Menu-open (focus inside the menu):
  *     - `F`   toggle fullscreen
+ *     - `D`   toggle debug overlay
  *     - `T`   toggle controls
  *     - `C`   open Copy submenu (focus lands on first submenu item)
  *     - `P`   paste from clipboard
@@ -103,6 +105,8 @@ export class ContextMenu {
   #lastClick: CopyLocationPoint | undefined;
   #activeIndex = 0;
   #wasOpenedByKeyboard = false;
+  /** True while we've suppressed MapLibre's keyboard handler for an open menu. */
+  #suppressedMapKeyboard = false;
   #onHistoryChanged: () => void;
   #onDocumentMouseDown: (e: MouseEvent) => void;
   #onDocumentKeyDown: (e: KeyboardEvent) => void;
@@ -171,6 +175,10 @@ export class ContextMenu {
     const map = this.#viewer.renderer.map;
     if (map) {
       if (this.#mapContextHandler) map.off('contextmenu', this.#mapContextHandler);
+      if (this.#suppressedMapKeyboard) {
+        map.keyboard.enable();
+        this.#suppressedMapKeyboard = false;
+      }
     }
 
     this.#menu.remove();
@@ -282,7 +290,7 @@ export class ContextMenu {
       }),
       make({ kind: 'separator' }),
       make({ kind: 'item', id: 'toggle-controls', label: L.cmToggleControls, kbd: 'T', run: () => this.#toggleControls() }),
-      make({ kind: 'item', id: 'toggle-debug', label: L.cmToggleDebug, kbd: 'D', run: () => {}, isEnabled: () => false }),
+      make({ kind: 'item', id: 'toggle-debug', label: L.cmToggleDebug, kbd: 'D', run: () => this.#viewer.toggleDebug() }),
       make({ kind: 'item', id: 'view-source', label: L.cmViewSource, kbd: 'V', run: () => this.#viewer.viewSource() })
     ];
   }
@@ -504,6 +512,14 @@ export class ContextMenu {
     this.#updateEnabledState();
     this.#wasOpenedByKeyboard = byKeyboard;
     this.#menu.hidden = false;
+    // Suppress MapLibre's arrow-key panning while the menu is up so
+    // arrow keys reach the menu even on a mouse-opened menu (focus
+    // stays on the canvas). Matches MapML.js's `_mapMenuVisible` gate.
+    const kb = this.#viewer.renderer.map?.keyboard;
+    if (kb && kb.isEnabled()) {
+      kb.disable();
+      this.#suppressedMapKeyboard = true;
+    }
     // Any prior submenu state is stale when the main menu reopens.
     this.#hideCopySubmenu();
 
@@ -541,6 +557,11 @@ export class ContextMenu {
     this.#hideCopySubmenu();
     if (this.#menu.hidden) return;
     this.#menu.hidden = true;
+    // Restore MapLibre's keyboard handler suppressed on open.
+    if (this.#suppressedMapKeyboard) {
+      this.#viewer.renderer.map?.keyboard.enable();
+      this.#suppressedMapKeyboard = false;
+    }
     if (this.#wasOpenedByKeyboard) {
       this.#viewer.renderer.map?.getCanvas().focus();
     }
@@ -632,6 +653,12 @@ export class ContextMenu {
       case 'KeyF': {
         e.preventDefault();
         this.#toggleFullscreen();
+        this.close();
+        return true;
+      }
+      case 'KeyD': {
+        e.preventDefault();
+        this.#viewer.toggleDebug();
         this.close();
         return true;
       }

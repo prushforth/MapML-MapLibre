@@ -463,6 +463,11 @@ should be a drop-in.
 - Update `MapmlViewer.reload()` to also restore `view` alongside centre/
   zoom (once the ReloadButton "restores projection" gap is also
   addressed).
+- Debug overlay in non-flat views: the debug overlay (tile grid +
+  coordinate panel + layer bounding boxes) currently draws in screen
+  space and looks wrong once the map is pitched/globe. When `view`
+  lands, make the overlay render as though it lives on the map (project
+  the grid/boxes through the current camera so they track pitch/globe).
 
 Reference for MapLibre side:
 - `renderer.setProjection({type: 'globe' | 'mercator'})`

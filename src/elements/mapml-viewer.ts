@@ -29,6 +29,8 @@ import { contextMenuCss } from '../controls/contextMenu.css';
 import { iconOverridesCss } from '../controls/iconOverrides.css';
 import { pasteToViewer } from '../controls/contextMenuCopyPaste';
 import { LayerContextMenu } from '../controls/LayerContextMenu';
+import { DebugOverlay } from '../controls/DebugOverlay';
+import { debugOverlayCss } from '../controls/debugOverlay.css';
 import { MapmlSearchControl } from '../controls/MapmlSearchControl';
 import { searchControlCss } from '../controls/searchControl.css';
 import { ControlsTokenList, CONTROLSLIST_TOKENS } from '../core/controlsList';
@@ -139,6 +141,13 @@ export class MapmlViewer extends HTMLElement {
    * construction) rather than on the toggleable control bag.
    */
   #contextMenu: ContextMenu | null = null;
+
+  /**
+   * Debug overlay (tile grid + coordinate panel + layer bounding
+   * boxes). Lazily created the first time {@link toggleDebug} runs;
+   * reachable only via the context menu's "Toggle Debug Mode" item.
+   */
+  #debug: DebugOverlay | null = null;
   /**
    * Tokenised `controlslist` attribute. Created in {@link connectedCallback}
    * (needs `this` to be in the DOM before we can reflect back to the
@@ -311,7 +320,8 @@ ${iconOverridesCss}
 ${crosshairCss}
 ${featurePopupCss}
 ${featureFocusCss}
-${searchControlCss}`;
+${searchControlCss}
+${debugOverlayCss}`;
     root.appendChild(style);
 
     this.#container = document.createElement('div');
@@ -461,6 +471,8 @@ ${searchControlCss}`;
     this.#uninstallAnnounceMovement();
     this.#contextMenu?.destroy();
     this.#contextMenu = null;
+    this.#debug?.disable();
+    this.#debug = null;
     this.#captionObserver?.disconnect();
     this.#captionObserver = null;
     this.#trackedCaption = null;
@@ -523,6 +535,21 @@ ${searchControlCss}`;
 
   get renderer(): MapLibreRenderer {
     return this.#renderer;
+  }
+
+  /** True while the map-level context menu is showing. */
+  get contextMenuOpen(): boolean {
+    return this.#contextMenu?.isOpen ?? false;
+  }
+
+  /**
+   * Toggle the debug overlay on / off. Mirrors MapML.js's
+   * `mapEl.toggleDebug()`; wired to the context menu's "Toggle Debug
+   * Mode" item (and its `D` shortcut).
+   */
+  toggleDebug(): void {
+    if (this.#debug === null) this.#debug = new DebugOverlay(this);
+    this.#debug.toggle();
   }
 
   /**
