@@ -103,7 +103,12 @@ test.describe('<mapml-viewer static> attribute', () => {
     expect(states.doubleClickZoom).toBe(true);
     expect(states.touchZoomRotate).toBe(true);
     expect(states.boxZoom).toBe(true);
-    expect(states.keyboard).toBe(true);
+    // MapLibre's stock keyboard handler stays permanently disabled: the
+    // renderer turns it off at init (its Shift/Ctrl+Arrow bindings
+    // tilt/rotate rather than pan) and the viewer owns keyboard input via
+    // its own keydown handler. Un-setting `static` must NOT revive it, or
+    // the stock handler would fire alongside ours.
+    expect(states.keyboard).toBe(false);
     expect(states.dragRotate).toBe(true);
 
     const btns = await zoomButtonsDisabled(page);

@@ -231,7 +231,7 @@ test.describe('raster tile pipeline', () => {
     expect(distinctSources).toBe(2);
   });
 
-  test('unsupported tile `type` (text/mapml) warns and installs no renderer layer', async ({ page }) => {
+  test('unsupported tile `type` (application/json) warns and installs no renderer layer', async ({ page }) => {
     await stubFakeHosts(page);
 
     const warnings: string[] = [];
@@ -258,7 +258,7 @@ test.describe('raster tile pipeline', () => {
     });
 
     await expect
-      .poll(() => warnings.find((w) => /unsupported type/i.test(w) && /text\/mapml/.test(w)))
+      .poll(() => warnings.find((w) => /unsupported type/i.test(w) && /application\/json/.test(w)))
       .toBeTruthy();
 
     // Give the renderer a microtask to (not) install the layer.

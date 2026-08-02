@@ -2209,6 +2209,13 @@ ${debugOverlayCss}`;
    * {@link attributeChangedCallback} and once from {@link connectedCallback}
    * after the renderer is initialised so the initial attribute state is
    * honoured.
+   *
+   * `map.keyboard` is deliberately excluded: the renderer disables
+   * MapLibre's stock keyboard handler for good (its Shift/Ctrl+Arrow
+   * bindings tilt/rotate rather than pan) and the viewer owns keyboard
+   * input via {@link #onCanvasKeyDown}. Re-enabling it here would make
+   * the stock handler fire *alongside* ours (double zoom, phantom
+   * pitch, wrong pan step), so keyboard is left untouched.
    */
   #toggleStatic(): void {
     const map = this.#renderer.map;
@@ -2221,7 +2228,6 @@ ${debugOverlayCss}`;
       map.touchZoomRotate,
       map.touchPitch,
       map.boxZoom,
-      map.keyboard,
       map.dragRotate
     ];
     for (const h of handlers) {
