@@ -158,6 +158,26 @@ export interface Locale {
    * `locale.kbdFocusControls`.
    */
   kbdFocusControls: string;
+  // Keyboard-shortcuts dialog — opened from the attribution popover.
+  // Mirrors MapML.js's `AttributionButton` `.shortcuts-dialog`.
+  /** Dialog heading + attribution-popover opener button label. */
+  kbdShortcuts: string;
+  /** `<b>` heading for the movement-keys list. */
+  kbdMovement: string;
+  /** `<b>` heading for the feature-navigation-keys list. */
+  kbdFeature: string;
+  /** List item: pan up. */
+  kbdPanUp: string;
+  /** List item: pan down. */
+  kbdPanDown: string;
+  /** List item: pan left. */
+  kbdPanLeft: string;
+  /** List item: pan right. */
+  kbdPanRight: string;
+  /** List item suffix: pan increment (with Shift / Ctrl modifiers). */
+  kbdPanIncrement: string;
+  /** List item: zoom in/out three levels (with Shift + / -). */
+  kbdZoom: string;
   // AnnounceMovement — screen-reader movement announcements (opt-in
   // via `M.options.announceMovement`). Ported from MapML.js's
   // `AnnounceMovement` handler + the `am*` block in
@@ -228,6 +248,15 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'kbdPrevFeature',
   'kbdNextFeature',
   'kbdFocusControls',
+  'kbdShortcuts',
+  'kbdMovement',
+  'kbdFeature',
+  'kbdPanUp',
+  'kbdPanDown',
+  'kbdPanLeft',
+  'kbdPanRight',
+  'kbdPanIncrement',
+  'kbdZoom',
   'amZoom',
   'amMaxZoom',
   'amMinZoom',
