@@ -25,11 +25,15 @@ import { contentRootOf, shadowCrossingClosest, shadowCrossingClosestByTag } from
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 import { MapExtent } from './map-extent';
 import { MapLayer } from './map-layer';
+import { MapTile, type MapTileRunOwner } from './map-tile';
 import type { MapmlViewer } from './mapml-viewer';
 import type { RendererLayer } from '../core/LayerGroup';
-import type { ImageRendererLayer } from '../core/RendererHandles';
+import type { ImageRendererLayer, MapTileRunRendererLayer } from '../core/RendererHandles';
 
 let nextLinkId = 0;
+
+/** Monotonic id source for `rel="features"` grafted tile-run raster sources. */
+let nextMapTileRunId = 0;
 
 // Any `image/*` subtype is acceptable — MapLibre downloads the tile via
 // the browser's image loader, so anything the browser can decode as an
@@ -133,7 +137,7 @@ const ABSOLUTE_URL_RE = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
  * (see {@link MapLayer.legendUrl}) — no renderer registration is
  * needed for it.
  */
-export class MapLink extends HTMLElement {
+export class MapLink extends HTMLElement implements MapTileRunOwner {
   static readonly observedAttributes = ['rel', 'tref', 'type', 'tms', 'disabled', 'href', 'media'] as const;
 
   /**
@@ -183,6 +187,26 @@ export class MapLink extends HTMLElement {
    */
   #featuresRemoteActive = false;
 
+  /**
+   * `<map-tile>` elements grafted into this link's shadow root by a
+   * `rel="features"` fetch. A GeoServer LayerGroup response may mix
+   * `<map-tile>` raster runs with `<map-feature>` vector runs; each
+   * grafted tile registers here on connect via {@link registerMapTile}
+   * because this link is the nearest {@link MapTileRunOwner} across the
+   * shadow boundary. Rendered as a single `mapmltile://`-backed raster
+   * source by {@link #rebuildTiles}. Empty for every non-features link.
+   */
+  #mapTiles = new Set<MapTile>();
+  /** Coalescing flag for {@link notifyMapTilesChanged}. */
+  #mapTilesChangeScheduled = false;
+  /**
+   * Handle rendering {@link #mapTiles} as one raster mosaic.
+   * `undefined` until the first tile registers; torn down when the
+   * last tile leaves or the link tears down. Lives in the parent
+   * extent's group (beneath the layer-level aggregated feature source
+   * in paint order, so vector features overlay the raster mosaic).
+   */
+  #tileRunHandle: MapTileRunRendererLayer | undefined;
   /**
    * Contributor handle registered with the owning `<map-layer>`'s
    * style aggregator (see
@@ -1538,6 +1562,123 @@ export class MapLink extends HTMLElement {
   }
 
   /**
+   * {@link MapTileRunOwner} — a `<map-tile>` grafted into this
+   * `rel="features"` link's shadow root registers on connect.
+   * Schedules a coalesced rebuild of the tile-run raster source.
+   */
+  registerMapTile(tile: MapTile): void {
+    if (this.#mapTiles.has(tile)) return;
+    this.#mapTiles.add(tile);
+    this.notifyMapTilesChanged();
+  }
+
+  /**
+   * {@link MapTileRunOwner} — a grafted `<map-tile>` unregisters on
+   * disconnect (the previous graft is wiped before each fetch). When
+   * the last tile leaves, {@link #rebuildTiles} tears the source down.
+   */
+  unregisterMapTile(tile: MapTile): void {
+    if (!this.#mapTiles.delete(tile)) return;
+    this.notifyMapTilesChanged();
+  }
+
+  /**
+   * {@link MapTileRunOwner} — coalesced rebuild trigger. A whole
+   * graft's worth of tile connects / disconnects in one synchronous
+   * block (see {@link #fetchFeaturesForView}) folds into a single
+   * source upload on the next microtask, mirroring
+   * {@link MapLayer.notifyFeaturesChanged}.
+   */
+  notifyMapTilesChanged(): void {
+    if (this.#mapTilesChangeScheduled) return;
+    this.#mapTilesChangeScheduled = true;
+    queueMicrotask(() => {
+      this.#mapTilesChangeScheduled = false;
+      void this.#rebuildTiles();
+    });
+  }
+
+  /**
+   * Rebuild the raster source backing this link's grafted
+   * `<map-tile>` run. Collects every registered tile's `src` into a
+   * `"z/x/y"` → URL table (relative srcs resolved against the link's
+   * base), unions their footprints for the source `bounds`, and hands
+   * the result to the renderer's `mapmltile://` handle. Lazy-creates
+   * the handle on the first non-empty pass and slots it into the
+   * parent extent's group so opacity + rendered-state cascade from the
+   * extent / layer reach it; tears it down when the last tile is gone.
+   *
+   * The MapML.js analog is `TemplatedFeaturesOrTilesLayer` building a
+   * `MapTileLayer` per contiguous `<map-tile>` run. This port folds a
+   * link's tiles into ONE source: OSMTILE tiles at a given zoom never
+   * overlap, so a single raster mosaic is equivalent and avoids the
+   * per-run bookkeeping. (Arbitrary interleaving of raster runs ABOVE
+   * feature runs within one link is not modelled here — grafted
+   * features aggregate at the `<map-layer>` level and paint above this
+   * source.)
+   */
+  async #rebuildTiles(): Promise<void> {
+    const viewer = this.viewer;
+    if (!viewer) return;
+    await viewer.whenReady();
+    // Bail if we disconnected (or got re-hosted) while awaiting the
+    // initial style load.
+    if (!this.#connected || this.viewer !== viewer) return;
+    const extent = this.parentExtent ?? this.#owningExtent;
+    if (extent === null) return;
+
+    const tiles = new Map<string, string>();
+    for (const tile of this.#mapTiles) {
+      const src = tile.src;
+      if (src === '') continue;
+      // Iteration is registration (== graft-append == DOM) order; a
+      // later duplicate cell wins, matching a re-declared tile.
+      tiles.set(tile.tileKey, this.#resolveAgainstBase(src));
+    }
+
+    if (tiles.size === 0) {
+      if (this.#tileRunHandle !== undefined) {
+        const handle = this.#tileRunHandle;
+        this.#tileRunHandle = undefined;
+        extent.group.removeLayer(handle);
+        handle.remove();
+        viewer.notifyLayersChanged();
+      }
+      return;
+    }
+
+    if (this.#tileRunHandle !== undefined) {
+      // Same run, changed `src`(s): re-register the table + force a
+      // reload through the protocol handler.
+      this.#tileRunHandle.setTiles(tiles);
+      return;
+    }
+
+    const id = `map-tiles-${++nextMapTileRunId}`;
+    // No `minzoom` / `maxzoom` / `bounds` on the source. The grafted
+    // `<map-tile>`s are standard web-mercator (OSMTILE === XYZ) tiles,
+    // and GeoServer (mapmlfeatures) picks the tile zoom from the
+    // request's `bbox` + `width`/`height` — i.e. the on-screen
+    // resolution. MapLibre's zoom is defined for 512px tiles, so a
+    // 256px raster source's native covering zoom is `mapZoom + 1`,
+    // which is exactly the zoom GeoServer returns for that resolution.
+    // Leaving the source's zoom range and bounds unconstrained lets
+    // MapLibre request that natural zoom on every view; the per-view
+    // registry (refreshed on each `moveend` refetch, re-uploaded via
+    // `setTiles`) is the sole data gate. Clamping the source to the
+    // first view's tile zoom/bounds instead froze it: after a zoom or
+    // pan MapLibre kept requesting the stale `z/x/y`, which the fresh
+    // registry no longer held, and the mosaic went blank.
+    this.#tileRunHandle = viewer.renderer.createMapTileRunLayer({
+      id,
+      tiles,
+      visible: extent.renders
+    });
+    extent.group.addLayer(this.#tileRunHandle);
+    viewer.notifyLayersChanged();
+  }
+
+  /**
    * Attach (or reuse) a shadow root on this link. Used by remote-mode
    * `rel="features"` to graft the fetched MapML fragment. `mode:
    * 'open'` so external JS + tests can inspect the grafted content
@@ -2302,6 +2443,19 @@ export class MapLink extends HTMLElement {
       handle.remove();
       extent?.viewer?.notifyLayersChanged();
     }
+    // Tear down the grafted-tile raster mosaic (rel="features"). The
+    // grafted `<map-tile>` disconnect callbacks that follow a shadow-
+    // root wipe fire `unregisterMapTile` → `notifyMapTilesChanged`,
+    // but that microtask rebuild bails because the link is no longer
+    // connected — so drop the handle synchronously here.
+    if (this.#tileRunHandle !== undefined) {
+      const tileHandle = this.#tileRunHandle;
+      this.#tileRunHandle = undefined;
+      extent?.group.removeLayer(tileHandle);
+      tileHandle.remove();
+      extent?.viewer?.notifyLayersChanged();
+    }
+    this.#mapTiles.clear();
     // Mirror of the `#apply()` revalidation — removing the last
     // visible template on an extent should flip it (and its owning
     // layer) back to disabled without waiting for the next `moveend`.

@@ -16,11 +16,19 @@ import {
   MAPML_WMS_TILE_PROTOCOL,
   mapmlWmsTileRegistry
 } from './mapLibreWmsProtocol';
+import {
+  ensureMapmlMapTileProtocol,
+  MAPML_MAP_TILE_PROTOCOL,
+  mapmlMapTileRegistry,
+  prefetchMapTiles
+} from './mapLibreMapTileProtocol';
 import { ensurePmtilesProtocol } from './mapLibrePmtilesProtocol';
+import type { MapTileRunRendererLayer } from '../core/RendererHandles';
 import type {
   FeatureCollectionLayerOptions,
   ImageLayerOptions,
   ImageLayerUpdate,
+  MapTileRunLayerOptions,
   RasterTileLayerOptions,
   WmsTileLayerOptions
 } from './MapRenderer';
@@ -242,6 +250,143 @@ export class MapLibreWmsTileHandle implements RendererLayer {
     if (this.#map.getLayer(this.id)) this.#map.removeLayer(this.id);
     if (this.#map.getSource(this.id)) this.#map.removeSource(this.id);
     mapmlWmsTileRegistry.delete(this.id);
+  }
+}
+
+/**
+ * `<map-tile>` contiguous-run raster layer. A run of adjacent
+ * `<map-tile>` siblings becomes one of these — the MapLibre analog of
+ * MapML.js's `MapTileLayer` (a `GridLayer` subclass). Instead of
+ * Leaflet's per-tile `<img>` DOM, the run's author-supplied `src`
+ * URLs are registered in the module-global {@link mapmlMapTileRegistry}
+ * and served on demand by the shared `mapmltile://` protocol handler,
+ * keyed by `"z/x/y"` (OSMTILE: `col`/`row`/`zoom` === `x`/`y`/`z`).
+ *
+ * `setTiles` re-uploads the table on a `<map-tile src>` mutation or a
+ * run add/remove and forces MapLibre to reload the affected cells.
+ */
+export class MapLibreMapTileRunHandle implements MapTileRunRendererLayer {
+  readonly id: string;
+  readonly kind = 'map-tile-run' as const;
+  readonly topStackingId: string;
+  #map: MapLibreMapLike;
+
+  constructor(map: MapLibreMapLike, options: MapTileRunLayerOptions) {
+    this.#map = map;
+    this.id = options.id;
+    this.topStackingId = options.id;
+    const {
+      tiles,
+      tileSize = 256,
+      attribution,
+      minzoom,
+      maxzoom,
+      bounds,
+      visible = true
+    } = options;
+
+    ensureMapmlMapTileProtocol();
+    // Clone so later external mutation of the caller's Map doesn't
+    // silently change what the protocol handler resolves.
+    mapmlMapTileRegistry.set(this.id, new Map(tiles));
+    // Warm the tile bodies now, in parallel, so the protocol handler
+    // serves them from memory instead of opening a fresh connection
+    // when MapLibre's scheduler asks for each cell (the port's analog
+    // of MapML.js's `<map-tile>` `new Image()` cache-warming trick).
+    prefetchMapTiles(tiles.values());
+
+    // MapLibre expands `{z}/{x}/{y}` in the wrapper URL before calling
+    // the protocol handler, so the handler receives concrete numeric
+    // coordinates in the URL path.
+    const wrappedTiles = [
+      `${MAPML_MAP_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/{z}/{x}/{y}`
+    ];
+
+    const source: maplibregl.RasterSourceSpecification = {
+      type: 'raster',
+      tiles: wrappedTiles,
+      tileSize,
+      scheme: 'xyz',
+      ...(attribution !== undefined ? { attribution } : {}),
+      ...(minzoom !== undefined ? { minzoom } : {}),
+      ...(maxzoom !== undefined ? { maxzoom } : {}),
+      ...(bounds !== undefined ? { bounds } : {})
+    };
+    map.addSource(this.id, source);
+
+    map.addLayer({
+      id: this.id,
+      type: 'raster',
+      source: this.id,
+      layout: { visibility: visible ? 'visible' : 'none' }
+    });
+
+    // Align this source's tile-zoom selection with GeoServer's.
+    // GeoServer (mapmlfeatures) *floors* the fractional fit-zoom
+    // (`TiledCRS.fitProjectedBoundsToDisplay`): it serves the largest
+    // integer zoom whose 256px tiles still fit the requested W×H. A
+    // MapLibre raster source defaults to `roundZoom: true`, so at a
+    // fractional camera zoom ≥ .5 it *rounds up* and requests one zoom
+    // level higher than GeoServer served — the registry misses and the
+    // mosaic blanks. Flipping this one source to `roundZoom: false`
+    // makes MapLibre floor too, so the requested `z/x/y` always matches
+    // the served tiles. `roundZoom` isn't in the public source spec
+    // (raster sources hard-set it to `true` in their constructor and
+    // ignore it in options), so we set it on the source instance
+    // post-add; `TileManager` reads `source.roundZoom` live on the next
+    // update. Scoped to THIS source only — every other source (base
+    // map, features, images) keeps MapLibre's default rounding.
+    const src = map.getSource(this.id) as
+      | (maplibregl.Source & { roundZoom?: boolean })
+      | undefined;
+    if (src) src.roundZoom = false;
+  }
+
+  setTiles(tiles: Map<string, string>): void {
+    mapmlMapTileRegistry.set(this.id, new Map(tiles));
+    // Warm the new bodies up front (see the constructor) so the
+    // re-request below resolves from memory.
+    prefetchMapTiles(tiles.values());
+    // The tile-URL template is unchanged, so MapLibre would keep
+    // serving cached tiles. `RasterTileSource.setTiles` discards the
+    // cache and re-requests every visible cell, picking up the new
+    // registry entries. Guarded because the structural
+    // `MapLibreMapLike` fake in unit tests may not implement it.
+    const source = this.#map.getSource(this.id) as
+      | (maplibregl.Source & { setTiles?: (tiles: string[]) => void })
+      | undefined;
+    source?.setTiles?.([
+      `${MAPML_MAP_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/{z}/{x}/{y}`
+    ]);
+  }
+
+  setVisible(visible: boolean): void {
+    if (!this.#map.getLayer(this.id)) return;
+    this.#map.setLayoutProperty(
+      this.id,
+      'visibility',
+      visible ? 'visible' : 'none'
+    );
+  }
+
+  setOpacity(opacity: number): void {
+    if (!this.#map.getLayer(this.id)) return;
+    this.#map.setPaintProperty(this.id, 'raster-opacity', opacity);
+  }
+
+  moveAbove(below?: RendererLayer): void {
+    if (!this.#map.getLayer(this.id)) return;
+    const beforeId =
+      below === undefined
+        ? undefined
+        : beforeIdForMoveAbove(this.#map, this.id, below.topStackingId);
+    this.#map.moveLayer(this.id, beforeId);
+  }
+
+  remove(): void {
+    if (this.#map.getLayer(this.id)) this.#map.removeLayer(this.id);
+    if (this.#map.getSource(this.id)) this.#map.removeSource(this.id);
+    mapmlMapTileRegistry.delete(this.id);
   }
 }
 

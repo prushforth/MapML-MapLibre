@@ -10,6 +10,7 @@ import { MapSelect } from './elements/map-select';
 import { MapStyle } from './elements/map-style';
 import { MapTitle } from './elements/map-title';
 import { MapCaption } from './elements/map-caption';
+import { MapTile } from './elements/map-tile';
 
 export {
   MapmlViewer,
@@ -23,7 +24,8 @@ export {
   MapSelect,
   MapStyle,
   MapTitle,
-  MapCaption
+  MapCaption,
+  MapTile
 };
 export type { LayerExtent } from './elements/map-layer';
 export type {
@@ -123,5 +125,6 @@ if (typeof customElements !== 'undefined') {
   define('map-style', MapStyle);
   define('map-title', MapTitle);
   define('map-caption', MapCaption);
+  define('map-tile', MapTile);
   define('map-link', MapLink);
 }

@@ -23,36 +23,13 @@ deferred, or out of scope) see [tests-migration.md](tests-migration.md).
 >
 > Left in place for now — flag when either lands.
 
-## Remote + inline authoring parity — a standing rule
-
-`<map-layer src="…">` is now a supported feature. Every new
-feature landed from here on **MUST work equivalently in both
-authoring modes** — inline light-DOM children of `<map-layer>`,
-*and* the same children grafted into the layer's shadow root from
-a fetched MapML document.
-
-Practical rules (full detail in
-[.github/BEHAVIOURS.md](.github/BEHAVIOURS.md#remote--inline-parity--a-standing-invariant)):
-
-- Walk `layer.contentRoot`, never `layer.children`, when
-  iterating a `<map-layer>`'s MapML descendants.
-- Use `shadowCrossingClosest` / `shadowCrossingClosestByTag`
-  ([src/core/shadow.ts](src/core/shadow.ts)), never
-  `Element.closest()`, for parent lookups from a descendant of a
-  potentially-remote `<map-layer>`.
-- Route relative `tref` / `href` construction through
-  `MapLink.#getBaseUrl()` / `#resolveAgainstBase()` so URLs in a
-  remote doc resolve against the doc's URL, not the host page.
-- Add a Playwright smoke covering the remote-DOM path to
-  [tests/remote-layer.spec.ts](tests/remote-layer.spec.ts) when
-  the feature is user-observable through a `<map-layer src>`.
-- Deferred inline-only pieces go on row Rm.15 in BEHAVIOURS.md;
-  don't ship silent parity gaps.
-- **Localisation** — done for this control (see the dedicated
-  [Localisation](#localisation-mapmljs-parity-done-gaps-below) section
-  below for the whole picture).
-- **Legend link** — when a layer has `_legendUrl`, the name span wraps an
-  `<a target="_blank">`. We always render plain text.
+> **Standing invariant — not a to-do.** `<map-layer src="…">` is a
+> supported feature; every new feature MUST work equivalently for
+> inline light-DOM and remote shadow-grafted children. Full rules
+> live in
+> [.github/BEHAVIOURS.md](.github/BEHAVIOURS.md#remote--inline-parity--a-standing-invariant)
+> (contentRoot walking, `shadowCrossingClosest*`, `#getBaseUrl` /
+> `#resolveAgainstBase`, remote-layer smoke test, Rm.15 deferrals).
 
 ## ReloadButton / navigation history  *(done; gaps below)*
 
@@ -872,6 +849,71 @@ starting" \u2192 "further out".
       baseline; deferred alongside the broader visual-regression
       story.
 
+- **`<map-tile>` element** — upstream ships `<map-tile>` as a
+  first-class element for author-supplied static tile placements and
+  as the shape of `text/mapml` tile responses returned by GeoServer's
+  MapML output format. Not implemented in MapML-MapLibre. **Blocks**
+  `templatedMapMLTileLayer` (below) since a `text/mapml` tile
+  response's body IS a `<map-tile>` payload; without the element
+  port we can't materialise the fetched content. Upstream tests:
+  [../MapML.js/test/e2e/elements/map-tile/map-tile.test.js](../MapML.js/test/e2e/elements/map-tile/map-tile.test.js)
+  + `map-tile-row-col-zoom-immutable.test.js`.
+- **`<map-link rel="tile" type="text/mapml">` (`templatedMapMLTileLayer`)**
+  — tiles whose response body is MapML markup (not raster imagery),
+  common in GeoServer's MapML output. Depends on the `<map-tile>`
+  element port above. Upstream:
+  [../MapML.js/src/mapml/layers/TemplatedMapMLTileLayer.js](../MapML.js/src/mapml/layers/TemplatedMapMLTileLayer.js).
+- **LayerControl: `<map-link rel="legend">` support** — *done*.
+  When a layer's MapML doc contains `<map-link rel="legend" href="…">`,
+  the layer name in the layer-control fieldset renders as a clickable
+  `<a target="_blank">` linking to the (resolved) legend URL, matching
+  MapML.js. `MapLayer.legendUrl` resolves the first
+  `<map-link rel="legend">` under the layer's `contentRoot` against the
+  layer's base URL (inline + remote `<map-layer src>` both work);
+  `getLayerControlHTML` wraps the name span in the anchor when it's
+  non-null. Sources of truth: `legendUrl` getter +
+  `getLayerControlHTML` in
+  [src/elements/map-layer.ts](src/elements/map-layer.ts); consumed-but-
+  not-rendered note in [src/elements/map-link.ts](src/elements/map-link.ts).
+  Fixture [demo/legend-link.html](demo/legend-link.html); tests
+  [tests/legend-link.spec.ts](tests/legend-link.spec.ts). Reference:
+  `../MapML.js/src/mapml/elementSupport/layers/createLayerControlForLayer.js`
+  + the `layer._legendUrl` assignment in
+  `../MapML.js/src/mapml/layers/MapLayer.js`.
+- **`static` attribute** — *done*. `<mapml-viewer static>` freezes the
+  map: pan / zoom / drag / keyboard nav / zoom buttons disabled
+  (server-rendered MapML thumbnails / report figures). `#toggleStatic`
+  disables MapLibre's `dragPan` / `scrollZoom` / `keyboard` /
+  `touchZoomRotate` / `boxZoom` / `doubleClickZoom` handlers and the
+  zoom buttons when the attribute is present, and re-enables them when
+  it's removed; observed via `observedAttributes` and applied once on
+  map create. The `static` property reflects the attribute. Sources of
+  truth: `#toggleStatic` + `get/set static` in
+  [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts). Tests
+  [tests/static-attribute.spec.ts](tests/static-attribute.spec.ts).
+  Reference: `_toggleStatic` in `../MapML.js/src/mapml-viewer.js` /
+  `../MapML.js/test/e2e/mapml-viewer/staticAttribute.test.js`.
+- **Touch: tap the layer control to expand** — on mobile touch
+  devices the layer control should expand on tap / long-press. MapML.js
+  gets this from Leaflet's default touch handlers; the LayerControl
+  today only responds to mouse click / hover. Upstream:
+  [../MapML.js/test/e2e/core/touchDevice.test.js](../MapML.js/test/e2e/core/touchDevice.test.js).
+- **`queryableMapExtent` combination smoke test** — combination
+  coverage: a `<map-layer src="…">` whose fetched doc contains a
+  `<map-extent>` with a `<map-link rel="query">`. Each piece is
+  independently covered ([tests/remote-layer.spec.ts](tests/remote-layer.spec.ts)
+  + [tests/wms-query.spec.ts](tests/wms-query.spec.ts)) but the
+  combination isn't. Upstream fixture is small; port straight-forward.
+  Upstream: [../MapML.js/test/e2e/layers/queryableMapExtent.test.js](../MapML.js/test/e2e/layers/queryableMapExtent.test.js).
+- **`mixedLayer-zindex-rendering` screenshot baseline** — assert
+  paint order across mixed `<map-extent>` tile-content + inline
+  `<map-feature>` content within one `<map-layer>` via Playwright's
+  `toHaveScreenshot`. The DOM-order-is-paint-order invariant itself
+  ships (covered structurally by
+  [tests/map-extent-checked-ordering.spec.ts](tests/map-extent-checked-ordering.spec.ts)
+  via MapLibre style-layer slot inspection); this would add a visual
+  regression baseline. Upstream:
+  [../MapML.js/test/e2e/layers/mixedLayer-zindex-rendering.test.js](../MapML.js/test/e2e/layers/mixedLayer-zindex-rendering.test.js).
 - **`FeatureIndexOverlay`** — visual "1..7" numbered nav overlay +
   number-key / Home / End / PgUp / PgDn shortcuts. Keyboard focus
   + arrow-key inter-feature navigation itself shipped alongside
@@ -886,10 +928,6 @@ starting" \u2192 "further out".
   `AttributionButton` injects a `<dialog class="shortcuts-dialog">`
   with the `kbdShortcuts` / `kbdMovement` tables plus an opener link
   in the attribution popover. Not ported yet.
-- **`lat` / `lon` / `zoom` reflect on `moveend`** — MapML.js writes
-  the current centre + zoom back to the viewer's attributes after
-  every `moveend`. MapML-MapLibre reads them at connect time but
-  never writes them (see ReloadButton gaps above).
 - **Pulling the MapML core into `@mapml/core`** — parser, template
   engine, CRS metadata shared between MapML.js and MapML-MapLibre
   (plan Phase B).

@@ -3,18 +3,21 @@ import { FakeMapLibreMap } from './testing/FakeMapLibreMap';
 import type {
   RasterTileLayerOptions,
   WmsTileLayerOptions,
+  MapTileRunLayerOptions,
   ImageLayerOptions,
   FeatureCollectionLayerOptions
 } from './MapRenderer';
 import {
   MapLibreRasterTileHandle,
   MapLibreWmsTileHandle,
+  MapLibreMapTileRunHandle,
   MapLibreImageHandle,
   MapLibreFeatureHandle,
   mapmlWmsTileRegistry,
   featureSubLayerIds,
   type FeatureHandleEnvironment
 } from './MapLibreLayers';
+import { mapmlMapTileRegistry } from './mapLibreMapTileProtocol';
 import {
   DEFAULT_FEATURE_PAINT,
   type PaintOverrides
@@ -27,6 +30,7 @@ import {
 // manually.
 afterEach(() => {
   mapmlWmsTileRegistry.clear();
+  mapmlMapTileRegistry.clear();
 });
 
 // ─── MapLibreRasterTileHandle ───────────────────────────────────────
@@ -210,6 +214,106 @@ describe('MapLibreWmsTileHandle', () => {
     expect(map.visibilityOf('w1')).toBe('none');
     h.setOpacity(0.75);
     expect(map.getPaintProperty('w1', 'raster-opacity')).toBe(0.75);
+  });
+});
+
+// ─── MapLibreMapTileRunHandle ───────────────────────────────────────
+
+function tileRunOptions(
+  overrides: Partial<MapTileRunLayerOptions> = {}
+): MapTileRunLayerOptions {
+  return {
+    id: 't1',
+    tiles: new Map([
+      ['3/2/2', 'https://example.test/a.png'],
+      ['3/3/2', 'https://example.test/b.png']
+    ]),
+    minzoom: 3,
+    maxzoom: 3,
+    ...overrides
+  };
+}
+
+describe('MapLibreMapTileRunHandle', () => {
+  it('exposes id and kind', () => {
+    const map = new FakeMapLibreMap();
+    const h = new MapLibreMapTileRunHandle(map, tileRunOptions());
+    expect(h.id).toBe('t1');
+    expect(h.kind).toBe('map-tile-run');
+  });
+
+  it('registers a cloned tile table in the shared map-tile registry', () => {
+    const map = new FakeMapLibreMap();
+    const source = new Map([['3/2/2', 'https://example.test/a.png']]);
+    new MapLibreMapTileRunHandle(map, tileRunOptions({ tiles: source }));
+    expect(mapmlMapTileRegistry.has('t1')).toBe(true);
+    expect(mapmlMapTileRegistry.get('t1')!.get('3/2/2')).toBe(
+      'https://example.test/a.png'
+    );
+    // Cloned: mutating the caller's Map doesn't change the registry.
+    source.set('3/2/2', 'https://example.test/CHANGED.png');
+    expect(mapmlMapTileRegistry.get('t1')!.get('3/2/2')).toBe(
+      'https://example.test/a.png'
+    );
+  });
+
+  it('adds a raster source whose tiles use the mapmltile:// wrapper URL', () => {
+    const map = new FakeMapLibreMap();
+    new MapLibreMapTileRunHandle(map, tileRunOptions());
+    const src = map.sources.get('t1')!.spec as {
+      type: string;
+      tiles: string[];
+      minzoom: number;
+      maxzoom: number;
+    };
+    expect(src.type).toBe('raster');
+    expect(src.tiles).toHaveLength(1);
+    expect(src.tiles[0]).toMatch(/^mapmltile:\/\/t1\/\{z\}\/\{x\}\/\{y\}$/);
+    expect(src.minzoom).toBe(3);
+    expect(src.maxzoom).toBe(3);
+  });
+
+  it('encodes the run id in the wrapper URL', () => {
+    const map = new FakeMapLibreMap();
+    new MapLibreMapTileRunHandle(map, tileRunOptions({ id: 'run/with space' }));
+    const src = map.sources.get('run/with space')!.spec as { tiles: string[] };
+    expect(src.tiles[0]).toBe(
+      `mapmltile://${encodeURIComponent('run/with space')}/{z}/{x}/{y}`
+    );
+  });
+
+  it('adds the layer + honours visible flag', () => {
+    const map = new FakeMapLibreMap();
+    new MapLibreMapTileRunHandle(map, tileRunOptions({ visible: false }));
+    expect(map.getLayer('t1')).toBeDefined();
+    expect(map.visibilityOf('t1')).toBe('none');
+  });
+
+  it('setTiles replaces the registry table', () => {
+    const map = new FakeMapLibreMap();
+    const h = new MapLibreMapTileRunHandle(map, tileRunOptions());
+    h.setTiles(new Map([['4/8/8', 'https://example.test/c.png']]));
+    const table = mapmlMapTileRegistry.get('t1')!;
+    expect(table.has('3/2/2')).toBe(false);
+    expect(table.get('4/8/8')).toBe('https://example.test/c.png');
+  });
+
+  it('setVisible / setOpacity behave like the raster handle', () => {
+    const map = new FakeMapLibreMap();
+    const h = new MapLibreMapTileRunHandle(map, tileRunOptions());
+    h.setVisible(false);
+    expect(map.visibilityOf('t1')).toBe('none');
+    h.setOpacity(0.5);
+    expect(map.getPaintProperty('t1', 'raster-opacity')).toBe(0.5);
+  });
+
+  it('remove() deletes the layer, source, and registry entry', () => {
+    const map = new FakeMapLibreMap();
+    const h = new MapLibreMapTileRunHandle(map, tileRunOptions());
+    h.remove();
+    expect(map.getLayer('t1')).toBeUndefined();
+    expect(map.getSource('t1')).toBeUndefined();
+    expect(mapmlMapTileRegistry.has('t1')).toBe(false);
   });
 });
 

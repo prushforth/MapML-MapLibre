@@ -41,7 +41,8 @@ export interface RendererLayer {
     | 'wms-tile'
     | 'image'
     | 'feature-collection'
-    | 'vector-tile';
+    | 'vector-tile'
+    | 'map-tile-run';
   /**
    * MapLibre-side stacking anchor: the id of the real renderer layer
    * that sits at the top of this handle's stack. For simple handles

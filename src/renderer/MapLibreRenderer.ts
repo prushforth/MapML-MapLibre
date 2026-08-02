@@ -5,6 +5,7 @@ import type {
   ImageLayerOptions,
   ImageLayerUpdate,
   MapRenderer,
+  MapTileRunLayerOptions,
   RasterTileLayerOptions,
   RendererInitOptions,
   VectorTileLayerOptions,
@@ -16,12 +17,14 @@ import { defaultLocale } from '../i18n/locale';
 import { LayerGroup, type RendererLayer } from '../core/LayerGroup';
 import type {
   FeatureRendererLayer,
-  ImageRendererLayer
+  ImageRendererLayer,
+  MapTileRunRendererLayer
 } from '../core/RendererHandles';
 import type { PaintOverrides } from '../core/paintExpressions';
 import {
   MapLibreFeatureHandle,
   MapLibreImageHandle,
+  MapLibreMapTileRunHandle,
   MapLibreRasterTileHandle,
   MapLibreVectorTileHandle,
   MapLibreWmsTileHandle,
@@ -333,6 +336,12 @@ export class MapLibreRenderer implements MapRenderer {
 
   createWmsTileLayer(options: WmsTileLayerOptions): RendererLayer {
     return new MapLibreWmsTileHandle(this.#requireMap(), options);
+  }
+
+  createMapTileRunLayer(
+    options: MapTileRunLayerOptions
+  ): MapTileRunRendererLayer {
+    return new MapLibreMapTileRunHandle(this.#requireMap(), options);
   }
 
   createImageLayer(options: ImageLayerOptions): ImageRendererLayer {

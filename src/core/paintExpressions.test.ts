@@ -47,14 +47,13 @@ describe('compilePaintOverrides', () => {
     expect(out.circle['circle-stroke-width']).toBeDefined();
   });
 
-  it('maps `r:` to `circle-radius`', () => {
+  it('ignores `r:` so points keep the default radius', () => {
+    // `r:` is intentionally dropped (see paintExpressions.ts): MapML.js
+    // never honours it, and GeoServer emits oversized values that would
+    // otherwise render points as giant circles.
     const out = compilePaintOverrides([rule(['a'], ['r', '7'])]);
-    expect(out.circle['circle-radius']).toEqual([
-      'case',
-      ['in', 'a', ['coalesce', ['get', 'classNames'], ['literal', []]]],
-      7,
-      DEFAULT_FEATURE_PAINT['circle-radius']
-    ]);
+    expect(out.circle['circle-radius']).toBeUndefined();
+    expect(out).toEqual({ fill: {}, line: {}, circle: {} });
   });
 
   it('drops unknown CSS properties silently', () => {

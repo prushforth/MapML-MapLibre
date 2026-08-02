@@ -54,3 +54,15 @@ export interface ImageRendererLayer extends RendererLayer {
   readonly kind: 'image';
   update(payload: ImageLayerUpdate): void;
 }
+
+/**
+ * Handle for a `<map-tile>` contiguous-run raster layer. Adds
+ * `setTiles()` so a mutation to any tile's `src` (the only mutable
+ * `<map-tile>` attribute) or an add/remove within the run re-uploads
+ * the sparse tile table and forces MapLibre to reload the affected
+ * cells.
+ */
+export interface MapTileRunRendererLayer extends RendererLayer {
+  readonly kind: 'map-tile-run';
+  setTiles(tiles: Map<string, string>): void;
+}

@@ -20,8 +20,16 @@
  * | `stroke-opacity: <n>`        | `line-opacity` (line) + `circle-stroke-opacity` (circle) |
  * | `stroke-width: <n>`          | `line-width` (line) + `circle-stroke-width` (circle) |
  * | `stroke-dasharray: <n n …>`  | `line-dasharray` (line, converted from pixels to line-widths) |
- * | `r: <n>`                     | `circle-radius` (circle)                         |
+ * | `r: <n>`                     | ignored (see below)                              |
  * | `color: <color>`             | `circle-color` (circle — matches SVG `color` fallback for `<circle>`) |
+ *
+ * `r:` is intentionally ignored for now: point features render at the
+ * default `circle-radius` regardless of any author/GeoServer-supplied
+ * radius. This matches MapML.js, which draws every point as a fixed-
+ * size pin marker and never honours `r`. GeoServer's mapmlfeatures
+ * output emits large values (e.g. `r:48`) that would otherwise blow
+ * points up to giant circles. Proper CSS styling of geo features
+ * (including a real marker/symbol model) is a future task.
  *
  * Unrecognised declarations are ignored silently; there's no author-
  * facing error path yet (a follow-up may surface these in a devtools
@@ -312,8 +320,10 @@ function paintValuesFor(
       return [['line-dasharray', ['literal', dashes]]];
     }
     case 'r': {
-      const num = parseNumber(value);
-      return num === null ? [] : [['circle-radius', num]];
+      // Intentionally ignored — point features use the default
+      // `circle-radius`. See the module doc comment: MapML.js ignores
+      // `r` (fixed pin markers) and GeoServer emits oversized values.
+      return [];
     }
     case 'color': {
       // SVG defaults `<circle>` fill to `currentColor` if no `fill`

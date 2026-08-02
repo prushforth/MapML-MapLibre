@@ -6,7 +6,8 @@ import type { PaintOverrides } from '../core/paintExpressions';
 import type { LayerGroup, RendererLayer } from '../core/LayerGroup';
 import type {
   FeatureRendererLayer,
-  ImageRendererLayer
+  ImageRendererLayer,
+  MapTileRunRendererLayer
 } from '../core/RendererHandles';
 
 export type { FeatureFocusItem } from './FeatureFocusIndex';
@@ -136,6 +137,47 @@ export interface WmsTileLayerOptions {
    * in WGS84 degrees. See {@link RasterTileLayerOptions.bounds}.
    */
   bounds?: [number, number, number, number];
+  /** When false, the layer is added with `visibility: none`. */
+  visible?: boolean;
+}
+
+/**
+ * Options for a `<map-tile>` contiguous-run raster layer. Unlike
+ * {@link RasterTileLayerOptions} (whose tiles come from a URL
+ * template) or {@link WmsTileLayerOptions} (whose tiles come from a
+ * per-request-computed bbox), a `<map-tile>` run's tiles are a sparse
+ * set of author-supplied `src` URLs keyed by explicit `col`/`row`/
+ * `zoom`. The renderer wraps them behind a `mapmltile://` protocol
+ * handler (see {@link MapTileRunLayerOptions.tiles}).
+ *
+ * OSMTILE only: `col`/`row`/`zoom` map onto the standard Web-Mercator
+ * `x`/`y`/`z` grid, so `tiles` keys are `"z/x/y"`.
+ */
+export interface MapTileRunLayerOptions {
+  /** Stable id assigned by the caller; used by `remove`. */
+  id: string;
+  /**
+   * Sparse tile table: `"z/x/y"` → absolute `src` URL. The renderer
+   * registers this behind the shared `mapmltile://` protocol handler
+   * and rebuilds a raster source whose template resolves each visible
+   * cell against the table.
+   */
+  tiles: Map<string, string>;
+  /** Tile pixel size; defaults to 256. */
+  tileSize?: number;
+  /** Optional attribution HTML. */
+  attribution?: string;
+  /**
+   * Optional geographic bounding box `[west, south, east, north]` in
+   * WGS84 degrees — the union of the run's tile extents. Lets MapLibre
+   * skip requesting cells the run can't fill. See
+   * {@link RasterTileLayerOptions.bounds}.
+   */
+  bounds?: [number, number, number, number];
+  /** Lowest `zoom` present in the run. */
+  minzoom?: number;
+  /** Highest `zoom` present in the run. */
+  maxzoom?: number;
   /** When false, the layer is added with `visibility: none`. */
   visible?: boolean;
 }
@@ -361,6 +403,13 @@ export interface MapRenderer {
    */
   createRasterTileLayer(options: RasterTileLayerOptions): RendererLayer;
   createWmsTileLayer(options: WmsTileLayerOptions): RendererLayer;
+  /**
+   * Create a `<map-tile>` contiguous-run raster layer and return its
+   * handle. The run's author-supplied `src` URLs are served on demand
+   * behind the shared `mapmltile://` protocol handler. See
+   * {@link MapTileRunLayerOptions}.
+   */
+  createMapTileRunLayer(options: MapTileRunLayerOptions): MapTileRunRendererLayer;
   createImageLayer(options: ImageLayerOptions): ImageRendererLayer;
   createFeatureCollectionLayer(
     options: FeatureCollectionLayerOptions
