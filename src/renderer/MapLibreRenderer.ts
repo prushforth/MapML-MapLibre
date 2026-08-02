@@ -15,6 +15,7 @@ import type {
 import { FeatureFocusIndex, type FeatureFocusItem } from './FeatureFocusIndex';
 import type { Locale } from '../i18n/locale';
 import { defaultLocale } from '../i18n/locale';
+import { viewProfile, type MapmlView } from '../core/view';
 import { LayerGroup, type RendererLayer } from '../core/LayerGroup';
 import type {
   FeatureRendererLayer,
@@ -196,8 +197,11 @@ export class MapLibreRenderer implements MapRenderer {
   init({
     container,
     projection,
+    view,
     center,
     zoom,
+    bearing,
+    pitch,
     minZoom,
     maxZoom,
     controls,
@@ -207,13 +211,22 @@ export class MapLibreRenderer implements MapRenderer {
   }: RendererInitOptions): void {
     if (mapmlLocale) this.#mapmlLocale = mapmlLocale;
     this.#onFeatureLinkActivate = onFeatureLinkActivate;
+    // Resolve the camera regime up front. `projection === 'GLOBE'` is a
+    // deprecated alias the viewer already folds into `view`.
+    const initialView = view ?? (projection === 'GLOBE' ? 'globe' : 'map');
+    const profile = viewProfile(initialView);
     const opts: maplibregl.MapOptions = {
       container,
-      style: EMPTY_STYLE,
+      // Set the projection through the initial style — calling
+      // `map.setProjection` before the style has loaded throws
+      // "Style is not done loading".
+      style: { ...EMPTY_STYLE, projection: { type: profile.projection } },
       center,
       zoom,
       attributionControl: false
     };
+    if (bearing !== undefined) opts.bearing = bearing;
+    if (pitch !== undefined) opts.pitch = pitch;
     if (minZoom !== undefined) opts.minZoom = minZoom;
     if (maxZoom !== undefined) opts.maxZoom = maxZoom;
     // MapLibre-native locale map. Keys use MapLibre's internal
@@ -234,11 +247,11 @@ export class MapLibreRenderer implements MapRenderer {
     // one place.
     map.keyboard.disable();
 
-    if (projection === 'GLOBE') {
-      map.setProjection({ type: 'globe' });
-    }
-
     this.#map = map;
+    // Projection is already set via the initial style; apply only the
+    // interaction locks (drag-rotate / touch-pitch) for this view, which
+    // don't require the style to be loaded.
+    this.#applyViewInteraction(profile);
     this.#ready = new Promise<void>((resolve) => {
       if (map.loaded()) {
         resolve();
@@ -341,6 +354,50 @@ export class MapLibreRenderer implements MapRenderer {
 
   setView(center: [number, number], zoom: number): void {
     this.#map?.jumpTo({ center, zoom });
+  }
+
+  applyViewMode(view: MapmlView): void {
+    const map = this.#map;
+    if (!map) return;
+    const profile = viewProfile(view);
+    // `setProjection` throws if the style isn't loaded yet (e.g. an
+    // author calling `setView` synchronously on connect, before the
+    // first `load`). Defer to the `load` event in that case; the
+    // handler toggles (which don't need a loaded style) ride along.
+    const apply = (): void => {
+      map.setProjection({ type: profile.projection });
+      this.#applyViewInteraction(profile);
+    };
+    if (map.isStyleLoaded()) apply();
+    else map.once('load', apply);
+  }
+
+  /**
+   * Enable / disable interactive rotation + tilt for a view profile.
+   * Split out from {@link applyViewMode} because these handlers (unlike
+   * `setProjection`) don't require the style to be loaded, so `init` can
+   * call them synchronously right after map construction.
+   *
+   * Snapping the camera flat for non-tilt (`map`) views is *not* done
+   * here — the caller ({@link MapmlViewer.setView} /
+   * `#applyHistoryEntry`) folds `bearing: 0` / `pitch: 0` into its single
+   * `jumpTo`, so a view switch fires exactly one `moveend` (a separate
+   * `setBearing` / `setPitch` here would fire spurious extra ones that
+   * desync history traversal).
+   */
+  #applyViewInteraction(profile: ReturnType<typeof viewProfile>): void {
+    const map = this.#map;
+    if (!map) return;
+    if (profile.allowTilt) {
+      map.dragRotate.enable();
+      map.touchZoomRotate.enableRotation();
+      map.touchPitch?.enable();
+    } else {
+      // `map` view is a true 2-D map: forbid interactive rotation / tilt.
+      map.dragRotate.disable();
+      map.touchZoomRotate.disableRotation();
+      map.touchPitch?.disable();
+    }
   }
 
   destroy(): void {

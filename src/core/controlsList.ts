@@ -137,7 +137,7 @@ export class ControlsTokenList<Token extends string = string> {
  * - `noreload`, `nofullscreen`, `nozoom`, `nolayer`, `noscale`
  *
  * Additive (opt-in to a default-off control):
- * - `geolocation`, `search`
+ * - `geolocation`, `search`, `view`
  */
 export const CONTROLSLIST_TOKENS = [
   'noreload',
@@ -146,7 +146,8 @@ export const CONTROLSLIST_TOKENS = [
   'nolayer',
   'noscale',
   'geolocation',
-  'search'
+  'search',
+  'view'
 ] as const;
 
 export type ControlslistToken = (typeof CONTROLSLIST_TOKENS)[number];

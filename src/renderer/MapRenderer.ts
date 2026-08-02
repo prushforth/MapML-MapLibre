@@ -1,4 +1,5 @@
 import type { MapmlProjection } from '../core/projection';
+import type { MapmlView } from '../core/view';
 import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from './FeatureFocusIndex';
 import type { TileCorner } from '../core/template';
@@ -17,9 +18,18 @@ export type { FeatureFocusItem } from './FeatureFocusIndex';
 export interface RendererInitOptions {
   container: HTMLElement;
   projection: MapmlProjection;
+  /**
+   * Presentation / camera regime. Selects the MapLibre projection and
+   * whether interactive rotation + tilt are enabled. Defaults to `map`.
+   */
+  view?: MapmlView;
   /** [longitude, latitude] */
   center: [number, number];
   zoom: number;
+  /** Initial camera rotation, in degrees. Only honoured in tilt-capable views. */
+  bearing?: number;
+  /** Initial camera tilt, in degrees. Only honoured in tilt-capable views. */
+  pitch?: number;
   /** Optional lower zoom bound; defaults to MapLibre's own minimum. */
   minZoom?: number;
   /** Optional upper zoom bound; defaults to MapLibre's own maximum. */
@@ -424,6 +434,11 @@ export type PmtilesLayerOptions = PmtilesArchiveOptions;
 export interface MapRenderer {
   init(options: RendererInitOptions): void | Promise<void>;
   setView(center: [number, number], zoom: number): void;
+  /**
+   * Switch the presentation / camera regime: sets the MapLibre projection
+   * and enables or disables interactive rotation + tilt for the given view.
+   */
+  applyViewMode(view: MapmlView): void;
   destroy(): void;
 
   /** Resolves once the underlying map is ready to accept sources/layers. */

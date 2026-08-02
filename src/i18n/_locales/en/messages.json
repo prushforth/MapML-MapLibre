@@ -88,6 +88,18 @@
   "searchResultWithNoName": {
     "message": "Unnamed"
   },
+  "btnView": {
+    "message": "View"
+  },
+  "viewMap": {
+    "message": "Map"
+  },
+  "viewGlobe": {
+    "message": "Globe"
+  },
+  "viewPerspective": {
+    "message": "Perspective"
+  },
   "btnAttribution": {
     "message": "Map data attribution"
   },

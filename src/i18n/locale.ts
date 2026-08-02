@@ -82,6 +82,16 @@ export interface Locale {
   searchPlaceholder: string;
   /** Fallback label when a search result feature has no name-like property. */
   searchResultWithNoName: string;
+  // View control — toggles the `<mapml-viewer view>` presentation mode.
+  // Opt-in via `controlslist="view"`.
+  /** `title` / `aria-label` prefix for the view-toggle button. */
+  btnView: string;
+  /** Display name of the `map` (2-D) view. */
+  viewMap: string;
+  /** Display name of the `globe` view. */
+  viewGlobe: string;
+  /** Display name of the `perspective` (tilted) view. */
+  viewPerspective: string;
   // Layer/extent right-click submenus
   lmZoomToLayer: string;
   lmCopyLayer: string;
@@ -227,6 +237,10 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'btnSearchClose',
   'searchPlaceholder',
   'searchResultWithNoName',
+  'btnView',
+  'viewMap',
+  'viewGlobe',
+  'viewPerspective',
   'lmZoomToLayer',
   'lmCopyLayer',
   'lmZoomToExtent',

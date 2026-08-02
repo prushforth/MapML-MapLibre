@@ -18,12 +18,15 @@ import {
 import { parseExtentMeta, parseZoomMeta, type ExtentMeta, type ZoomMeta } from '../core/mapMeta';
 import { prettyPrintMapml } from '../core/prettyPrintMapml';
 import { isMapmlProjection, isUnsupportedMapmlProjection, type MapmlProjection } from '../core/projection';
+import { isMapmlView, viewProfile, type MapmlView } from '../core/view';
 import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
 import type { RendererInitOptions } from '../renderer/MapRenderer';
 import { LayerControl } from '../controls/LayerControl';
 import { layerControlCss } from '../controls/layerControl.css';
 import { ReloadButton } from '../controls/ReloadButton';
 import { reloadButtonCss } from '../controls/reloadButton.css';
+import { ViewControl } from '../controls/ViewControl';
+import { viewControlCss } from '../controls/viewControl.css';
 import { ContextMenu } from '../controls/ContextMenu';
 import { contextMenuCss } from '../controls/contextMenu.css';
 import { iconOverridesCss } from '../controls/iconOverrides.css';
@@ -119,6 +122,9 @@ export class MapmlViewer extends HTMLElement {
     'lat',
     'lon',
     'zoom',
+    'bearing',
+    'pitch',
+    'view',
     'projection',
     'controls',
     'controlslist',
@@ -167,6 +173,12 @@ export class MapmlViewer extends HTMLElement {
 
   #history: HistoryEntry[] = [];
   #historyIndex = -1;
+  /**
+   * The resolved presentation / camera {@link MapmlView}. Set once on
+   * connect (folding the `projection="GLOBE"` alias + warnings there,
+   * so `moveend` capture doesn't re-warn) and updated by {@link setView}.
+   */
+  #view: MapmlView = 'map';
   /**
    * Counter of upcoming `moveend` events to skip when recording history.
    * Set by {@link MapmlViewer.reload}/{@link MapmlViewer.back}/{@link MapmlViewer.forward}
@@ -325,6 +337,7 @@ export class MapmlViewer extends HTMLElement {
 .container { position: absolute; inset: 0; }
 ${layerControlCss}
 ${reloadButtonCss}
+${viewControlCss}
 ${contextMenuCss}
 ${iconOverridesCss}
 ${crosshairCss}
@@ -366,14 +379,28 @@ ${debugOverlayCss}`;
     const projection: MapmlProjection =
       projAttr !== null && isMapmlProjection(projAttr) ? projAttr : 'OSMTILE';
 
+    const view = this.#resolveInitialView();
+    this.#view = view;
+    const profile = viewProfile(view);
+    // Author `pitch` wins; otherwise the view supplies its default
+    // (e.g. 60° for `perspective`). `map` view ignores both — the
+    // renderer snaps the camera flat in `applyViewMode`.
+    const pitchAttr = this.getAttribute('pitch');
+    const initialPitch = pitchAttr !== null ? Number(pitchAttr) : profile.defaultPitch;
+    const bearingAttr = this.getAttribute('bearing');
+    const initialBearing = bearingAttr !== null ? Number(bearingAttr) : 0;
+
     const initOptions: RendererInitOptions = {
       container: this.#container,
       projection,
+      view,
       center: [
         Number(this.getAttribute('lon') ?? 0),
         Number(this.getAttribute('lat') ?? 0)
       ],
       zoom: Number(this.getAttribute('zoom') ?? 0),
+      bearing: initialBearing,
+      pitch: initialPitch,
       // Pipe our MapML locale into MapLibre's own i18n so stock
       // controls (zoom / fullscreen / attribution toggle / geolocate)
       // pick up the same language as our custom controls and menus.
@@ -492,19 +519,28 @@ ${debugOverlayCss}`;
     this.#history = [];
     this.#historyIndex = -1;
     this.#traversalCall = 0;
+    this.#view = 'map';
     this.#connected = false;
   }
 
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
     if (!this.#connected) return;
-    if (name === 'lat' || name === 'lon' || name === 'zoom') {
-      // Ignore mutations. These attributes are STATE REFLECTION, not
-      // configuration: the renderer is the source of truth, {@link
-      // #updateViewAttrs} writes them back on every `moveend`, and the
-      // author-facing API for driving the view is {@link zoomTo} (and,
-      // later, `viewer.view` / `setView()`). Author `setAttribute` calls
-      // silently no-op. Matches MapML.js, whose `attributeChangedCallback`
-      // has no case for these (silent fall-through), so
+    if (
+      name === 'lat' ||
+      name === 'lon' ||
+      name === 'zoom' ||
+      name === 'bearing' ||
+      name === 'pitch' ||
+      name === 'view'
+    ) {
+      // Ignore mutations. These attributes are STATE REFLECTION /
+      // write-once configuration, not live controls: the renderer is
+      // the source of truth, {@link #updateViewAttrs} writes lat/lon/
+      // zoom/bearing/pitch back on every `moveend`, and the
+      // author-facing API for driving the view is {@link zoomTo} /
+      // {@link setView}. Author `setAttribute` calls silently no-op.
+      // Matches MapML.js, whose `attributeChangedCallback` has no case
+      // for lat/lon/zoom (silent fall-through), so
       // `viewer.setAttribute('zoom', '5')` also doesn't move the map
       // there.
       return;
@@ -661,6 +697,43 @@ ${debugOverlayCss}`;
   }
 
   /**
+   * Presentation / camera mode: `map` (default), `globe`, or `perspective`.
+   * The getter resolves the effective view, folding the deprecated
+   * `projection="GLOBE"` alias into `globe` and unknown values into `map`.
+   *
+   * Like {@link lat} / {@link lon} / {@link zoom}, the `view` attribute is
+   * write-once configuration: author `setAttribute('view', …)` after connect
+   * is ignored ({@link attributeChangedCallback}). Drive it at runtime via
+   * {@link setView} instead.
+   */
+  get view(): MapmlView {
+    return this.#connected ? this.#view : this.#resolveInitialView();
+  }
+  set view(value: string) {
+    if (value) this.setAttribute('view', String(value));
+  }
+
+  /**
+   * Camera rotation, in degrees. State reflection like {@link lat}: written
+   * back on every `moveend` in tilt-capable views. Author writes after
+   * connect are ignored — use {@link setView}.
+   */
+  get bearing(): number {
+    return +(this.getAttribute('bearing') ?? 0);
+  }
+  set bearing(value: number | string) {
+    this.setAttribute('bearing', String(value));
+  }
+
+  /** Camera tilt, in degrees. See {@link bearing}. */
+  get pitch(): number {
+    return +(this.getAttribute('pitch') ?? 0);
+  }
+  set pitch(value: number | string) {
+    this.setAttribute('pitch', String(value));
+  }
+
+  /**
    * Numeric width attribute, in CSS pixels. Returns the host's current
    * client width when no `width` attribute is set, matching the MapML.js
    * semantics.
@@ -728,10 +801,77 @@ ${debugOverlayCss}`;
   }
 
   /** Pan + zoom to the given geographic location and zoom level. */
-  zoomTo(lat: number, lon: number, zoom: number): void {
+  zoomTo(lat: number, lon: number, zoom: number): void;
+  /**
+   * Pan + zoom, also setting the camera `bearing` / `pitch`. Angles are
+   * only honoured in tilt-capable views (`globe` / `perspective`); in
+   * `map` view the renderer keeps the camera flat.
+   */
+  zoomTo(lat: number, lon: number, zoom: number, bearing: number, pitch: number): void;
+  zoomTo(lat: number, lon: number, zoom: number, bearing?: number, pitch?: number): void {
     const map = this.#renderer.map;
     if (!map) return;
-    map.jumpTo({ center: [lon, lat], zoom });
+    const opts: maplibregl.JumpToOptions = { center: [lon, lat], zoom };
+    if (bearing !== undefined) opts.bearing = bearing;
+    if (pitch !== undefined) opts.pitch = pitch;
+    map.jumpTo(opts);
+  }
+
+  /**
+   * Programmatically drive the view + camera. This is the author-facing
+   * counterpart to the write-once `view` / `bearing` / `pitch` attributes
+   * (which the {@link attributeChangedCallback} ignores after connect).
+   *
+   * - `view` switches the presentation regime (`map` / `globe` /
+   *   `perspective`) — its own projection + tilt locks are applied via
+   *   {@link MapRenderer.applyViewMode}. Omit to keep the current view.
+   * - `lat` / `lon` / `zoom` / `bearing` / `pitch` are each optional and
+   *   default to the map's current value, so callers can nudge one axis
+   *   without disturbing the rest.
+   *
+   * When switching *into* a tilt-capable view without an explicit
+   * `pitch`, the view's default pitch (e.g. 60° for `perspective`) is
+   * applied so the mode is visibly distinct. The resulting `moveend`
+   * records a history entry carrying the new view + camera, so
+   * back / forward / reload round-trip across views.
+   */
+  setView(options: {
+    view?: MapmlView;
+    lat?: number;
+    lon?: number;
+    zoom?: number;
+    bearing?: number;
+    pitch?: number;
+  }): void {
+    const map = this.#renderer.map;
+    if (!map) return;
+
+    const switchingView = options.view !== undefined && options.view !== this.#view;
+    if (options.view !== undefined) {
+      const nextView = isMapmlView(options.view) ? options.view : 'map';
+      this.#applyView(nextView);
+    }
+
+    const profile = viewProfile(this.#view);
+    const center = map.getCenter();
+    const opts: maplibregl.JumpToOptions = {
+      center: [options.lon ?? center.lng, options.lat ?? center.lat],
+      zoom: options.zoom ?? map.getZoom()
+    };
+    if (profile.allowTilt) {
+      opts.bearing = options.bearing ?? map.getBearing();
+      // On a fresh switch into a tilt-capable view, seed the view's
+      // default pitch when the caller didn't specify one.
+      opts.pitch =
+        options.pitch ?? (switchingView ? profile.defaultPitch : map.getPitch());
+    } else {
+      // Non-tilt (`map`) view pins the camera flat. Fold the reset into
+      // this single jumpTo (rather than a separate renderer setBearing /
+      // setPitch) so the switch fires exactly one moveend.
+      opts.bearing = 0;
+      opts.pitch = 0;
+    }
+    map.jumpTo(opts);
   }
 
   /**
@@ -841,6 +981,30 @@ ${debugOverlayCss}`;
     } else {
       console.warn(`Undefined projection: ${value}`);
     }
+  }
+
+  /**
+   * Resolve the effective {@link MapmlView} from the `view` attribute,
+   * with two fallbacks:
+   *   - An unknown `view` value warns and resolves to `map`.
+   *   - When `view` is absent but the deprecated `projection="GLOBE"`
+   *     alias is present, resolve to `globe` (with a soft note).
+   */
+  #resolveInitialView(): MapmlView {
+    const attr = this.getAttribute('view');
+    if (attr !== null) {
+      if (isMapmlView(attr)) return attr;
+      console.warn(`Undefined view: ${attr}; falling back to "map".`);
+      return 'map';
+    }
+    if ((this.getAttribute('projection') ?? '').toUpperCase() === 'GLOBE') {
+      console.warn(
+        'projection="GLOBE" is deprecated for selecting the globe camera; ' +
+          'use view="globe" instead.'
+      );
+      return 'globe';
+    }
+    return 'map';
   }
 
   /** Registered `<map-layer>` children, in document order. */
@@ -1539,23 +1703,47 @@ ${debugOverlayCss}`;
   }
 
   /**
+   * Switch the presentation / camera regime to `view`: track the
+   * resolved mode, reflect the `view` attribute, apply the renderer's
+   * projection + tilt locks, and broadcast `mapml:viewchanged` so the
+   * {@link ViewControl} (and any author listener) can update. No-op
+   * when already in `view`.
+   */
+  #applyView(view: MapmlView): void {
+    if (view === this.#view) return;
+    this.#view = view;
+    this.setAttribute('view', view);
+    this.#renderer.applyViewMode(view);
+    this.dispatchEvent(
+      new CustomEvent('mapml:viewchanged', { detail: { view } })
+    );
+  }
+
+  /**
    * Apply a snapshotted {@link HistoryEntry} to the map — the single
    * restore path used by {@link reload}, {@link back}, and
    * {@link forward}.
    *
-   * When the entry grows new fields (e.g. `bearing` / `pitch` once
-   * MapLibre's rotation and tilt are wired up, or a future `view`
-   * mode) this is the one place to teach them; the three history
-   * commands then pick up the extra state automatically.
-   *
-   * Note: `projection` is captured on the entry but *not* re-applied
-   * here — live projection switching isn't supported in v1
-   * (see {@link attributeChangedCallback}'s `projection` branch).
+   * Restores the full camera state: the `view` regime (projection +
+   * tilt locks, via {@link MapRenderer.applyViewMode}) plus centre /
+   * zoom / bearing / pitch. `projection` (the CRS) is captured on the
+   * entry but not re-applied — live CRS switching isn't supported in v1
+   * (see {@link attributeChangedCallback}'s `projection` branch); the
+   * `view` camera regime is separate and *is* restored.
    */
   #applyHistoryEntry(entry: HistoryEntry): void {
     const map = this.#renderer.map;
     if (!map) return;
-    map.jumpTo({ center: entry.center, zoom: entry.zoom });
+    // Restore the camera regime first (projection + tilt locks) so the
+    // subsequent jumpTo's bearing / pitch are honoured. Reflect the
+    // `view` attribute + track the resolved mode.
+    this.#applyView(entry.view);
+    map.jumpTo({
+      center: entry.center,
+      zoom: entry.zoom,
+      bearing: entry.bearing,
+      pitch: entry.pitch
+    });
   }
 
   /**
@@ -1645,21 +1833,31 @@ ${debugOverlayCss}`;
     const c = map.getCenter();
     const projAttr = this.getAttribute('projection') ?? 'OSMTILE';
     const projection: MapmlProjection = isMapmlProjection(projAttr) ? projAttr : 'OSMTILE';
-    return { center: [c.lng, c.lat], zoom: map.getZoom(), projection };
+    return {
+      center: [c.lng, c.lat],
+      zoom: map.getZoom(),
+      bearing: map.getBearing(),
+      pitch: map.getPitch(),
+      view: this.#view,
+      projection
+    };
   }
 
   /**
-   * Reflect the map's current centre / zoom back onto the `lat` / `lon`
-   * / `zoom` attributes. Ports MapML.js's `_updateMapCenter`, called
-   * from its `moveend` handler.
+   * Reflect the map's current centre / zoom / camera back onto the
+   * `lat` / `lon` / `zoom` / `bearing` / `pitch` attributes. Ports
+   * MapML.js's `_updateMapCenter`, called from its `moveend` handler.
    *
    * Safe to write these attributes freely: {@link attributeChangedCallback}
-   * short-circuits `lat` / `lon` / `zoom` mutations (they're state
-   * reflection, not configuration), so no re-entrance is possible.
+   * short-circuits them (they're state reflection, not configuration),
+   * so no re-entrance is possible.
    *
    * Writes go through the property setters, so MapML.js's parsing /
    * validation semantics apply — notably, fractional MapLibre zooms
    * are truncated to their integer part by {@link zoom}'s setter.
+   * `bearing` / `pitch` are only reflected in tilt-capable views; in
+   * `map` view they're pinned to 0 and left off the markup to keep it
+   * clean.
    */
   #updateViewAttrs(): void {
     const map = this.#renderer.map;
@@ -1668,6 +1866,17 @@ ${debugOverlayCss}`;
     this.lat = c.lat;
     this.lon = c.lng;
     this.zoom = map.getZoom();
+    if (viewProfile(this.#view).allowTilt) {
+      this.bearing = map.getBearing();
+      this.pitch = map.getPitch();
+    } else {
+      // `map` view pins the camera flat; drop any lingering bearing /
+      // pitch markup (e.g. left over from a prior tilt-capable view) so
+      // the reflected attributes don't lie. The getters return 0 when
+      // the attributes are absent, matching the pinned camera.
+      this.removeAttribute('bearing');
+      this.removeAttribute('pitch');
+    }
   }
 
   #onMoveEnd = (): void => {
@@ -1700,7 +1909,10 @@ ${debugOverlayCss}`;
       current !== undefined &&
       current.zoom === entry.zoom &&
       current.center[0] === entry.center[0] &&
-      current.center[1] === entry.center[1];
+      current.center[1] === entry.center[1] &&
+      current.bearing === entry.bearing &&
+      current.pitch === entry.pitch &&
+      current.view === entry.view;
     if (!isDuplicate) {
       // Truncate any forward branch and append.
       this.#history.length = this.#historyIndex + 1;
@@ -1869,6 +2081,13 @@ ${debugOverlayCss}`;
         this.shadowRoot!,
         this.locale
       );
+    }
+    // top-right (below the layer control): view toggle. Opt-in via
+    // `controlslist="view"` (default-off, like search / geolocation).
+    // Installed after the LayerControl so MapLibre stacks it beneath.
+    if (!this.#controls.viewControl && has('view')) {
+      this.#controls.viewControl = new ViewControl(this);
+      this.#renderer.addControl(this.#controls.viewControl, 'top-right');
     }
 
     // bottom-left: scale
@@ -2288,6 +2507,7 @@ interface ControlsBag {
   reload?: ReloadButton;
   fullscreen?: maplibregl.FullscreenControl;
   layerControl?: LayerControl;
+  viewControl?: ViewControl;
   scale?: MapmlScaleControl;
   geolocate?: MapmlGeolocateControl;
   layerContextMenu?: LayerContextMenu;
@@ -2297,6 +2517,9 @@ interface ControlsBag {
 interface HistoryEntry {
   center: [number, number];
   zoom: number;
+  bearing: number;
+  pitch: number;
+  view: MapmlView;
   projection: MapmlProjection;
 }
 
