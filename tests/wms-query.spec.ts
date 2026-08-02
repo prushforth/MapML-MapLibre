@@ -272,6 +272,94 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     expect(gcrsCount.length).toBe(before);
   });
 
+  test('unchecking the queried <map-layer> closes the open query popup', async ({
+    page
+  }) => {
+    // Regression: a `rel="query"` popup left open when its layer is
+    // unchecked must retract, not linger over a layer that is no
+    // longer on the map (matches MapML.js, where the popup is bound
+    // to the queried layer).
+    await stubQueryHosts(page, '<p>html</p>', 'text');
+
+    await page.goto(FIXTURE);
+    await waitForImageSourceReady(page);
+
+    // Narrow to a single queried layer so intent is unambiguous.
+    await page.evaluate(() => {
+      document.querySelector('map-layer[data-testid="lyr-mapij"]')?.remove();
+    });
+
+    await clickMap(page, 0.5, 0.5);
+
+    // Wait for the popup to open.
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const v = document.querySelector('mapml-viewer') as HTMLElement;
+          return !!v.shadowRoot?.querySelector('.mapml-feature-content-popup');
+        })
+      )
+      .toBe(true);
+
+    // Uncheck the layer whose query response the popup is showing.
+    await page.evaluate(() => {
+      document
+        .querySelector('map-layer[data-testid="lyr-gcrs"]')
+        ?.removeAttribute('checked');
+    });
+
+    // Popup retracts.
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const v = document.querySelector('mapml-viewer') as HTMLElement;
+          return !!v.shadowRoot?.querySelector('.mapml-feature-content-popup');
+        })
+      )
+      .toBe(false);
+  });
+
+  test('removing the queried <map-layer> closes the open query popup', async ({
+    page
+  }) => {
+    // Regression: MapML.js leaves the popup up when the queried layer
+    // is removed; this port closes it so it can't strand over a layer
+    // that just left the map.
+    await stubQueryHosts(page, '<p>html</p>', 'text');
+
+    await page.goto(FIXTURE);
+    await waitForImageSourceReady(page);
+
+    await page.evaluate(() => {
+      document.querySelector('map-layer[data-testid="lyr-mapij"]')?.remove();
+    });
+
+    await clickMap(page, 0.5, 0.5);
+
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const v = document.querySelector('mapml-viewer') as HTMLElement;
+          return !!v.shadowRoot?.querySelector('.mapml-feature-content-popup');
+        })
+      )
+      .toBe(true);
+
+    // Remove the layer whose query response the popup is showing.
+    await page.evaluate(() => {
+      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+    });
+
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const v = document.querySelector('mapml-viewer') as HTMLElement;
+          return !!v.shadowRoot?.querySelector('.mapml-feature-content-popup');
+        })
+      )
+      .toBe(false);
+  });
+
   test('missing `tref` warns and installs no click listener', async ({ page }) => {
     await stubQueryHosts(page, '', '');
 

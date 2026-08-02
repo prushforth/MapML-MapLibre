@@ -1187,6 +1187,11 @@ export class MapLayer extends HTMLElement {
       // composite. No manual per-extent fan-out needed under the
       // tree-native cascade.
       this.#group.setChecked(this.checked);
+      // A visibility change on this layer can strand an open query
+      // popup whose result came from a `<map-link rel="query">` under
+      // it. Dismiss it (no-op for a static feature-click popup) so
+      // unchecking the layer clears the popup — matching MapML.js.
+      this.viewer?.renderer.closeQueryPopup();
       // Keep the focus-index in sync with `checked`. Rebuilding the
       // aggregated GeoJSON is a no-op reupload (features haven't
       // changed), but the rebuild also republishes the focus items

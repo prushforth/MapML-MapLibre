@@ -95,7 +95,7 @@ test.describe('<map-layer src="…"> — Slice C (alternate + shadow-hosted tref
         ) as HTMLElement & { shadowRoot: ShadowRoot | null };
         return (
           l.shadowRoot?.querySelector('map-extent[units="OSMTILE"]') !== null &&
-          l.shadowRoot.querySelector('map-title')?.textContent?.includes('Remote OSM tiles') === true
+          l.shadowRoot?.querySelector('map-title')?.textContent?.includes('Remote OSM tiles') === true
         );
       },
       undefined,

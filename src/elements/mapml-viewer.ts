@@ -966,6 +966,11 @@ ${searchControlCss}`;
   unregisterQueryLink(link: MapLink): void {
     if (!this.#queryLinks.delete(link)) return;
     if (this.#queryLinks.size === 0) this.#uninstallQueryClickListener();
+    // A removed query link can't keep contributing to an open query
+    // popup — dismiss it so it doesn't linger over a layer that just
+    // left the map. No-op when the open popup is a static
+    // `<map-feature>` click rather than a query response.
+    this.#renderer.closeQueryPopup();
     // Reticle may need to hide when the last queryable link is
     // removed (or the last visible one).
     this.#updateCrosshairVisibility();

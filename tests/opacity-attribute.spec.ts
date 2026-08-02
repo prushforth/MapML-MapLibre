@@ -229,7 +229,7 @@ test.describe('multiple <map-extent opacity> attributes', () => {
         .locator(':scope > .mapml-layer-item-settings')
         .locator(':scope > .mapml-layer-item-details input[type="range"]');
       await expect(slider).toBeAttached();
-      await expect(slider).toHaveValue(expected[i]);
+      await expect(slider).toHaveValue(expected[i]!);
     }
   });
 });

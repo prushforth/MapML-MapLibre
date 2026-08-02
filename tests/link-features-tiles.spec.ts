@@ -120,7 +120,7 @@ async function stubTileFeaturesHost(
     let cells: Array<{ z: number; x: number; y: number }> = [];
     if (bbox.length === 4 && bbox.every((n) => Number.isFinite(n))) {
       const [west, south, east, north] = bbox;
-      cells = coveringTiles(west, south, east, north, [z, z + 1]);
+      cells = coveringTiles(west!, south!, east!, north!, [z, z + 1]);
     }
     record.featureRequests += 1;
     record.lastCellCount = cells.length;

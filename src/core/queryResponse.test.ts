@@ -36,6 +36,15 @@ function parse(ct: string, body: string): QueryFeatureProperties[] {
   );
 }
 
+// Parse and return the first feature, asserting the response yielded
+// at least one entry. Keeps the strict `noUncheckedIndexedAccess`
+// checker happy at the many single-feature assertion sites below.
+function parseFirst(ct: string, body: string): QueryFeatureProperties {
+  const [f] = parse(ct, body);
+  if (!f) throw new Error('parseQueryResponse returned no features');
+  return f;
+}
+
 describe('parseQueryResponse — content-type sniff', () => {
   it('returns an empty array for an empty body regardless of Content-Type', () => {
     expect(parse('text/html', '')).toEqual([]);
@@ -45,7 +54,7 @@ describe('parseQueryResponse — content-type sniff', () => {
 
   it('text/html body \u2192 single feature with a sandboxed iframe carrying the body verbatim', () => {
     const html = '<h1>Feature</h1><p>species: X</p>';
-    const [f] = parse('text/html', html);
+    const f = parseFirst('text/html', html);
     expect(f.caption).toBe('');
     expect(f.propertiesHtml).toContain('<iframe');
     expect(f.propertiesHtml).toContain('sandbox="allow-same-origin allow-forms"');
@@ -55,30 +64,30 @@ describe('parseQueryResponse — content-type sniff', () => {
   });
 
   it('application/xhtml+xml body \u2192 same iframe path as text/html', () => {
-    const [f] = parse('application/xhtml+xml', '<p>xhtml</p>');
+    const f = parseFirst('application/xhtml+xml', '<p>xhtml</p>');
     expect(f.propertiesHtml).toContain('<iframe');
   });
 
   it('respects a Content-Type with parameters (charset=utf-8) by ignoring the suffix', () => {
-    const [f] = parse('text/html; charset=utf-8', '<p>body</p>');
+    const f = parseFirst('text/html; charset=utf-8', '<p>body</p>');
     expect(f.propertiesHtml).toContain('<iframe');
   });
 
   it('text/plain body \u2192 single feature with an HTML-escaped <pre>', () => {
-    const [f] = parse('text/plain', 'A < B & "foo"');
+    const f = parseFirst('text/plain', 'A < B & "foo"');
     expect(f.propertiesHtml).toContain('<pre>');
     expect(f.propertiesHtml).toContain('A &lt; B &amp; "foo"');
     expect(f.propertiesHtml).not.toContain('<iframe');
   });
 
   it('unrecognised Content-Type falls through to the plain-text branch', () => {
-    const [f] = parse('application/octet-stream', 'raw bytes');
+    const f = parseFirst('application/octet-stream', 'raw bytes');
     expect(f.propertiesHtml).toContain('<pre>');
     expect(f.propertiesHtml).toContain('raw bytes');
   });
 
   it('empty Content-Type defaults to plain-text', () => {
-    const [f] = parse('', 'some text');
+    const f = parseFirst('', 'some text');
     expect(f.propertiesHtml).toContain('<pre>');
   });
 });
@@ -87,17 +96,17 @@ describe('parseQueryResponse — HTML iframe escaping', () => {
   it('escapes double-quotes inside the response body for safe srcdoc placement', () => {
     // A body with a `"` would prematurely close the srcdoc attribute
     // if not escaped. Verify the escaped form is present.
-    const [f] = parse('text/html', '<a href="x">click</a>');
+    const f = parseFirst('text/html', '<a href="x">click</a>');
     expect(f.propertiesHtml).toContain('href=&quot;x&quot;');
   });
 
   it('escapes & so the outer HTML remains well-formed', () => {
-    const [f] = parse('text/html', 'A & B');
+    const f = parseFirst('text/html', 'A & B');
     expect(f.propertiesHtml).toContain('A &amp; B');
   });
 
   it('escapes < and > so the outer parser does not read them as tags', () => {
-    const [f] = parse('text/html', '<script>alert(1)</script>');
+    const f = parseFirst('text/html', '<script>alert(1)</script>');
     expect(f.propertiesHtml).toContain('&lt;script&gt;');
     expect(f.propertiesHtml).not.toContain('<script>');
   });
@@ -105,7 +114,7 @@ describe('parseQueryResponse — HTML iframe escaping', () => {
   it('sandbox never grants allow-scripts', () => {
     // Belt-and-braces: even for a body that would be safe HTML,
     // the sandbox stays script-disabled.
-    const [f] = parse('text/html', '<p>plain</p>');
+    const f = parseFirst('text/html', '<p>plain</p>');
     expect(f.propertiesHtml).toMatch(/sandbox="allow-same-origin allow-forms"/);
   });
 });
@@ -113,7 +122,7 @@ describe('parseQueryResponse — HTML iframe escaping', () => {
 describe('parseQueryResponse — plain-text escaping', () => {
   it('does not double-escape entities', () => {
     // A single & should become &amp;, not &amp;amp;.
-    const [f] = parse('text/plain', 'a & b');
+    const f = parseFirst('text/plain', 'a & b');
     // exactly one `&amp;` and no `&amp;amp;`
     expect(f.propertiesHtml.match(/&amp;/g)?.length).toBe(1);
     expect(f.propertiesHtml).not.toContain('&amp;amp;');
@@ -144,13 +153,13 @@ describe('parseQueryResponse \u2014 recognised-but-empty responses suppress the 
     // text so the author sees what the server sent. The recognised-
     // empty short-circuit must not swallow it.
     const nonGeojson = JSON.stringify({ foo: 'bar', baz: 42 });
-    const [f] = parse('application/json', nonGeojson);
+    const f = parseFirst('application/json', nonGeojson);
     expect(f.propertiesHtml).toContain('<pre>');
     expect(f.propertiesHtml).toContain('foo');
   });
 
   it('malformed JSON falls through to plain-text', () => {
-    const [f] = parse('application/json', '{ not valid json');
+    const f = parseFirst('application/json', '{ not valid json');
     expect(f.propertiesHtml).toContain('<pre>');
     expect(f.propertiesHtml).toContain('not valid json');
   });

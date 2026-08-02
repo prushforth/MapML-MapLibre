@@ -620,4 +620,14 @@ export interface MapRenderer {
     features: ReadonlyArray<Record<string, unknown>>;
     index?: number;
   }): void;
+
+  /**
+   * Dismiss the content popup when — and only when — it is currently
+   * showing a `<map-link rel="query">` response. Used by the viewer to
+   * retract a stale query result when a contributing layer / extent is
+   * unchecked or removed, matching MapML.js (where the query popup is
+   * bound to the queried layer and closes when that layer leaves the
+   * map). Static `<map-feature>` click popups are left untouched.
+   */
+  closeQueryPopup(): void;
 }

@@ -963,6 +963,13 @@ export interface FeatureHandleEnvironment {
    * over an empty map.
    */
   onLastCompositeRemoved?: () => void;
+  /**
+   * Fired with this composite's source id when it is hidden
+   * (`setVisible(false)`, i.e. its `<map-layer>` was unchecked) or
+   * removed. Renderers use it to retract a feature popup bound to that
+   * composite so it can't linger over a layer that has left the map.
+   */
+  onCompositeHidden?: (sourceId: string) => void;
 }
 
 function clampOpacity(o: number): number {
@@ -1193,6 +1200,9 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
         this.#map.setLayoutProperty(sub, 'visibility', value);
       }
     }
+    // Hiding the composite (layer unchecked) retracts any feature
+    // popup bound to it.
+    if (!visible) this.#env.onCompositeHidden?.(this.id);
   }
 
   setOpacity(opacity: number): void {
@@ -1252,6 +1262,10 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
     // Drop keyboard-focus proxies for this composite so Tab doesn't
     // land on a stale entry pointing at a removed feature.
     this.#env.publishFocusItems?.(this.id, []);
+    // Retract any feature popup bound to this composite before the
+    // "last composite" sweep below, so removing one of several layers
+    // still closes its own popup.
+    this.#env.onCompositeHidden?.(this.id);
     // If the map now carries no composite sub-layers at all, let the
     // renderer retract shared popups / etc.
     if (

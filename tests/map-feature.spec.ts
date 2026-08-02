@@ -697,6 +697,78 @@ test.describe('<map-feature>', () => {
     expect(['inline-block', 'block']).toContain(zoomLinkDisplay);
   });
 
+  test('unchecking the feature layer closes its open content popup', async ({
+    page
+  }) => {
+    // Regression: a `<map-feature>` click popup must retract when its
+    // `<map-layer>` is unchecked, not linger over a layer that is no
+    // longer rendered (matches MapML.js, where the popup is bound to
+    // the feature's layer).
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-75.7, 45.4]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+
+    // Uncheck the layer that owns the clicked feature (2nd map-layer).
+    await page.evaluate(() => {
+      document
+        .querySelectorAll('mapml-viewer > map-layer')[1]
+        ?.removeAttribute('checked');
+    });
+
+    await expect(contentPopup).toHaveCount(0);
+  });
+
+  test('removing the feature layer closes its open content popup', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE);
+    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
+    await canvas.waitFor();
+    await waitForFeatureLayerCount(page, 3);
+
+    const target = await page.evaluate(() => {
+      const map = (
+        document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
+        }
+      ).renderer.map;
+      return map.project([-75.7, 45.4]);
+    });
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+
+    await page.mouse.click(box!.x + target.x, box!.y + target.y);
+    const contentPopup = page.locator(
+      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
+    );
+    await expect(contentPopup).toBeVisible();
+
+    // Remove the layer that owns the clicked feature (2nd map-layer).
+    await page.evaluate(() => {
+      document.querySelectorAll('mapml-viewer > map-layer')[1]?.remove();
+    });
+
+    await expect(contentPopup).toHaveCount(0);
+  });
+
   test('hover-caption tooltip is suppressed while the content popup is open', async ({
     page
   }) => {

@@ -96,7 +96,12 @@ test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
       expect(req.params.get('CRS')).toBe('EPSG:3857');
       const bbox = req.params.get('BBOX');
       expect(bbox).toMatch(/^-?[\d.eE+-]+,-?[\d.eE+-]+,-?[\d.eE+-]+,-?[\d.eE+-]+$/);
-      const [xmin, ymin, xmax, ymax] = bbox!.split(',').map(Number);
+      const [xmin, ymin, xmax, ymax] = bbox!.split(',').map(Number) as [
+        number,
+        number,
+        number,
+        number
+      ];
       // Web Mercator wraps at ±20037508.342789244.
       const LIMIT = 20037509;
       for (const v of [xmin, ymin, xmax, ymax]) {
@@ -118,7 +123,12 @@ test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
     // some integer z. This is what proves the corner-token
     // substitution + `osmtileTilematrixToPcrs` math is correct.
     for (const req of pcrsReqs) {
-      const [w, s, e, n] = req.params.get('BBOX')!.split(',').map(Number);
+      const [w, s, e, n] = req.params.get('BBOX')!.split(',').map(Number) as [
+        number,
+        number,
+        number,
+        number
+      ];
       const width = e - w;
       const height = n - s;
       expect(width).toBeCloseTo(height, 3);
@@ -143,7 +153,12 @@ test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
     for (const req of gcrsReqs) {
       const bbox = req.params.get('BBOX');
       expect(bbox).toMatch(/^-?[\d.eE+-]+,-?[\d.eE+-]+,-?[\d.eE+-]+,-?[\d.eE+-]+$/);
-      const [w, s, e, n] = bbox!.split(',').map(Number);
+      const [w, s, e, n] = bbox!.split(',').map(Number) as [
+        number,
+        number,
+        number,
+        number
+      ];
       // Degrees range — MapLibre clamps Web Mercator latitudes to
       // ±85.05...°.
       expect(w).toBeGreaterThanOrEqual(-180.001);

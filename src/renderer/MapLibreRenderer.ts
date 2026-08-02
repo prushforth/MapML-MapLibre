@@ -155,6 +155,28 @@ export class MapLibreRenderer implements MapRenderer {
   #popupIndex = 0;
 
   /**
+   * True while the open content popup shows a `<map-link rel="query">`
+   * response rather than a static `<map-feature>` click. Query popups
+   * are transient results tied to the queried layer(s), so the viewer
+   * dismisses them via {@link closeQueryPopup} when a contributing
+   * layer / extent is unchecked or removed \u2014 matching MapML.js, where
+   * the query popup is bound to the queried layer and closes when that
+   * layer leaves the map.
+   */
+  #contentPopupIsQuery = false;
+
+  /**
+   * The feature-collection source id that owns the open content popup
+   * (a `<map-feature>` click / keyboard-activation popup), or `null`
+   * for query popups (which have no single owning composite). When the
+   * owning composite is hidden (`<map-layer>` unchecked) or removed,
+   * the renderer retracts the popup so it can't linger over a layer
+   * that has left the map \u2014 matching MapML.js, where the feature
+   * popup is bound to its layer.
+   */
+  #contentPopupSourceId: string | null = null;
+
+  /**
    * MapML {@link Locale} bundle. Consumed by the click-popup pipeline
    * for the "Zoom to here" link label and the fallback heading when
    * a `<map-feature>` has no `<map-featurecaption>`. Set once in
@@ -287,6 +309,16 @@ export class MapLibreRenderer implements MapRenderer {
       onLastCompositeRemoved: () => {
         this.#featurePopup?.remove();
         this.#featureContentPopup?.remove();
+      },
+      // A single composite going hidden (`<map-layer>` unchecked) or
+      // removed retracts the feature popup it owns, so it can't
+      // linger over a layer that just left the map. Query popups
+      // (`#contentPopupSourceId === null`) are unaffected here \u2014 they
+      // close via `closeQueryPopup`.
+      onCompositeHidden: (sourceId: string) => {
+        if (this.#contentPopupSourceId !== sourceId) return;
+        this.#featurePopup?.remove();
+        this.#featureContentPopup?.remove();
       }
     };
 
@@ -322,6 +354,8 @@ export class MapLibreRenderer implements MapRenderer {
     this.#popupSourceItem = null;
     this.#popupFeatures = [];
     this.#popupIndex = 0;
+    this.#contentPopupIsQuery = false;
+    this.#contentPopupSourceId = null;
     this.#map?.remove();
     this.#map = undefined;
     this.#ready = undefined;
@@ -505,6 +539,24 @@ export class MapLibreRenderer implements MapRenderer {
     // canvas, not to a feature-focus proxy (there is no source
     // proxy for a query response).
     this.#openFeatureContentPopupAt(lngLat, features, clamped, null);
+    // Mark this as a query popup so the viewer can dismiss it when a
+    // contributing layer / extent is unchecked or removed.
+    this.#contentPopupIsQuery = true;
+  }
+
+  /**
+   * Dismiss the content popup only when it is currently showing a
+   * `<map-link rel="query">` response. Called by the viewer when a
+   * layer / extent that could have contributed to the query result is
+   * unchecked or removed, so a stale query popup doesn't linger over
+   * a layer that is no longer on the map. Static `<map-feature>` click
+   * popups are left untouched (they close via their own composite
+   * teardown / user dismissal).
+   */
+  closeQueryPopup(): void {
+    if (!this.#contentPopupIsQuery) return;
+    this.#contentPopupIsQuery = false;
+    this.#featureContentPopup?.remove();
   }
 
   #onFeatureEnter = (e: maplibregl.MapLayerMouseEvent): void => {
@@ -596,6 +648,10 @@ export class MapLibreRenderer implements MapRenderer {
       0,
       null
     );
+    // Bind the popup to the composite it was opened from so it
+    // retracts when that `<map-layer>` is unchecked / removed.
+    this.#contentPopupSourceId =
+      typeof feature.source === 'string' ? feature.source : null;
   };
 
   /**
@@ -629,6 +685,13 @@ export class MapLibreRenderer implements MapRenderer {
     this.#popupSourceProxy = source?.sourceProxy ?? null;
     this.#popupSourceItem = source?.sourceItem ?? null;
     this.#popupFeatures = features;
+    // Default to a non-query popup; `openContentPopup` flips this
+    // flag back on after the shared opener runs for query responses.
+    this.#contentPopupIsQuery = false;
+    // Keyboard-opened feature popups carry their owning composite's
+    // source id; the mouse-click path sets it after this call, query
+    // popups leave it null.
+    this.#contentPopupSourceId = source?.sourceItem.sourceId ?? null;
     this.#popupIndex = Math.min(Math.max(index, 0), features.length - 1);
     const content = this.#buildFeatureContentDom(
       features[this.#popupIndex]!,
@@ -1004,6 +1067,8 @@ export class MapLibreRenderer implements MapRenderer {
         this.#popupSourceItem = null;
         this.#popupFeatures = [];
         this.#popupIndex = 0;
+        this.#contentPopupIsQuery = false;
+        this.#contentPopupSourceId = null;
       });
     }
     return this.#featureContentPopup;

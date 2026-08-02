@@ -277,7 +277,7 @@ test.describe('<map-layer src="…"> — remote content (Slice B)', () => {
       layer.setAttribute('data-testid', 'broken');
       let captured: unknown = null;
       layer.addEventListener('error', (e) => {
-        captured = (e as CustomEvent).detail;
+        captured = (e as unknown as CustomEvent).detail;
       });
       viewer.appendChild(layer);
       // Wait for the fetch + error dispatch to settle.

@@ -645,6 +645,11 @@ export class MapExtent extends HTMLElement {
   ): void {
     if (name === 'checked') {
       this.refreshVisibility();
+      // A visibility change on this extent can strand an open query
+      // popup whose result came from a `<map-link rel="query">` under
+      // it. Dismiss it (no-op for a static feature-click popup) so
+      // unchecking the extent clears the popup — matching MapML.js.
+      this.viewer?.renderer.closeQueryPopup();
       // `<map-link rel="features">` doesn't register a renderer-layer
       // id, so the composite feature-source needs an out-of-band poke
       // to pick up (or drop) the features under this extent. The

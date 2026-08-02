@@ -156,7 +156,7 @@ test.describe('<map-select>', () => {
       };
       const root = v.shadowRoot;
       if (root === null) return null;
-      const details = root.querySelector<HTMLDetailsElement>(
+      const details = root.querySelector<HTMLSelectElement>(
         'details.mapml-layer-item-details.mapml-control-layers select[name="cuisine"]'
       );
       // Find the enclosing details' label text.

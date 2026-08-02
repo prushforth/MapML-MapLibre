@@ -95,8 +95,8 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
     await expect.poll(() => pcrsReqs.length).toBeGreaterThan(0);
     await expect.poll(() => gcrsReqs.length).toBeGreaterThan(0);
 
-    const firstPcrs = pcrsReqs[0];
-    const firstGcrs = gcrsReqs[0];
+    const firstPcrs = pcrsReqs[0]!;
+    const firstGcrs = gcrsReqs[0]!;
 
     // WIDTH / HEIGHT are the viewport CSS pixel dimensions.
     const viewportSize = await page.evaluate(() => {
@@ -129,7 +129,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
     const [xmin, ymin, xmax, ymax] = pcrsReqs[0]!.params
       .get('BBOX')!
       .split(',')
-      .map(Number);
+      .map(Number) as [number, number, number, number];
 
     // Web Mercator wraps at ±20037508.342789244. Any real bbox at any
     // valid zoom falls inside this range with room to spare.
@@ -167,7 +167,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
     const [west, south, east, north] = gcrsReqs[0]!.params
       .get('BBOX')!
       .split(',')
-      .map(Number);
+      .map(Number) as [number, number, number, number];
 
     // Degrees are bounded: lon ±180, lat ±85 (Web Mercator projection
     // limit — MapLibre clamps latitudes beyond that).
