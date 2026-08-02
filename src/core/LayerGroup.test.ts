@@ -355,6 +355,26 @@ describe('LayerGroup — reorder', () => {
     expect(b.moveAboveCalls).toEqual([a]);
   });
 
+  it('restack() reasserts the current tree order across the whole subtree', () => {
+    const root = new LayerGroup('root');
+    const layerA = new LayerGroup('layerA');
+    const layerB = new LayerGroup('layerB');
+    root.addLayer(layerA).addLayer(layerB);
+    const a = fakeLeaf('a');
+    const b = fakeLeaf('b');
+    layerA.addLayer(a);
+    // A leaf attached to the top layer *after* initial layout — mirrors a
+    // handle whose remote content lands late and would otherwise paint on
+    // top of the map regardless of DOM order.
+    layerB.addLayer(b);
+    a.moveAboveCalls.length = 0;
+    b.moveAboveCalls.length = 0;
+    root.restack();
+    // Bottom→top by tree order: `a` (layerA) to the bottom, `b` above it.
+    expect(a.moveAboveCalls).toEqual([undefined]);
+    expect(b.moveAboveCalls).toEqual([a]);
+  });
+
   it('moveChild(child, i) is a convenience over reorder for the single-drag case', () => {
     const g = new LayerGroup('root');
     const a = fakeLeaf('a');

@@ -944,6 +944,31 @@ ${debugOverlayCss}`;
     this.#layersChangedScheduled = true;
     queueMicrotask(() => {
       this.#layersChangedScheduled = false;
+      // Reassert renderer painter order from the DOM (the source of
+      // truth the layer-control drag rewrites). Handles whose remote
+      // content loaded after the initial layout added their native
+      // layer at the TOP of the MapLibre stack; restacking here snaps
+      // the whole tree back to DOM order (coalesced across the burst).
+      const root = this.#renderer.root;
+      if (this.#renderer.map) {
+        // `#layers` is kept in document order; when every layer's group
+        // is attached, re-sort root's children to match so
+        // programmatically-inserted layers can't linger in connection
+        // order. Each layer likewise re-sorts its own `<map-extent>`
+        // children from the DOM. `reorder` cascades every leaf;
+        // otherwise fall back to a plain restack until the remaining
+        // groups connect.
+        for (const layer of this.#layers) layer.reassertExtentOrder();
+        const desired = this.#layers.map((l) => l.group);
+        if (
+          desired.length === root.size &&
+          desired.every((g) => root.hasLayer(g))
+        ) {
+          root.reorder(desired);
+        } else {
+          root.restack();
+        }
+      }
       this.dispatchEvent(new CustomEvent('mapml:layerschanged'));
     });
   }

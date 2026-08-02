@@ -472,3 +472,184 @@ test.describe('drag.test.js port (layer drag regressions)', () => {
     expect(layerIds).toEqual(['layer-two', 'layer-three', 'layer-one']);
   });
 });
+
+/**
+ * Regression: a `<map-layer>` whose renderer handle is created *after*
+ * the initial layout (a remote WMS/image layer, a `rel="tile"
+ * type="text/mapml"` layer, or — as reproduced here — a layer inserted
+ * programmatically once the map is live) must still stack in DOM order.
+ *
+ * MapLibre's `addLayer` with no `beforeId` appends to the TOP of the
+ * style stack, so a late-loading handle used to paint above every
+ * earlier layer regardless of its position. The `mapml:layerschanged`
+ * restack now snaps the whole tree back to DOM order.
+ */
+test.describe('async-loaded layer respects DOM z-order', () => {
+  test('a <map-layer> inserted at the bottom of the DOM after load lands at the bottom of the stack', async ({
+    page
+  }) => {
+    await page.goto('/demo/layer-reorder.html');
+    await waitForViewer(page);
+
+    // Insert a fourth layer as the FIRST light-DOM child — bottom of
+    // the z-order — only now that the three original layers have
+    // already installed their MapLibre layers on top of the stack.
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer')!;
+      viewer.insertAdjacentHTML(
+        'afterbegin',
+        `<map-layer id="layer-zero" label="Layer Zero" checked>
+           <map-extent units="OSMTILE" checked>
+             <map-input name="z" type="zoom" min="0" max="19"></map-input>
+             <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+             <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+             <map-link rel="tile" tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"></map-link>
+           </map-extent>
+         </map-layer>`
+      );
+    });
+
+    // Wait for the new layer to install its renderer layer.
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const el = document.querySelector('#layer-zero') as unknown as {
+            renderedLayerIds(): Iterable<string>;
+          } | null;
+          return el ? Array.from(el.renderedLayerIds()).length : 0;
+        })
+      )
+      .toBeGreaterThan(0);
+
+    // DOM order is now [layer-zero, layer-one, layer-two, layer-three].
+    const domOrder = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('mapml-viewer > map-layer')).map(
+        (el) => el.id
+      )
+    );
+    expect(domOrder).toEqual([
+      'layer-zero',
+      'layer-one',
+      'layer-two',
+      'layer-three'
+    ]);
+
+    // The MapLibre style stack (bottom → top) must be the concatenation
+    // of each layer's renderer ids in DOM order — i.e. layer-zero's
+    // freshly-added layer sits at the BOTTOM, not the top.
+    const { stack, renderIdsByLayer } = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer') as unknown as {
+        renderer: { map: { getStyle(): { layers: Array<{ id: string }> } } };
+      };
+      const byLayer: Record<string, string[]> = {};
+      for (const l of document.querySelectorAll('mapml-viewer > map-layer')) {
+        const el = l as unknown as {
+          renderedLayerIds(): Iterable<string>;
+          id: string;
+        };
+        byLayer[el.id] = Array.from(el.renderedLayerIds());
+      }
+      return {
+        stack: viewer.renderer.map.getStyle().layers.map((l) => l.id),
+        renderIdsByLayer: byLayer
+      };
+    });
+
+    const expectedStack = [
+      ...renderIdsByLayer['layer-zero']!,
+      ...renderIdsByLayer['layer-one']!,
+      ...renderIdsByLayer['layer-two']!,
+      ...renderIdsByLayer['layer-three']!
+    ];
+    expect(stack).toEqual(expectedStack);
+  });
+
+  test('a <map-extent> inserted at the top of a layer after load lands at the bottom of that layer\u2019s sub-stack', async ({
+    page
+  }) => {
+    await page.goto('/demo/layer-reorder.html');
+    await waitForViewer(page);
+
+    // layer-three already renders extent-a (bottom) + extent-b (top).
+    // Insert extent-zero as the FIRST extent child — bottom of the
+    // layer's z-order — now that both originals are installed on top.
+    await page.evaluate(() => {
+      const layer = document.querySelector('#layer-three')!;
+      layer.insertAdjacentHTML(
+        'afterbegin',
+        `<map-extent id="extent-zero" label="Extent Zero" units="OSMTILE" checked>
+           <map-input name="z" type="zoom" min="0" max="19"></map-input>
+           <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+           <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+           <map-link rel="tile" tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"></map-link>
+         </map-extent>`
+      );
+    });
+
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const el = document.querySelector('#extent-zero') as unknown as {
+            childLayerIds(): Iterable<string>;
+          } | null;
+          return el ? Array.from(el.childLayerIds()).length : 0;
+        })
+      )
+      .toBeGreaterThan(0);
+
+    // DOM order of extents in layer-three is now [zero, a, b].
+    const extentOrder = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('#layer-three > map-extent')).map(
+        (el) => el.id
+      )
+    );
+    expect(extentOrder).toEqual(['extent-zero', 'extent-a', 'extent-b']);
+
+    // layer-three's leaves, in tree order, must follow that DOM order:
+    // extent-zero's renderer layer sits BELOW extent-a's and extent-b's.
+    const { layerThreeLeaves, extentIds } = await page.evaluate(() => {
+      const leavesOf = (id: string): string[] => {
+        const el = document.querySelector(id) as unknown as {
+          renderedLayerIds?(): Iterable<string>;
+          childLayerIds?(): Iterable<string>;
+        } | null;
+        if (!el) return [];
+        const it = el.renderedLayerIds?.() ?? el.childLayerIds?.() ?? [];
+        return Array.from(it);
+      };
+      return {
+        layerThreeLeaves: leavesOf('#layer-three'),
+        extentIds: {
+          zero: leavesOf('#extent-zero'),
+          a: leavesOf('#extent-a'),
+          b: leavesOf('#extent-b')
+        }
+      };
+    });
+
+    // Every extent-zero leaf precedes every extent-a / extent-b leaf.
+    const lastZero = Math.max(
+      ...extentIds.zero.map((id) => layerThreeLeaves.indexOf(id))
+    );
+    const firstAB = Math.min(
+      ...[...extentIds.a, ...extentIds.b].map((id) =>
+        layerThreeLeaves.indexOf(id)
+      )
+    );
+    expect(lastZero).toBeGreaterThanOrEqual(0);
+    expect(lastZero).toBeLessThan(firstAB);
+
+    // And the global MapLibre stack agrees with that tree order.
+    const stack = await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer') as unknown as {
+        renderer: { map: { getStyle(): { layers: Array<{ id: string }> } } };
+      };
+      return viewer.renderer.map.getStyle().layers.map((l) => l.id);
+    });
+    const zeroIdx = extentIds.zero.map((id) => stack.indexOf(id));
+    const abIdx = [...extentIds.a, ...extentIds.b].map((id) =>
+      stack.indexOf(id)
+    );
+    expect(Math.max(...zeroIdx)).toBeLessThan(Math.min(...abIdx));
+  });
+});

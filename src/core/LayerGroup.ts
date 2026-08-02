@@ -316,16 +316,31 @@ export class LayerGroup {
       }
     }
     this.#children = newOrder.slice();
-    // Cascade z-order to renderer leaves: bottom→top, first leaf goes
-    // to "top of stack" (no anchor); each subsequent leaf stacks
-    // above the previous. Matches the MapmlViewer.applyLayerReorder
-    // loop that today calls renderer.moveLayer(id) per rendered id.
+    this.restack();
+    for (const l of this.#reorderListeners) l();
+  }
+
+  /**
+   * Re-establish renderer painter order for every leaf in this
+   * subtree from the current tree order: bottom→top, first leaf goes
+   * to "top of stack" (no anchor), each subsequent leaf stacks above
+   * the previous.
+   *
+   * Unlike {@link reorder} this takes no new order and fires no
+   * reorder listeners — it simply reasserts the existing tree order
+   * against the renderer. A handle's native layer is created at the
+   * TOP of the renderer stack (MapLibre `addLayer` with no `beforeId`),
+   * so a handle whose remote content loads *after* the initial layout
+   * would otherwise paint above earlier layers regardless of its
+   * logical position. Callers invoke this after asynchronous handle
+   * creation to snap the stack back to DOM order.
+   */
+  restack(): void {
     let below: RendererLayer | undefined;
     for (const leaf of this.leaves()) {
       leaf.moveAbove(below);
       below = leaf;
     }
-    for (const l of this.#reorderListeners) l();
   }
 
   moveChild(child: GroupChild, toIndex: number): void {

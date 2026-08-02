@@ -41,8 +41,8 @@ import {
 import { compilePaintOverrides } from '../core/paintExpressions';
 import type { PaintOverrides } from '../core/paintExpressions';
 import { MapmlLayerGroup } from '../core/mapml/MapmlLayerGroup';
+import type { GroupChild } from '../core/LayerGroup';
 import type { FeatureRendererLayer } from '../core/RendererHandles';
-
 /** Monotonic id source for `<map-layer>`'s internal `MapmlLayerGroup`. */
 let nextLayerGroupId = 0;
 
@@ -981,6 +981,31 @@ export class MapLayer extends HTMLElement {
    */
   *renderedLayerIds(): IterableIterator<string> {
     for (const leaf of this.#group.leaves()) yield leaf.id;
+  }
+
+  /**
+   * Re-sort this layer's group children to match current DOM order —
+   * the guard that keeps `<map-extent>` z-order authoritative when the
+   * DOM is mutated at runtime (script, paste, drag-drop) after the
+   * initial parse. `<map-extent>.connectedCallback` attaches its group
+   * in connection order, which diverges from DOM order for an extent
+   * inserted mid-list. The aggregated feature composite and any legacy
+   * direct-child handles keep their relative order after the extents.
+   *
+   * Called from {@link MapmlViewer.notifyLayersChanged}'s coalesced
+   * restack; the viewer runs the global leaf cascade afterwards.
+   */
+  reassertExtentOrder(): void {
+    const desired: GroupChild[] = [];
+    for (const el of this.contentRoot.children) {
+      if (el instanceof MapExtent && this.#group.hasLayer(el.group)) {
+        desired.push(el.group);
+      }
+    }
+    for (const child of this.#group.children()) {
+      if (!desired.includes(child)) desired.push(child);
+    }
+    if (desired.length === this.#group.size) this.#group.reorder(desired);
   }
 
   /**
