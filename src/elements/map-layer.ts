@@ -39,6 +39,7 @@ import {
   type CompiledRule
 } from '../core/mapStyleCompiler';
 import { compilePaintOverrides } from '../core/paintExpressions';
+import type { PaintOverrides } from '../core/paintExpressions';
 import { MapmlLayerGroup } from '../core/mapml/MapmlLayerGroup';
 import type { FeatureRendererLayer } from '../core/RendererHandles';
 
@@ -733,6 +734,29 @@ export class MapLayer extends HTMLElement {
     }
     const overrides = compilePaintOverrides(rules);
     this.#featureHandle.setStyle(overrides);
+  }
+
+  /**
+   * Compile this layer's active `<map-style>` contributors into
+   * MapLibre paint overrides — the same bundle `#rebuildStyles`
+   * pushes to the layer's aggregated feature source.
+   *
+   * Exposed for `<map-link rel="tile" type="text/mapml">`, whose
+   * harvested `<map-feature>`s render on a *link-owned* GeoJSON source
+   * (not the layer's aggregated source) yet must paint identically:
+   * the link re-reads this on each tile flush so late-loading
+   * `<map-style>` blocks are picked up without a subscription.
+   *
+   * @internal
+   */
+  featurePaintOverrides(): PaintOverrides {
+    const rules: CompiledRule[] = [];
+    for (const style of this.#styles) {
+      if (!style.isActive) continue;
+      const compiled = compileMapStyle(style.cssText);
+      rules.push(...compiled.rules);
+    }
+    return compilePaintOverrides(rules);
   }
 
   /**

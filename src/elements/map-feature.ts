@@ -11,6 +11,8 @@ import {
   shapesFromGeometryWithSource,
   shapesToGeoJson,
   shapesToPcrsBounds,
+  boundarySegmentsFromElement,
+  elementHasCoordinateSpans,
   type FeatureCS,
   type FeatureShape
 } from '../core/feature';
@@ -327,6 +329,44 @@ export class MapFeature extends HTMLElement {
       // Emit exactly one Feature via `shapesToGeoJson` on a single-
       // element shape list so the projection + CS conversion stays
       // in one place.
+      //
+      // `<map-span>`-annotated boundaries (GeoServer's tile-clip
+      // edges) can't be per-segment-styled on a single MapLibre
+      // geometry, so when the source carries coordinate spans we split
+      // the boundary into one `LineString` per span / non-span run and
+      // emit those for the stroke. Polygons still emit their ring for
+      // the fill, flagged `boundaryEmitted` so the renderer's line
+      // sub-layer skips the whole-ring outline (the tile edges would
+      // otherwise show through).
+      const isBoundaryShape =
+        shape.kind === 'Polygon' ||
+        shape.kind === 'MultiPolygon' ||
+        shape.kind === 'LineString' ||
+        shape.kind === 'MultiLineString';
+      if (isBoundaryShape && elementHasCoordinateSpans(source)) {
+        const isPolygon = shape.kind === 'Polygon' || shape.kind === 'MultiPolygon';
+        if (isPolygon) {
+          const fillProps = { ...perShape, boundaryEmitted: true };
+          out.push(...shapesToGeoJson([shape], this.cs, projection, fillProps));
+        }
+        for (const seg of boundarySegmentsFromElement(source, this.cs, projection)) {
+          const segProps: Record<string, unknown> = { ...perShape };
+          if (seg.className !== null) {
+            const segTokens = seg.className.trim().split(/\s+/).filter((t) => t !== '');
+            // A span with an empty class inherits the geometry's class.
+            if (segTokens.length > 0) {
+              segProps.className = segTokens.join(' ');
+              segProps.classNames = segTokens;
+            }
+          }
+          out.push({
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: seg.coordinates },
+            properties: segProps
+          });
+        }
+        continue;
+      }
       out.push(...shapesToGeoJson([shape], this.cs, projection, perShape));
     }
     return out;

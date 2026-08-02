@@ -73,6 +73,42 @@ describe('compilePaintOverrides', () => {
     ]);
   });
 
+  it('maps `display:none` to zero opacity on line, fill and circle-stroke', () => {
+    // GeoServer hides `<map-span class="bbox">` tile-clip boundaries
+    // with `.bbox { display:none }`; MapLibre has no `display`, so it
+    // collapses to zero opacity on the sub-layers the boundary
+    // segments render through.
+    const out = compilePaintOverrides([rule(['bbox'], ['display', 'none'])]);
+    const predicate = [
+      'in',
+      'bbox',
+      ['coalesce', ['get', 'classNames'], ['literal', []]]
+    ];
+    expect(out.line['line-opacity']).toEqual([
+      'case',
+      predicate,
+      0,
+      DEFAULT_FEATURE_PAINT['line-opacity']
+    ]);
+    expect(out.fill['fill-opacity']).toEqual([
+      'case',
+      predicate,
+      0,
+      DEFAULT_FEATURE_PAINT['fill-opacity']
+    ]);
+    expect(out.circle['circle-stroke-opacity']).toEqual([
+      'case',
+      predicate,
+      0,
+      DEFAULT_FEATURE_PAINT['circle-stroke-opacity']
+    ]);
+  });
+
+  it('ignores non-`none` `display` values', () => {
+    const out = compilePaintOverrides([rule(['a'], ['display', 'block'])]);
+    expect(out).toEqual({ fill: {}, line: {}, circle: {} });
+  });
+
   it('later rules override earlier rules for the same selector + property', () => {
     const out = compilePaintOverrides([
       rule(['a'], ['fill', 'red']),

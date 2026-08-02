@@ -4,6 +4,7 @@ import type {
   FeatureCollectionLayerOptions,
   ImageLayerOptions,
   ImageLayerUpdate,
+  MapmlTileLayerOptions,
   MapRenderer,
   MapTileRunLayerOptions,
   RasterTileLayerOptions,
@@ -18,12 +19,14 @@ import { LayerGroup, type RendererLayer } from '../core/LayerGroup';
 import type {
   FeatureRendererLayer,
   ImageRendererLayer,
+  MapmlTileRendererLayer,
   MapTileRunRendererLayer
 } from '../core/RendererHandles';
 import type { PaintOverrides } from '../core/paintExpressions';
 import {
   MapLibreFeatureHandle,
   MapLibreImageHandle,
+  MapLibreMapmlTileHandle,
   MapLibreMapTileRunHandle,
   MapLibreRasterTileHandle,
   MapLibreVectorTileHandle,
@@ -342,6 +345,10 @@ export class MapLibreRenderer implements MapRenderer {
     options: MapTileRunLayerOptions
   ): MapTileRunRendererLayer {
     return new MapLibreMapTileRunHandle(this.#requireMap(), options);
+  }
+
+  createMapmlTileLayer(options: MapmlTileLayerOptions): MapmlTileRendererLayer {
+    return new MapLibreMapmlTileHandle(this.#requireMap(), options);
   }
 
   createImageLayer(options: ImageLayerOptions): ImageRendererLayer {

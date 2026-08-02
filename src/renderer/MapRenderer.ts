@@ -4,9 +4,11 @@ import type { FeatureFocusItem } from './FeatureFocusIndex';
 import type { TileCorner } from '../core/template';
 import type { PaintOverrides } from '../core/paintExpressions';
 import type { LayerGroup, RendererLayer } from '../core/LayerGroup';
+import type { MetaTileParsedCallback } from './mapLibreMapmlTileProtocol';
 import type {
   FeatureRendererLayer,
   ImageRendererLayer,
+  MapmlTileRendererLayer,
   MapTileRunRendererLayer
 } from '../core/RendererHandles';
 
@@ -180,6 +182,49 @@ export interface MapTileRunLayerOptions {
   maxzoom?: number;
   /** When false, the layer is added with `visibility: none`. */
   visible?: boolean;
+}
+
+/**
+ * Options for a `<map-link rel="tile" type="text/mapml">` templated
+ * MapML-tile layer. The tref points at a per-tile *MapML document*
+ * (GeoServer's `mapmlusetiles:true;mapmlusefeatures:true` output)
+ * rather than an image. The renderer wraps the template behind the
+ * `mapmlmetatile://` protocol handler: MapLibre drives the tile grid,
+ * the handler fetches + parses each tile's MapML, and returns the
+ * `<map-tile src>` bytes for the requested *run index* (one raster
+ * source per stacked raster layer). `<map-feature>`s in each tile are
+ * surfaced to {@link onTileParsed} for the owning `<map-link>` to
+ * harvest into its own GeoJSON source.
+ *
+ * OSMTILE only: the tref's `<map-input units="tilematrix">` `col`/`row`
+ * map directly onto the Web-Mercator `x`/`y` grid.
+ */
+export interface MapmlTileLayerOptions {
+  /** Stable id assigned by the caller; used by `remove`. */
+  id: string;
+  /**
+   * Tile URL template carrying `{z}`/`{x}`/`{y}` tokens (already
+   * resolved against the link's base). Fetched as `text/mapml`.
+   */
+  template: string;
+  /**
+   * Number of raster run sources to create up front (default 1). Grown
+   * on demand via the handle's `setRunCount` when a fetched tile
+   * reveals more stacked `<map-tile>` runs than modelled.
+   */
+  runCount?: number;
+  /** Tile pixel size; defaults to 256. */
+  tileSize?: number;
+  /** Optional attribution HTML. */
+  attribution?: string;
+  /** When false, the run sources are added with `visibility: none`. */
+  visible?: boolean;
+  /**
+   * Fired once per unique tile after its MapML document is parsed, so
+   * the owning `<map-link>` can harvest `<map-feature>`s and grow the
+   * run-source set.
+   */
+  onTileParsed?: MetaTileParsedCallback;
 }
 
 /**
@@ -410,6 +455,14 @@ export interface MapRenderer {
    * {@link MapTileRunLayerOptions}.
    */
   createMapTileRunLayer(options: MapTileRunLayerOptions): MapTileRunRendererLayer;
+  /**
+   * Create a `<map-link rel="tile" type="text/mapml">` templated
+   * MapML-tile layer and return its handle. The tref template is served
+   * behind the `mapmlmetatile://` protocol handler; the handle owns one
+   * raster source per stacked `<map-tile>` run and grows that set on
+   * demand. See {@link MapmlTileLayerOptions}.
+   */
+  createMapmlTileLayer(options: MapmlTileLayerOptions): MapmlTileRendererLayer;
   createImageLayer(options: ImageLayerOptions): ImageRendererLayer;
   createFeatureCollectionLayer(
     options: FeatureCollectionLayerOptions

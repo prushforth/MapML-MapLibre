@@ -394,6 +394,78 @@ export function shapesToGeoJson(
 }
 
 /**
+ * One contiguous boundary run of a shape, split at `<map-span>`
+ * boundaries. `className` is the span's `class` attribute for a
+ * span-wrapped run, or `null` for a bare-text run (which inherits the
+ * geometry's own class). Coordinates are in GCRS `[lon, lat]`.
+ */
+export interface BoundarySegment {
+  coordinates: [number, number][];
+  className: string | null;
+}
+
+/** Whether any `<map-coordinates>` inside `el` wraps a `<map-span>`. */
+export function elementHasCoordinateSpans(el: Element): boolean {
+  return el.querySelector('map-coordinates map-span') !== null;
+}
+
+/**
+ * Extract a shape's boundary as an ordered list of {@link BoundarySegment}s,
+ * preserving the `<map-span class="…">` annotations GeoServer uses to
+ * mark tile-clip edges. Each `<map-coordinates>` under `el` is walked
+ * child-node by child-node: text runs become `className: null`
+ * segments (real boundary, stroked with the geometry's own class),
+ * `<map-span>` runs become `className: <span class>` segments (a
+ * `.bbox { display:none }` rule then hides the tile-edge runs).
+ *
+ * MapLibre can't per-segment-style one geometry's outline, so the
+ * caller emits these as separate `LineString` features for the stroke
+ * while the polygon geometry itself carries only the fill. Returns
+ * `[]` when `el` has no spans (caller keeps the whole-geometry stroke).
+ */
+export function boundarySegmentsFromElement(
+  el: Element,
+  cs: FeatureCS,
+  projection: MapmlProjection
+): BoundarySegment[] {
+  const segments: BoundarySegment[] = [];
+  const toGcrs = (flat: number[], className: string | null): void => {
+    const pts = pairs(flat);
+    if (pts.length < 2) return;
+    segments.push({
+      coordinates: pts.map(([x, y]) => toGcrsPoint(x, y, cs, projection)),
+      className
+    });
+  };
+  for (const coords of el.querySelectorAll('map-coordinates')) {
+    let textRun = '';
+    const flushText = (): void => {
+      const flat = parseCoordinatesText(textRun);
+      textRun = '';
+      toGcrs(flat, null);
+    };
+    for (const node of Array.from(coords.childNodes)) {
+      if (node.nodeType === node.ELEMENT_NODE) {
+        const elNode = node as Element;
+        if (elNode.tagName.toLowerCase() === 'map-span') {
+          // A span run is its own segment; flush the text accumulated
+          // before it so document order is preserved.
+          flushText();
+          toGcrs(
+            parseCoordinatesText(elNode.textContent ?? ''),
+            elNode.getAttribute('class')
+          );
+          continue;
+        }
+      }
+      textRun += ` ${node.textContent ?? ''}`;
+    }
+    flushText();
+  }
+  return segments;
+}
+
+/**
  * Compute the PCRS bounding box that covers every coordinate in the
  * given shapes. Returns `null` when no coordinates were seen. For
  * `gcrs` inputs the PCRS box is derived by projecting each vertex; for

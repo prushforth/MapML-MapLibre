@@ -60,8 +60,12 @@ export function mapTileKey(z: number, x: number, y: number): string {
  * real browser. If you ever swap it, re-verify — an invalid transparent
  * PNG is silent under unit tests (node has no `createImageBitmap`) but
  * hangs rendering in the browser.
+ *
+ * Exported so the sibling `mapmlmetatile://` handler
+ * ({@link ./mapLibreMapmlTileProtocol}) can return the same blank cell
+ * without re-deriving the base64.
  */
-const TRANSPARENT_TILE_PNG = Uint8Array.from(
+export const TRANSPARENT_TILE_PNG = Uint8Array.from(
   atob(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+P+/HgAFhAJ/wlseKgAAAABJRU5ErkJggg=='
   ),
@@ -157,8 +161,13 @@ function looksLikeImage(buffer: ArrayBuffer): boolean {
  * callers can substitute a blank cell rather than crashing or spamming
  * the tile pipeline. Aborts are silent (they're normal); every other
  * miss logs once per `src` (see {@link warnOnceForTile}).
+ *
+ * Exported so the sibling `mapmlmetatile://` handler
+ * ({@link ./mapLibreMapmlTileProtocol}) reuses the same image-sniffing
+ * + warn-once fetch path when resolving a `<map-tile src>` nested
+ * inside a fetched tile document.
  */
-async function fetchTileImage(
+export async function fetchTileImage(
   src: string,
   init: RequestInit
 ): Promise<ArrayBuffer | null> {

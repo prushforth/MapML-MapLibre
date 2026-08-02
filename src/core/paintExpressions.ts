@@ -333,6 +333,20 @@ function paintValuesFor(
       const parsed = parseCssColor(value);
       return parsed === null ? [] : [['circle-color', parsed]];
     }
+    case 'display': {
+      // `display: none` hides a class outright — the mechanism
+      // GeoServer's MapML uses (`.bbox { display:none }`) to suppress
+      // the `<map-span>`-wrapped tile-clip boundary segments. MapLibre
+      // has no `display`, so map it to zero opacity across the stroke /
+      // fill / circle-stroke sub-layers the boundary segments render
+      // through. Any other `display` value is ignored.
+      if (value.trim().toLowerCase() !== 'none') return [];
+      return [
+        ['line-opacity', 0],
+        ['fill-opacity', 0],
+        ['circle-stroke-opacity', 0]
+      ];
+    }
     default:
       // Silently ignore unknown properties — matches CSS's own
       // "unknown properties are dropped" behaviour, and keeps

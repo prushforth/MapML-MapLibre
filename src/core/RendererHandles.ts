@@ -66,3 +66,16 @@ export interface MapTileRunRendererLayer extends RendererLayer {
   readonly kind: 'map-tile-run';
   setTiles(tiles: Map<string, string>): void;
 }
+
+/**
+ * Handle for a `<map-link rel="tile" type="text/mapml">` templated
+ * MapML-tile layer. Owns one raster source per stacked `<map-tile>`
+ * run found in the fetched tiles; `setRunCount()` grows that set when
+ * a parsed tile reveals more runs than currently modelled (painter
+ * order = run/document order, bottom run first).
+ */
+export interface MapmlTileRendererLayer extends RendererLayer {
+  readonly kind: 'mapml-tile';
+  setRunCount(count: number): void;
+}
+

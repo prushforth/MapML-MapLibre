@@ -22,12 +22,22 @@ import {
   mapmlMapTileRegistry,
   prefetchMapTiles
 } from './mapLibreMapTileProtocol';
+import {
+  clearMetaTileCache,
+  ensureMapmlMetaTileProtocol,
+  MAPML_META_TILE_PROTOCOL,
+  mapmlMetaTileRegistry
+} from './mapLibreMapmlTileProtocol';
 import { ensurePmtilesProtocol } from './mapLibrePmtilesProtocol';
-import type { MapTileRunRendererLayer } from '../core/RendererHandles';
+import type {
+  MapmlTileRendererLayer,
+  MapTileRunRendererLayer
+} from '../core/RendererHandles';
 import type {
   FeatureCollectionLayerOptions,
   ImageLayerOptions,
   ImageLayerUpdate,
+  MapmlTileLayerOptions,
   MapTileRunLayerOptions,
   RasterTileLayerOptions,
   WmsTileLayerOptions
@@ -389,6 +399,177 @@ export class MapLibreMapTileRunHandle implements MapTileRunRendererLayer {
     mapmlMapTileRegistry.delete(this.id);
   }
 }
+
+/**
+ * `<map-link rel="tile" type="text/mapml">` → N stacked raster runs.
+ *
+ * The tref points at a per-tile MapML *document* rather than an image.
+ * The `mapmlmetatile://` protocol handler fetches + parses each tile
+ * and serves the k-th `<map-tile src>`'s bytes for run source `k`, so
+ * a single fetched tile can back several stacked raster layers (one
+ * per `<map-tile>` run in document order — painter order, bottom run
+ * first). Raster runs are *not* composited into one mosaic: each run
+ * is its own MapLibre source + layer.
+ *
+ * The run set starts at `runCount` (default 1) and grows via
+ * {@link setRunCount} when a parsed tile reveals more runs than
+ * modelled. Growth inserts each new run layer directly above the
+ * current top run so the run substack stays contiguous and below any
+ * sibling (e.g. the link's harvested feature) layers.
+ *
+ * `<map-feature>`s in each tile are surfaced to the caller's
+ * `onTileParsed` (registered in the shared meta-tile registry) rather
+ * than reparented — the owning `<map-link>` harvests them into its own
+ * GeoJSON source.
+ */
+export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
+  readonly id: string;
+  readonly kind = 'mapml-tile' as const;
+  topStackingId: string;
+  #map: MapLibreMapLike;
+  #tileSize: number;
+  #attribution: string | undefined;
+  #visible: boolean;
+  #opacity = 1;
+  #runCount = 0;
+
+  constructor(map: MapLibreMapLike, options: MapmlTileLayerOptions) {
+    this.#map = map;
+    this.id = options.id;
+    this.topStackingId = options.id;
+    const {
+      template,
+      runCount = 1,
+      tileSize = 256,
+      attribution,
+      visible = true,
+      onTileParsed
+    } = options;
+    this.#tileSize = tileSize;
+    this.#attribution = attribution;
+    this.#visible = visible;
+
+    ensureMapmlMetaTileProtocol();
+    mapmlMetaTileRegistry.set(this.id, {
+      template,
+      ...(onTileParsed ? { onTileParsed } : {})
+    });
+
+    // At least one run source so MapLibre starts fetching immediately;
+    // the first parsed tile calls back with the real run count.
+    this.setRunCount(Math.max(1, runCount));
+  }
+
+  /** MapLibre source + layer id for run index `k`. */
+  #runId(k: number): string {
+    return `${this.id}::run${k}`;
+  }
+
+  #addRunSource(k: number, beforeId?: string): void {
+    const runId = this.#runId(k);
+    // MapLibre expands `{z}/{x}/{y}` before invoking the handler, so it
+    // receives concrete numeric coordinates plus the run index.
+    const wrappedTiles = [
+      `${MAPML_META_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/${k}/{z}/{x}/{y}`
+    ];
+    const source: maplibregl.RasterSourceSpecification = {
+      type: 'raster',
+      tiles: wrappedTiles,
+      tileSize: this.#tileSize,
+      scheme: 'xyz',
+      ...(this.#attribution !== undefined
+        ? { attribution: this.#attribution }
+        : {})
+    };
+    this.#map.addSource(runId, source);
+    this.#map.addLayer(
+      {
+        id: runId,
+        type: 'raster',
+        source: runId,
+        layout: { visibility: this.#visible ? 'visible' : 'none' },
+        ...(this.#opacity !== 1
+          ? { paint: { 'raster-opacity': this.#opacity } }
+          : {})
+      },
+      beforeId
+    );
+    // Match GeoServer's floor-based tile-zoom selection (see the note in
+    // `MapLibreMapTileRunHandle`'s constructor).
+    const src = this.#map.getSource(runId) as
+      | (maplibregl.Source & { roundZoom?: boolean })
+      | undefined;
+    if (src) src.roundZoom = false;
+  }
+
+  setRunCount(count: number): void {
+    if (count <= this.#runCount) return;
+    for (let k = this.#runCount; k < count; k++) {
+      // Insert directly above the current top run so the run substack
+      // stays contiguous. `undefined` beforeId for the first source
+      // lands it on top of the map (fine — nothing else exists yet).
+      const beforeId =
+        k === 0
+          ? undefined
+          : beforeIdForMoveAbove(this.#map, this.#runId(k), this.#runId(k - 1));
+      this.#addRunSource(k, beforeId);
+    }
+    this.#runCount = count;
+    this.topStackingId = this.#runId(count - 1);
+  }
+
+  setVisible(visible: boolean): void {
+    this.#visible = visible;
+    const value = visible ? 'visible' : 'none';
+    for (let k = 0; k < this.#runCount; k++) {
+      const runId = this.#runId(k);
+      if (this.#map.getLayer(runId)) {
+        this.#map.setLayoutProperty(runId, 'visibility', value);
+      }
+    }
+  }
+
+  setOpacity(opacity: number): void {
+    this.#opacity = clampOpacity(opacity);
+    for (let k = 0; k < this.#runCount; k++) {
+      const runId = this.#runId(k);
+      if (this.#map.getLayer(runId)) {
+        this.#map.setPaintProperty(runId, 'raster-opacity', this.#opacity);
+      }
+    }
+  }
+
+  moveAbove(below?: RendererLayer): void {
+    // Re-insert each run layer above the previous anchor: run 0 lands
+    // above `below`, each higher run above the run we just moved,
+    // preserving painter order (mirrors the vector-tile substack walk).
+    if (this.#runCount === 0) return;
+    let previousId: string | undefined;
+    for (let k = 0; k < this.#runCount; k++) {
+      const runId = this.#runId(k);
+      if (!this.#map.getLayer(runId)) continue;
+      const anchor = previousId ?? below?.topStackingId;
+      const beforeId =
+        anchor === undefined
+          ? undefined
+          : beforeIdForMoveAbove(this.#map, runId, anchor);
+      this.#map.moveLayer(runId, beforeId);
+      previousId = runId;
+    }
+  }
+
+  remove(): void {
+    for (let k = 0; k < this.#runCount; k++) {
+      const runId = this.#runId(k);
+      if (this.#map.getLayer(runId)) this.#map.removeLayer(runId);
+      if (this.#map.getSource(runId)) this.#map.removeSource(runId);
+    }
+    this.#runCount = 0;
+    mapmlMetaTileRegistry.delete(this.id);
+    clearMetaTileCache(this.id);
+  }
+}
+
 
 /**
  * `<map-link rel="image">` \u2192 one MapLibre `image` source + one
@@ -858,9 +1039,18 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
       source: this.id,
       type: 'line',
       filter: featureZoomFilter([
-        'in',
-        ['geometry-type'],
-        ['literal', ['LineString', 'MultiLineString', 'Polygon', 'MultiPolygon']]
+        'any',
+        ['in', ['geometry-type'], ['literal', ['LineString', 'MultiLineString']]],
+        // Polygons stroke their own outline UNLESS the feature builder
+        // split their boundary into `<map-span>`-annotated LineString
+        // segments (tile-clip edges), in which case `boundaryEmitted`
+        // is set and the whole-ring outline is suppressed so tile
+        // borders don't show through.
+        [
+          'all',
+          ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]],
+          ['!', ['coalesce', ['get', 'boundaryEmitted'], false]]
+        ]
       ]),
       paint: { 'line-color': '#3388ff', 'line-width': 3, 'line-opacity': 1 },
       layout: { ...visLayout, 'line-join': 'round', 'line-cap': 'round' }

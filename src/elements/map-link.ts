@@ -25,15 +25,39 @@ import { contentRootOf, shadowCrossingClosest, shadowCrossingClosestByTag } from
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 import { MapExtent } from './map-extent';
 import { MapLayer } from './map-layer';
+import { MapFeature } from './map-feature';
 import { MapTile, type MapTileRunOwner } from './map-tile';
 import type { MapmlViewer } from './mapml-viewer';
 import type { RendererLayer } from '../core/LayerGroup';
-import type { ImageRendererLayer, MapTileRunRendererLayer } from '../core/RendererHandles';
+import type {
+  FeatureRendererLayer,
+  ImageRendererLayer,
+  MapmlTileRendererLayer,
+  MapTileRunRendererLayer
+} from '../core/RendererHandles';
+import type * as GeoJSON from 'geojson';
 
 let nextLinkId = 0;
 
 /** Monotonic id source for `rel="features"` grafted tile-run raster sources. */
 let nextMapTileRunId = 0;
+
+/**
+ * Web-Mercator (OSMTILE) slippy-tile coordinate for a lng/lat at an
+ * integer zoom. Used by `rel="tile" type="text/mapml"` to prune
+ * harvested tiles outside the current viewport. Floors to the tile the
+ * point falls in — matching the standard XYZ grid GeoServer's
+ * `tilematrix` col/row use.
+ */
+function lngLatToTile(lng: number, lat: number, z: number): [number, number] {
+  const n = 2 ** z;
+  const x = Math.floor(((lng + 180) / 360) * n);
+  const latRad = (lat * Math.PI) / 180;
+  const y = Math.floor(
+    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n
+  );
+  return [x, y];
+}
 
 // Any `image/*` subtype is acceptable — MapLibre downloads the tile via
 // the browser's image loader, so anything the browser can decode as an
@@ -67,6 +91,21 @@ const PMTILES_TILE_TYPE = 'application/pmtiles';
  * IANA-registered MIME (RFC 8447) so no vendor suffix needed.
  */
 const MVT_TILE_TYPE = 'application/vnd.mapbox-vector-tile';
+
+/**
+ * MIME type for the MapML-document variant of `<map-link rel="tile">`.
+ * The `tref` points at a per-tile *MapML document* (GeoServer's
+ * `format=text/mapml` WMTS output) rather than an image or vector
+ * tile. Each fetched tile can carry stacked raster `<map-tile>` runs
+ * *and* `<map-feature>`s; the renderer's `mapmlmetatile://` protocol
+ * handler serves the raster runs while the link harvests the features
+ * into its own GeoJSON source. See {@link MapLink.#applyMapmlTile}.
+ *
+ * OSMTILE only for now. The dispatch is a `type`-keyed branch so the
+ * same `rel="tile"` machinery can later serve other document media
+ * types (e.g. JSON tiles).
+ */
+const MAPML_TILE_TYPE = 'text/mapml';
 
 /**
  * The set of MIME types that route through the vector-tile branch
@@ -207,6 +246,39 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * in paint order, so vector features overlay the raster mosaic).
    */
   #tileRunHandle: MapTileRunRendererLayer | undefined;
+  /**
+   * `rel="tile" type="text/mapml"` mode. The protocol-backed raster
+   * handle (one MapLibre source per stacked `<map-tile>` run). Distinct
+   * from {@link #handle} so teardown can dispose it alongside the
+   * {@link #mapmlFeatureHandle} without conflating the two. `undefined`
+   * for every other link mode.
+   */
+  #mapmlTileHandle: MapmlTileRendererLayer | undefined;
+  /**
+   * `rel="tile" type="text/mapml"` mode. Link-owned GeoJSON source
+   * holding the `<map-feature>`s harvested from fetched tiles. Not
+   * grafted into the shadow root (the features are converted to
+   * GeoJSON directly), so it renders without re-parenting — matching
+   * MapML.js's render-don't-reparent behaviour for tiled features.
+   */
+  #mapmlFeatureHandle: FeatureRendererLayer | undefined;
+  /**
+   * Harvested GeoJSON features keyed by tile key (`"z/x/y"`). Rebuilt
+   * into {@link #mapmlFeatureHandle}'s source on each flush. Pruned on
+   * `moveend` to the current zoom + viewport tile range so stale tiles
+   * don't accumulate.
+   */
+  #mapmlTileFeatures = new Map<string, GeoJSON.Feature[]>();
+  /**
+   * The tile zoom currently backing {@link #mapmlTileFeatures}. When a
+   * parsed tile arrives at a different zoom (pan across a zoom change,
+   * or GeoServer over-zoom clamping), the accumulated features are
+   * stale and get cleared. `undefined` until the first tile parses.
+   */
+  #mapmlActiveZoom: number | undefined;
+  /** Microtask coalescing flag for {@link #scheduleMapmlFeatureFlush}. */
+  #mapmlFlushScheduled = false;
+
   /**
    * Contributor handle registered with the owning `<map-layer>`'s
    * style aggregator (see
@@ -920,6 +992,10 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       await this.#applyVectorTile(viewer);
       return;
     }
+    if (this.type === MAPML_TILE_TYPE) {
+      await this.#applyMapmlTile(viewer);
+      return;
+    }
     if (!IMAGE_TYPE.test(this.type)) {
       console.warn(
         `<map-link rel="tile">: unsupported type ${JSON.stringify(this.type)}; ` +
@@ -1009,6 +1085,245 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // have been placed in when the extent connected before its links
     // had upgraded (a race common on paste / dynamic insertion).
     extent.validateDisabled();
+  }
+
+  /**
+   * Set up a `rel="tile" type="text/mapml"` link: a templated fetch of
+   * per-tile *MapML documents* (GeoServer's
+   * `format_options=…mapmlusetiles:true;mapmlusefeatures:true` WMTS
+   * output). Each fetched tile can carry stacked raster `<map-tile>`
+   * runs *and* `<map-feature>`s.
+   *
+   * Two renderer layers back this one link:
+   *   - a {@link MapmlTileRendererLayer} that owns one MapLibre raster
+   *     source per `<map-tile>` run (`mapmlmetatile://` protocol drives
+   *     the fetch + parse + per-run byte extraction), and
+   *   - a link-owned {@link FeatureRendererLayer} GeoJSON source that
+   *     holds the harvested `<map-feature>`s.
+   *
+   * The features are converted to GeoJSON directly (via
+   * {@link MapFeature.toGeoJsonFeatures} on a detached, upgraded copy)
+   * rather than re-parented into the shadow root — MapML.js renders
+   * tiled features without re-parenting for the same
+   * wasteful-to-graft reason, and a link-owned source keeps them off
+   * the enclosing `<map-layer>`'s aggregated source.
+   *
+   * OSMTILE only. The dispatch is `type`-keyed so the same machinery
+   * can later serve other document media types (e.g. JSON tiles).
+   */
+  async #applyMapmlTile(viewer: MapmlViewer): Promise<void> {
+    const tref = this.tref;
+    if (!tref) {
+      console.warn(
+        '<map-link rel="tile" type="text/mapml"> missing `tref` attribute; ignoring.'
+      );
+      return;
+    }
+
+    const extent = this.parentExtent;
+    if (!extent) {
+      console.warn(
+        '<map-link rel="tile" type="text/mapml"> must be inside a <map-extent> with matching <map-input> children. Ignoring.'
+      );
+      return;
+    }
+
+    const result = evaluateTileTemplate(tref, extent.getInputs(), extent.units);
+    if (result.kind === 'error') {
+      console.warn(`<map-link rel="tile" type="text/mapml">: ${result.reason}`);
+      return;
+    }
+    if (result.kind !== 'maplibre-tile') {
+      console.warn(
+        '<map-link rel="tile" type="text/mapml">: tref must resolve to a ' +
+          '{z}/{x}/{y} tile template (OSMTILE tilematrix col/row/zoom). Ignoring.'
+      );
+      return;
+    }
+
+    await viewer.whenReady();
+    if (!this.#connected) return;
+    const map = viewer.renderer.map;
+    if (!map) return;
+
+    const id = `map-link-${++nextLinkId}`;
+    const attribution = this.#extractAttribution();
+    const template = this.#resolveAgainstBase(result.url);
+
+    // Raster runs first so their MapLibre layers land BELOW the feature
+    // layers created next — features must overlay the raster (painter
+    // order). The group's child order (raster then features) matches, so
+    // any later reorder cascade keeps features on top.
+    const tileHandle = viewer.renderer.createMapmlTileLayer({
+      id,
+      template,
+      visible: extent.renders,
+      ...(attribution !== undefined ? { attribution } : {}),
+      onTileParsed: (info) => {
+        this.#onMapmlTileParsed(info);
+      }
+    });
+
+    // Link-owned GeoJSON source for the harvested `<map-feature>`s.
+    // Created empty up front so the first parsed tile has a target.
+    const featureHandle = viewer.renderer.createFeatureCollectionLayer({
+      id: `${id}::features`,
+      data: { type: 'FeatureCollection', features: [] },
+      visible: extent.renders,
+      ...(attribution !== undefined ? { attribution } : {})
+    });
+
+    this.#handle = tileHandle;
+    this.#mapmlTileHandle = tileHandle;
+    this.#mapmlFeatureHandle = featureHandle;
+    this.#registeredId = id;
+
+    // Raster runs beneath, harvested features above (painter order).
+    extent.group.addLayer(tileHandle);
+    extent.group.addLayer(featureHandle);
+    extent.viewer?.notifyLayersChanged();
+
+    // Prune stale-zoom / off-view harvested tiles as the user
+    // navigates so the link-owned source doesn't grow without bound.
+    const listener = (): void => {
+      if (this.#registeredId !== id) return;
+      const currentMap = viewer.renderer.map;
+      if (!currentMap) return;
+      this.#pruneMapmlTileFeatures(currentMap);
+    };
+    this.#moveendListener = listener;
+    map.on('moveend', listener);
+
+    extent.validateDisabled();
+  }
+
+  /**
+   * `mapmlmetatile://` per-tile parse callback. Grows the raster-run
+   * source set to match the tile's `<map-tile>` run count, and harvests
+   * the tile's `<map-feature>`s into {@link #mapmlTileFeatures} keyed by
+   * tile key. Fired once per unique tile (the protocol dedupes fetch +
+   * parse across run sources).
+   */
+  #onMapmlTileParsed(info: {
+    key: string;
+    z: number;
+    x: number;
+    y: number;
+    doc: XMLDocument;
+    runCount: number;
+  }): void {
+    if (!this.#connected) return;
+    if (info.runCount > 0) this.#mapmlTileHandle?.setRunCount(info.runCount);
+
+    // Zoom changed (pan across a zoom boundary, or GeoServer over-zoom
+    // clamping the tile to a coarser level): the accumulated harvest is
+    // stale — drop it before folding in this tile's features.
+    if (this.#mapmlActiveZoom !== info.z) {
+      this.#mapmlActiveZoom = info.z;
+      this.#mapmlTileFeatures.clear();
+    }
+
+    // Overwrite (not append) under this key so a re-parse of the same
+    // cell dedupes rather than doubling its features.
+    this.#mapmlTileFeatures.set(info.key, this.#harvestFeatures(info.doc));
+    this.#scheduleMapmlFeatureFlush();
+  }
+
+  /**
+   * Convert every `<map-feature>` in a parsed tile document to GeoJSON
+   * WITHOUT connecting it to the live tree. Each feature is imported
+   * into the host document (so its custom element upgrades) and
+   * converted via {@link MapFeature.toGeoJsonFeatures}, which needs only
+   * the detached subtree plus the OSMTILE projection default — no
+   * re-parenting into the shadow root.
+   */
+  #harvestFeatures(doc: XMLDocument): GeoJSON.Feature[] {
+    const out: GeoJSON.Feature[] = [];
+    // The tile's coordinate system is declared once in `<map-head>`
+    // (`<map-meta name="cs">`), not on each geometry. A detached
+    // `<map-feature>` can't walk up to that meta, so its `cs` getter
+    // would fall back to `gcrs` and pass PCRS metres through untouched.
+    // Copy the head value onto each geometry so the conversion is right.
+    const csMeta = doc.querySelector('map-meta[name="cs"]');
+    const cs = csMeta?.getAttribute('content')?.trim() ?? '';
+    for (const el of doc.querySelectorAll('map-feature')) {
+      const imported = document.importNode(el, true);
+      customElements.upgrade(imported);
+      if (imported instanceof MapFeature) {
+        if (cs !== '') {
+          const geom = imported.querySelector(':scope > map-geometry');
+          if (geom !== null && !geom.hasAttribute('cs')) {
+            geom.setAttribute('cs', cs);
+          }
+        }
+        out.push(...imported.toGeoJsonFeatures());
+      }
+    }
+    return out;
+  }
+
+  /** Microtask-coalesced flush of {@link #mapmlTileFeatures} → source. */
+  #scheduleMapmlFeatureFlush(): void {
+    if (this.#mapmlFlushScheduled) return;
+    this.#mapmlFlushScheduled = true;
+    queueMicrotask(() => {
+      this.#mapmlFlushScheduled = false;
+      this.#flushMapmlFeatures();
+    });
+  }
+
+  /**
+   * Rebuild the link-owned GeoJSON source from every harvested tile and
+   * re-apply the enclosing `<map-layer>`'s compiled paint. The paint
+   * re-read each flush lets late-loading `<map-style>` blocks land
+   * without a style subscription — tiles keep arriving, so a flush
+   * always follows a style load.
+   */
+  #flushMapmlFeatures(): void {
+    const handle = this.#mapmlFeatureHandle;
+    if (!handle) return;
+    const features: GeoJSON.Feature[] = [];
+    for (const arr of this.#mapmlTileFeatures.values()) {
+      for (const f of arr) features.push(f);
+    }
+    // Stable numeric ids so click-to-popup can locate a hit by
+    // `(source, id)`, matching `MapLayer.#rebuildFeatures`.
+    features.forEach((f, i) => {
+      f.id = i;
+    });
+    handle.setData({ type: 'FeatureCollection', features });
+    const overrides = this.parentLayer?.featurePaintOverrides();
+    if (overrides) handle.setStyle(overrides);
+  }
+
+  /**
+   * Drop harvested tiles that are no longer at the active zoom or
+   * inside the current viewport's tile range (with a one-tile margin),
+   * then flush if anything changed. Keeps {@link #mapmlTileFeatures}
+   * bounded across a long pan session.
+   */
+  #pruneMapmlTileFeatures(map: MapLibreMap): void {
+    const z = this.#mapmlActiveZoom;
+    if (z === undefined) return;
+    const bounds = map.getBounds();
+    const [nwX, nwY] = lngLatToTile(bounds.getWest(), bounds.getNorth(), z);
+    const [seX, seY] = lngLatToTile(bounds.getEast(), bounds.getSouth(), z);
+    const x0 = nwX - 1;
+    const x1 = seX + 1;
+    const y0 = nwY - 1; // north → smaller y
+    const y1 = seY + 1;
+    let changed = false;
+    for (const key of [...this.#mapmlTileFeatures.keys()]) {
+      const parts = key.split('/');
+      const kz = Number(parts[0]);
+      const kx = Number(parts[1]);
+      const ky = Number(parts[2]);
+      if (kz !== z || kx < x0 || kx > x1 || ky < y0 || ky > y1) {
+        this.#mapmlTileFeatures.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) this.#scheduleMapmlFeatureFlush();
   }
 
   /**
@@ -2455,6 +2770,19 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       tileHandle.remove();
       extent?.viewer?.notifyLayersChanged();
     }
+    // Tear down the `rel="tile" type="text/mapml"` link-owned feature
+    // source (the raster-run handle rides on `#handle`, disposed above).
+    // Clear the harvested-tile state so a re-apply starts clean.
+    if (this.#mapmlFeatureHandle !== undefined) {
+      const featureHandle = this.#mapmlFeatureHandle;
+      this.#mapmlFeatureHandle = undefined;
+      extent?.group.removeLayer(featureHandle);
+      featureHandle.remove();
+      extent?.viewer?.notifyLayersChanged();
+    }
+    this.#mapmlTileHandle = undefined;
+    this.#mapmlTileFeatures.clear();
+    this.#mapmlActiveZoom = undefined;
     this.#mapTiles.clear();
     // Mirror of the `#apply()` revalidation — removing the last
     // visible template on an extent should flip it (and its owning
