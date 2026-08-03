@@ -67,12 +67,14 @@ export class DebugOverlay {
   #onMouseMove: (e: maplibregl.MapMouseEvent) => void;
   #onMove: () => void;
   #onLayersChanged: () => void;
+  #onViewChanged: () => void;
 
   constructor(viewer: MapmlViewer) {
     this.#viewer = viewer;
     this.#onMouseMove = (e) => this.#updateCoords(e);
     this.#onMove = () => this.#updateGrid();
     this.#onLayersChanged = () => this.#refreshBounds();
+    this.#onViewChanged = () => this.#updateGrid();
   }
 
   get enabled(): boolean {
@@ -93,6 +95,9 @@ export class DebugOverlay {
     map.on('mousemove', this.#onMouseMove);
     map.on('move', this.#onMove);
     this.#viewer.addEventListener('mapml:layerschanged', this.#onLayersChanged);
+    // Switching view can change the projection (globe) without emitting a
+    // `move`, so re-evaluate grid suppression on the viewer's own signal.
+    this.#viewer.addEventListener('mapml:viewchanged', this.#onViewChanged);
   }
 
   disable(): void {
@@ -106,6 +111,7 @@ export class DebugOverlay {
       this.#teardownBounds(map);
     }
     this.#viewer.removeEventListener('mapml:layerschanged', this.#onLayersChanged);
+    this.#viewer.removeEventListener('mapml:viewchanged', this.#onViewChanged);
 
     this.#grid?.remove();
     this.#grid = null;
@@ -333,16 +339,37 @@ export class DebugOverlay {
   }
 
   /**
+   * The self-drawn tile grid only makes sense for a flat, top-down
+   * mercator camera: each tile is drawn as an axis-aligned rectangle
+   * from its NW / SE corners, which only holds with no globe
+   * projection, pitch, or bearing. In `globe` / `perspective` views
+   * (or any manually tilted / rotated camera) the tiles warp into
+   * quads the rectangles can't track, so the grid is suppressed rather
+   * than drawn wrong. The GeoJSON bounding boxes and coordinate panel
+   * stay live in every view.
+   */
+  #gridSupported(map: MapLibreMap): boolean {
+    const isGlobe = map.getProjection?.()?.type === 'globe';
+    return !isGlobe && map.getPitch() === 0 && map.getBearing() === 0;
+  }
+
+  /**
    * Redraw the OSMTILE grid for the current view. One `<div>` per
    * visible tile at zoom {@link #osmtileZoom}, positioned by projecting
    * each tile's NW / SE corners through MapLibre. On-screen tiles stay
    * in the ~180–360 px range, so the visible-tile count is small; a
-   * hard cap guards pathological cases.
+   * hard cap guards pathological cases. Suppressed in tilted / globe
+   * views (see {@link #gridSupported}).
    */
   #updateGrid(): void {
     const grid = this.#grid;
     const map = this.#viewer.renderer.map;
     if (!grid || !map) return;
+
+    if (!this.#gridSupported(map)) {
+      grid.innerHTML = '';
+      return;
+    }
 
     const zoom = this.#osmtileZoom(map);
     const n = 2 ** zoom;
