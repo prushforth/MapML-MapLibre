@@ -1,5 +1,6 @@
 import {
   formatPcrsExtent,
+  MAX_MERCATOR_LATITUDE,
   osmtileGcrsToPcrs,
   osmtilePcrsToGcrs,
   osmtilePcrsToTcrs,
@@ -2174,7 +2175,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     if (tref === '' || extent === null) return [];
 
     const view = buildViewSnapshot(map);
-    const click = buildClickSnapshot(map, e);
+    const click = buildClickSnapshot(map, e, view);
     const resolved = evaluateQueryTemplate(
       tref,
       extent.getInputs(),
@@ -3008,11 +3009,15 @@ function escapeHtml(s: string): string {
 function buildViewSnapshot(map: MapLibreMap): ViewSnapshot {
   const b = map.getBounds();
   const container = map.getContainer();
+  // Clamp latitudes to the Web Mercator range: globe view (and very
+  // zoomed-out mercator) reports bounds past ±85.05°, which would push a
+  // mercator image source's coordinates to an out-of-bounds tile and
+  // make MapLibre throw. The pcrs projection already clamps internally.
   const gcrs = {
     west: b.getWest(),
-    south: b.getSouth(),
+    south: Math.max(b.getSouth(), -MAX_MERCATOR_LATITUDE),
     east: b.getEast(),
-    north: b.getNorth()
+    north: Math.min(b.getNorth(), MAX_MERCATOR_LATITUDE)
   };
   const [pWest, pSouth] = osmtileGcrsToPcrs(gcrs.west, gcrs.south);
   const [pEast, pNorth] = osmtileGcrsToPcrs(gcrs.east, gcrs.north);
@@ -3042,7 +3047,8 @@ function buildViewSnapshot(map: MapLibreMap): ViewSnapshot {
  */
 function buildClickSnapshot(
   map: MapLibreMap,
-  e: MapMouseEvent
+  e: MapMouseEvent,
+  view: ViewSnapshot
 ): ClickSnapshot {
   const zoom = Math.round(map.getZoom());
   const lng = e.lngLat.lng;
@@ -3051,21 +3057,27 @@ function buildClickSnapshot(
   const tcrs = osmtilePcrsToTcrs(pcrsX, pcrsY, zoom);
   const col = Math.floor(tcrs.horizontal / OSMTILE_TILE_SIZE);
   const row = Math.floor(tcrs.vertical / OSMTILE_TILE_SIZE);
-  // `iPx` / `jPx` and the tile-local `i` / `j` are cursor pixel
-  // positions and MUST be integer CSS pixels — WMS GetFeatureInfo
-  // (and MapML.js parity, which uses `.toFixed()` on the tcrs
-  // components) rejects fractional I/J with `ServiceException
-  // InvalidPoint`. Mouse events already report integer client
-  // coordinates so `e.point.x` / `e.point.y` are integer in
-  // practice; keyboard-triggered synthetic events (Space / Enter
-  // at the crosshair, via `map.project(getCenter())`) return
-  // fractional values, so both paths need the same round here.
-  // Matches MapML.js's `QueryHandler._query` which writes
-  // `map.getSize().divideBy(2).x.toFixed()` and
-  // `tcrsClickLoc.x.toFixed() - tileMatrixClickLoc.x * tileSize`.
+  // `iPx` / `jPx` are the `units="map" axis="i|j"` cursor pixel that
+  // WMS GetFeatureInfo unprojects *linearly within the Mercator BBOX*.
+  // The raw container pixel (`e.point.x/y`) only maps linearly to that
+  // bbox in flat, untilted map view; on the globe (or a tilted
+  // perspective camera) the same pixel lands on a wildly different
+  // Mercator point, so GeoServer returns the wrong feature. Reproject
+  // the click's Mercator position into the view's Mercator bbox instead
+  // — this yields a self-consistent (BBOX, WIDTH, HEIGHT, I, J) triple
+  // in every view mode and collapses to `e.point.x/y` in flat map view.
+  // Rounded to integer (WMS rejects fractional I/J with `InvalidPoint`)
+  // and clamped to the viewport so edge clicks past the clamped bbox
+  // don't produce out-of-range pixels.
+  const spanX = view.pcrs.east - view.pcrs.west;
+  const spanY = view.pcrs.north - view.pcrs.south;
+  const rawI = spanX !== 0 ? ((pcrsX - view.pcrs.west) / spanX) * view.widthPx : 0;
+  const rawJ = spanY !== 0 ? ((view.pcrs.north - pcrsY) / spanY) * view.heightPx : 0;
+  const iPx = Math.min(Math.max(Math.round(rawI), 0), Math.max(view.widthPx - 1, 0));
+  const jPx = Math.min(Math.max(Math.round(rawJ), 0), Math.max(view.heightPx - 1, 0));
   return {
-    iPx: Math.round(e.point.x),
-    jPx: Math.round(e.point.y),
+    iPx,
+    jPx,
     gcrs: { lng, lat },
     pcrs: { easting: pcrsX, northing: pcrsY },
     tcrs: { x: tcrs.horizontal, y: tcrs.vertical },

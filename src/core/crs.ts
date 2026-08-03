@@ -89,8 +89,13 @@ const R_EARTH = 6378137;
 /** OSMTILE half-circumference, meters. Web Mercator wraps at \u00b1this. */
 const HALF_C = Math.PI * R_EARTH; // \u2248 20037508.342789244
 
-/**
- * OSMTILE resolutions table \u2014 meters per pixel at each zoom level.
+/** * Web Mercator's valid latitude limit, degrees. Beyond this the
+ * projection runs to infinity, so GCRS latitudes must be clamped here
+ * before projecting or before feeding MapLibre a mercator image source.
+ */
+export const MAX_MERCATOR_LATITUDE = 85.05112878;
+
+/** * OSMTILE resolutions table \u2014 meters per pixel at each zoom level.
  *
  * Matches MapML.js's `M.OSMTILE.options.resolutions` byte-for-byte
  * (`src/mapml/GlobalM.js`). 25 entries, so max zoom = 24. The
@@ -112,7 +117,10 @@ export const OSMTILE_RESOLUTIONS: readonly number[] = [
  * range (\u00b185.05112878\u00b0) to avoid `-Infinity` at the poles.
  */
 export function osmtileGcrsToPcrs(lon: number, lat: number): [number, number] {
-  const clampedLat = Math.max(Math.min(lat, 85.05112878), -85.05112878);
+  const clampedLat = Math.max(
+    Math.min(lat, MAX_MERCATOR_LATITUDE),
+    -MAX_MERCATOR_LATITUDE
+  );
   const x = (lon * HALF_C) / 180;
   const y = Math.log(Math.tan(((90 + clampedLat) * Math.PI) / 360)) * R_EARTH;
   return [x, y];

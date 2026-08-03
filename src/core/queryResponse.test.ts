@@ -106,9 +106,25 @@ describe('parseQueryResponse — HTML iframe escaping', () => {
   });
 
   it('escapes < and > so the outer parser does not read them as tags', () => {
-    const f = parseFirst('text/html', '<script>alert(1)</script>');
-    expect(f.propertiesHtml).toContain('&lt;script&gt;');
-    expect(f.propertiesHtml).not.toContain('<script>');
+    const f = parseFirst('text/html', '<em>hi</em>');
+    expect(f.propertiesHtml).toContain('&lt;em&gt;');
+    expect(f.propertiesHtml).not.toContain('<em>');
+  });
+
+  it('strips <script> elements so the sandboxed iframe logs no blocked-script warning', () => {
+    // The sandbox already prevents execution, but leaving the tag in
+    // makes the browser log "Blocked script execution in about:srcdoc".
+    // GeoServer's HTML GetFeatureInfo templates ship a script, so strip
+    // it: no script tag remains in the srcdoc, escaped or otherwise.
+    const f = parseFirst(
+      'text/html',
+      '<table><tr><td>Tasmania</td></tr></table><script>doStuff()</script>'
+    );
+    expect(f.propertiesHtml).toContain('&lt;table&gt;');
+    expect(f.propertiesHtml).not.toContain('&lt;script&gt;');
+    expect(f.propertiesHtml).not.toContain('doStuff');
+    // Still grants no script permission.
+    expect(f.propertiesHtml).not.toContain('allow-scripts');
   });
 
   it('sandbox never grants allow-scripts', () => {

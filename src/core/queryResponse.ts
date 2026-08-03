@@ -606,14 +606,26 @@ function singleTextFeature(
  * boundary between the host page and untrusted server responses.
  * Callers should not embed script tags in `<map-properties>` and
  * expect them to run.
+ *
+ * `<script>` elements are stripped from the body first: the sandbox
+ * already blocks them from executing, but leaving them in makes the
+ * browser log a "Blocked script execution in 'about:srcdoc'" warning
+ * for every response (GeoServer's HTML GetFeatureInfo templates ship
+ * a script). Removing them keeps the security posture identical while
+ * silencing that noise.
  */
 function wrapInIframe(bodyHtml: string): string {
   return (
     '<div class="mapml-query-response">' +
     '<iframe sandbox="allow-same-origin allow-forms" srcdoc="' +
-    escapeAttr(bodyHtml) +
+    escapeAttr(stripScripts(bodyHtml)) +
     '"></iframe></div>'
   );
+}
+
+/** Remove `<script>…</script>` elements (the sandbox blocks them anyway). */
+function stripScripts(html: string): string {
+  return html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
 }
 
 function escapeAttr(s: string): string {

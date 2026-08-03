@@ -109,6 +109,94 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     expect(bbox[1]!).toBeLessThan(bbox[3]!);
   });
 
+  test('globe view: WMS I/J stays consistent with the Mercator BBOX (resolves the clicked point, not a distant one)', async ({
+    page
+  }) => {
+    // On the globe (and tilted perspective) the raw container pixel no
+    // longer maps linearly to the Mercator view bbox, so sending
+    // `e.point.x/y` as WMS I/J made GeoServer unproject a wildly wrong
+    // point. The fix reprojects the click's Mercator position into the
+    // view bbox, so unprojecting (I, J) within (BBOX, WIDTH, HEIGHT) via
+    // Web Mercator recovers the actual clicked lng/lat regardless of the
+    // camera. This asserts that round-trip.
+    await stubQueryHosts(page, '<p>hi</p>', 'hi');
+
+    const reqs: ParsedQuery[] = [];
+    page.on('request', (req: Request) => {
+      const p = parseQueryRequest(req.url());
+      if (p?.host === 'q-mapij') reqs.push(p);
+    });
+
+    await page.goto(FIXTURE);
+    await waitForImageSourceReady(page);
+
+    // Switch to the globe and settle.
+    await page.evaluate(async () => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer: { map: { once(e: string, cb: () => void): void } };
+        setView(o: { view: string }): void;
+      };
+      await new Promise<void>((res) => {
+        v.renderer.map.once('moveend', res);
+        v.setView({ view: 'globe' });
+      });
+    });
+
+    // Click at a known geographic point by projecting it to a screen
+    // pixel first — the click's true lng/lat is what the query must
+    // resolve to, whatever the on-screen camera does.
+    const target = { lng: -75, lat: 45 };
+    const { pageX, pageY, clickLngLat } = await page.evaluate((t) => {
+      const v = document.querySelector('mapml-viewer') as HTMLElement & {
+        renderer: {
+          map: {
+            project(l: [number, number]): { x: number; y: number };
+            unproject(p: [number, number]): { lng: number; lat: number };
+          };
+        };
+      };
+      const r = v.getBoundingClientRect();
+      const p = v.renderer.map.project([t.lng, t.lat]);
+      const round = { x: Math.round(p.x), y: Math.round(p.y) };
+      const ll = v.renderer.map.unproject([round.x, round.y]);
+      return {
+        pageX: r.left + round.x,
+        pageY: r.top + round.y,
+        clickLngLat: { lng: ll.lng, lat: ll.lat }
+      };
+    }, target);
+
+    await page.mouse.click(pageX, pageY);
+    await expect.poll(() => reqs.length).toBeGreaterThan(0);
+    const req = reqs[reqs.length - 1]!;
+
+    const [west, south, east, north] = req.params
+      .get('BBOX')!
+      .split(',')
+      .map(Number) as [number, number, number, number];
+    const width = Number(req.params.get('WIDTH'));
+    const height = Number(req.params.get('HEIGHT'));
+    const i = Number(req.params.get('I'));
+    const j = Number(req.params.get('J'));
+
+    // Unproject (I, J) within the Mercator BBOX the way GeoServer would.
+    const resolvedEasting = west + (i / width) * (east - west);
+    const resolvedNorthing = north - (j / height) * (north - south);
+
+    // Web Mercator inverse → lng/lat.
+    const R = 6378137;
+    const HALF_C = Math.PI * R;
+    const resolvedLng = (resolvedEasting / HALF_C) * 180;
+    const resolvedLat =
+      (2 * Math.atan(Math.exp(resolvedNorthing / R)) - Math.PI / 2) * (180 / Math.PI);
+
+    // The resolved point matches the actual click within ~1° (pixel
+    // granularity of the globe view), i.e. the correct place — not the
+    // "distant country" the raw-pixel bug produced.
+    expect(Math.abs(resolvedLng - clickLngLat.lng)).toBeLessThan(1);
+    expect(Math.abs(resolvedLat - clickLngLat.lat)).toBeLessThan(1);
+  });
+
   test('cursor GCRS coords resolve to click lng/lat when no `position` is set', async ({
     page
   }) => {
