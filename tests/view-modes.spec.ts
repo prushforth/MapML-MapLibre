@@ -170,6 +170,30 @@ test.describe('view attributes + toggle control', () => {
     expect(state.hasBearingAttr).toBe(false);
   });
 
+  test('view attribute is live: setAttribute and .view = switch the regime', async ({ page }) => {
+    await page.goto(FIXTURE);
+    await waitForReady(page);
+    const viewer = page.locator('mapml-viewer');
+
+    // Author setAttribute('view', …) is honoured — no longer write-once.
+    await settleAfter(page, (v) => {
+      (v as unknown as HTMLElement).setAttribute('view', 'globe');
+    });
+    let s = await readState(page);
+    expect(s.view).toBe('globe');
+    await expect(viewer).toHaveAttribute('view', 'globe');
+
+    // The `.view =` setter switches into perspective and, like setView,
+    // seeds the target view's default pitch on the fresh switch.
+    await settleAfter(page, (v) => {
+      v.view = 'perspective';
+    });
+    s = await readState(page);
+    expect(s.view).toBe('perspective');
+    expect(s.pitch).toBe(60);
+    await expect(viewer).toHaveAttribute('view', 'perspective');
+  });
+
   test('perspective view seeds its 60deg default pitch when none is given', async ({ page }) => {
     await page.goto(FIXTURE);
     await waitForReady(page);
@@ -251,5 +275,38 @@ test.describe('view attributes + toggle control', () => {
       () => (document.getElementById('legacy') as unknown as ViewerProbe).view
     );
     expect(legacyView).toBe('globe');
+  });
+
+  test('globe initial view centers the authored latitude at the viewport center', async ({ page }) => {
+    await page.goto(FIXTURE);
+    await waitForReady(page);
+    // Fresh globe viewer at a far-northern latitude. The center *pixel*
+    // must unproject back to that latitude — guards against the globe
+    // camera initialising at latitude 0 (equator) until the first
+    // explicit camera command (the construction-time race #initialView's
+    // re-assert jumpTo defends against).
+    await page.evaluate(() => {
+      const el = document.createElement('mapml-viewer');
+      el.setAttribute('view', 'globe');
+      el.setAttribute('lat', '62.63046122387744');
+      el.setAttribute('lon', '-101.98858304311011');
+      el.setAttribute('zoom', '1');
+      el.id = 'northglobe';
+      el.style.width = '500px';
+      el.style.height = '500px';
+      document.body.appendChild(el);
+    });
+    await page.locator('#northglobe canvas.maplibregl-canvas').waitFor();
+    const centerLat = await page.evaluate(async () => {
+      const v = document.getElementById('northglobe') as unknown as ViewerProbe & {
+        whenReady(): Promise<void>;
+        renderer: { map: { getContainer(): HTMLElement; unproject(p: [number, number]): { lat: number } } };
+      };
+      await v.whenReady();
+      const map = v.renderer.map;
+      const c = map.getContainer();
+      return map.unproject([c.clientWidth / 2, c.clientHeight / 2]).lat;
+    });
+    expect(centerLat).toBeGreaterThan(55);
   });
 });

@@ -10,7 +10,7 @@ import { nextView, type MapmlView } from '../core/view';
  * `geolocation`). Rendered in the `top-right` well, immediately below the
  * LayerControl. A single button shows the current view's icon; activating
  * it advances to the next mode in the cycle `map → globe → perspective →
- * map` via {@link MapmlViewer.setView}.
+ * map` by assigning the viewer's live {@link MapmlViewer.view} setter.
  *
  * The button stays in sync with programmatic / history-driven view changes
  * by listening for the viewer's `mapml:viewchanged` event.
@@ -75,7 +75,9 @@ export class ViewControl implements IControl {
 
   #onClick = (event: MouseEvent): void => {
     event.stopPropagation();
-    this.#viewer.setView({ view: nextView(this.#viewer.view) });
+    // Drive the viewer through its public `view` setter: the control
+    // states intent ("next mode"), the viewer owns the mechanics.
+    this.#viewer.view = nextView(this.#viewer.view);
   };
 
   /** Sync the icon + label to the viewer's current view. */

@@ -530,19 +530,18 @@ ${debugOverlayCss}`;
       name === 'lon' ||
       name === 'zoom' ||
       name === 'bearing' ||
-      name === 'pitch' ||
-      name === 'view'
+      name === 'pitch'
     ) {
       // Ignore mutations. These attributes are STATE REFLECTION /
       // write-once configuration, not live controls: the renderer is
       // the source of truth, {@link #updateViewAttrs} writes lat/lon/
       // zoom/bearing/pitch back on every `moveend`, and the
-      // author-facing API for driving the view is {@link zoomTo} /
+      // author-facing API for driving the camera is {@link zoomTo} /
       // {@link setView}. Author `setAttribute` calls silently no-op.
       // Matches MapML.js, whose `attributeChangedCallback` has no case
       // for lat/lon/zoom (silent fall-through), so
       // `viewer.setAttribute('zoom', '5')` also doesn't move the map
-      // there.
+      // there. (`view` is deliberately NOT in this group — see below.)
       return;
     }
     if (name === 'controls') {
@@ -573,6 +572,21 @@ ${debugOverlayCss}`;
       if (oldValue !== newValue) {
         this.dispatchEvent(new CustomEvent('map-projectionchange'));
       }
+    } else if (name === 'view') {
+      // `view` is a discrete mode selector (like `projection`), not the
+      // continuous state above — so live author writes
+      // (`setAttribute('view', …)` / `viewer.view = …`) ARE honoured.
+      // Route through {@link setView} so a switch into a tilt-capable
+      // view seeds its default pitch, matching the programmatic API.
+      // The self-write {@link #applyView} performs when reflecting the
+      // attribute re-enters here, but by then `next === this.#view`, so
+      // it's a no-op — that comparison is the re-entrancy guard.
+      const next: MapmlView =
+        newValue !== null && isMapmlView(newValue) ? newValue : 'map';
+      if (newValue !== null && !isMapmlView(newValue)) {
+        console.warn(`Undefined view: ${newValue}; falling back to "map".`);
+      }
+      if (next !== this.#view) this.setView({ view: next });
     } else if (name === 'width' || name === 'height') {
       this.#applySizeAttribute(name);
     } else if (name === 'static') {
@@ -701,10 +715,13 @@ ${debugOverlayCss}`;
    * The getter resolves the effective view, folding the deprecated
    * `projection="GLOBE"` alias into `globe` and unknown values into `map`.
    *
-   * Like {@link lat} / {@link lon} / {@link zoom}, the `view` attribute is
-   * write-once configuration: author `setAttribute('view', …)` after connect
-   * is ignored ({@link attributeChangedCallback}). Drive it at runtime via
-   * {@link setView} instead.
+   * Unlike the continuous {@link lat} / {@link lon} / {@link zoom} state
+   * (reflected back on every `moveend`, so author writes are ignored),
+   * `view` is a live mode selector like {@link projection}: assigning
+   * `viewer.view = 'globe'` or `setAttribute('view', 'globe')` switches the
+   * regime at runtime ({@link attributeChangedCallback}), seeding the target
+   * view's default pitch. Use {@link setView} to change the view *and* the
+   * camera (lat/lon/zoom/bearing/pitch) in a single call.
    */
   get view(): MapmlView {
     return this.#connected ? this.#view : this.#resolveInitialView();
@@ -818,9 +835,11 @@ ${debugOverlayCss}`;
   }
 
   /**
-   * Programmatically drive the view + camera. This is the author-facing
-   * counterpart to the write-once `view` / `bearing` / `pitch` attributes
-   * (which the {@link attributeChangedCallback} ignores after connect).
+   * Programmatically drive the view + camera in one call. The `view`
+   * selector is also settable on its own (live) via `viewer.view = …` /
+   * `setAttribute('view', …)`; `bearing` / `pitch` remain write-once
+   * attributes ({@link attributeChangedCallback} ignores author writes),
+   * so this is the way to set those after connect.
    *
    * - `view` switches the presentation regime (`map` / `globe` /
    *   `perspective`) — its own projection + tilt locks are applied via
@@ -1779,6 +1798,17 @@ ${debugOverlayCss}`;
         });
         if (extentMeta.zoom !== undefined) map.setZoom(extentMeta.zoom);
       }
+    } else {
+      // Re-assert the authored centre / zoom now that the style (and, for
+      // `view="globe"`, the globe projection) has finished loading.
+      // MapLibre's globe can leave its camera at latitude 0 until the first
+      // explicit camera command — a construction-time race whose outcome
+      // varies by browser/timing — so this fresh `jumpTo` makes the initial
+      // view deterministic (it's what a manual `zoomTo` to the same values
+      // does). It's a no-op when construction already applied the camera,
+      // and runs before the `moveend` handler is wired below, so it neither
+      // reflects attributes nor records a spurious history entry.
+      map.jumpTo({ center: [this.lon, this.lat], zoom: this.zoom });
     }
 
     this.#history = [this.#captureCurrentView()];
