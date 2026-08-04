@@ -1008,6 +1008,7 @@ a row here with (a) a user-observable description of the behaviour,
 site, and (d) any note about test coverage on either side.
 
 wmts query links
+templated tile-shaped wms requests
 text/mapml and application/geo+json query response renderings
 opacity weirdness of layers with hidden extents
 compass control

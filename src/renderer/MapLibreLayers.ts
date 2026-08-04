@@ -429,6 +429,9 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
   #map: MapLibreMapLike;
   #tileSize: number;
   #attribution: string | undefined;
+  #minzoom: number | undefined;
+  #maxzoom: number | undefined;
+  #bounds: [number, number, number, number] | undefined;
   #visible: boolean;
   #opacity = 1;
   #runCount = 0;
@@ -442,11 +445,17 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
       runCount = 1,
       tileSize = 256,
       attribution,
+      minzoom,
+      maxzoom,
+      bounds,
       visible = true,
       onTileParsed
     } = options;
     this.#tileSize = tileSize;
     this.#attribution = attribution;
+    this.#minzoom = minzoom;
+    this.#maxzoom = maxzoom;
+    this.#bounds = bounds;
     this.#visible = visible;
 
     ensureMapmlMetaTileProtocol();
@@ -479,7 +488,10 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
       scheme: 'xyz',
       ...(this.#attribution !== undefined
         ? { attribution: this.#attribution }
-        : {})
+        : {}),
+      ...(this.#minzoom !== undefined ? { minzoom: this.#minzoom } : {}),
+      ...(this.#maxzoom !== undefined ? { maxzoom: this.#maxzoom } : {}),
+      ...(this.#bounds !== undefined ? { bounds: this.#bounds } : {})
     };
     this.#map.addSource(runId, source);
     this.#map.addLayer(

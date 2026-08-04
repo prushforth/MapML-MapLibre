@@ -93,6 +93,16 @@ interface ParsedMetaTile {
    * feature-only (or out-of-range / over-zoom) cell.
    */
   runs: string[];
+  /**
+   * Parsed tile document, retained so {@link harvestMetaTile} can
+   * replay {@link MetaTileConfig.onTileParsed} on cache hits when the
+   * owning `<map-link>` re-scans the viewport after MapLibre's own
+   * raster cache short-circuits protocol invocation. `null` when the
+   * fetch / parse failed.
+   */
+  doc: XMLDocument | null;
+  /** Number of raster runs discovered for this cell (`runs.length`). */
+  runCount: number;
 }
 
 /**
@@ -155,20 +165,22 @@ async function parseMetaTile(
       redirect: 'follow',
       headers: { Accept: 'text/mapml' }
     });
-    if (!response.ok) return { runs: [] };
+    if (!response.ok) return { runs: [], doc: null, runCount: 0 };
     text = await response.text();
   } catch {
     // Network failure / abort — blank cell, no features.
-    return { runs: [] };
+    return { runs: [], doc: null, runCount: 0 };
   }
 
   let doc: XMLDocument;
   try {
     doc = new DOMParser().parseFromString(text, 'application/xml');
   } catch {
-    return { runs: [] };
+    return { runs: [], doc: null, runCount: 0 };
   }
-  if (doc.querySelector('parsererror')) return { runs: [] };
+  if (doc.querySelector('parsererror')) {
+    return { runs: [], doc: null, runCount: 0 };
+  }
 
   // Match the requested cell exactly, in document order. Mirrors
   // MapML.js's `TemplatedTileLayer._createFeatures` selector
@@ -190,16 +202,81 @@ async function parseMetaTile(
     }
   }
 
+  const runCount = runs.length;
   config.onTileParsed?.({
     key: metaTileKey(z, x, y),
     z,
     x,
     y,
     doc,
-    runCount: runs.length
+    runCount
   });
 
-  return { runs };
+  return { runs, doc, runCount };
+}
+
+/**
+ * Resolve (or start) the parse for one cell, using {@link metaTileParseCache}
+ * to dedupe concurrent requests across run sources + the feature
+ * harvester. Fresh parses fire {@link MetaTileConfig.onTileParsed} once
+ * inside {@link parseMetaTile}; callers wanting a callback on cache
+ * hits should use {@link harvestMetaTile} instead.
+ */
+function ensureMetaTileParse(
+  id: string,
+  config: MetaTileConfig,
+  z: number,
+  x: number,
+  y: number
+): { pending: Promise<ParsedMetaTile>; fresh: boolean } {
+  const cacheKey = `${id}|${metaTileKey(z, x, y)}`;
+  const existing = metaTileParseCache.get(cacheKey);
+  if (existing !== undefined) return { pending: existing, fresh: false };
+  if (metaTileParseCache.size >= MAX_PARSE_ENTRIES) {
+    const oldest = metaTileParseCache.keys().next().value;
+    if (oldest !== undefined) metaTileParseCache.delete(oldest);
+  }
+  const pending = parseMetaTile(id, config, z, x, y);
+  metaTileParseCache.set(cacheKey, pending);
+  return { pending, fresh: true };
+}
+
+/**
+ * Ensure the cell `<id, z/x/y>` has been parsed and its owning
+ * `<map-link>`'s {@link MetaTileConfig.onTileParsed} has fired for
+ * *this* invocation — fresh parses fire it inside {@link parseMetaTile};
+ * cache hits replay it here so a re-viewed area still gets its features
+ * harvested. Called from `<map-link>`'s moveend listener because
+ * MapLibre's own raster cache short-circuits protocol invocation when a
+ * previously-fetched tile is served from bytes, robbing us of the
+ * harvest opportunity.
+ *
+ * Idempotent from the map-link's perspective: `onTileParsed` overwrites
+ * its per-tile feature bucket by key, so a duplicate fire is a no-op
+ * beyond the recompile of the feature list.
+ */
+export async function harvestMetaTile(
+  id: string,
+  z: number,
+  x: number,
+  y: number
+): Promise<void> {
+  const config = mapmlMetaTileRegistry.get(id);
+  if (config === undefined) return;
+  const { pending, fresh } = ensureMetaTileParse(id, config, z, x, y);
+  const tile = await pending;
+  // Fresh parses fired the callback inside `parseMetaTile`; only
+  // cache hits need a replay here. A failed fetch (`doc === null`)
+  // has nothing to harvest either way.
+  if (fresh || tile.doc === null) return;
+  config.onTileParsed?.({
+    key: metaTileKey(z, x, y),
+    z,
+    x,
+    y,
+    doc: tile.doc,
+    runCount: tile.runCount
+  });
 }
 
 /**
@@ -230,16 +307,13 @@ export function ensureMapmlMetaTileProtocol(): void {
       return { data: TRANSPARENT_TILE_PNG.slice().buffer };
     }
 
-    const cacheKey = `${parsed.id}|${metaTileKey(parsed.z, parsed.x, parsed.y)}`;
-    let pending = metaTileParseCache.get(cacheKey);
-    if (pending === undefined) {
-      if (metaTileParseCache.size >= MAX_PARSE_ENTRIES) {
-        const oldest = metaTileParseCache.keys().next().value;
-        if (oldest !== undefined) metaTileParseCache.delete(oldest);
-      }
-      pending = parseMetaTile(parsed.id, config, parsed.z, parsed.x, parsed.y);
-      metaTileParseCache.set(cacheKey, pending);
-    }
+    const { pending } = ensureMetaTileParse(
+      parsed.id,
+      config,
+      parsed.z,
+      parsed.x,
+      parsed.y
+    );
     const tile = await pending;
 
     const src = tile.runs[parsed.run];

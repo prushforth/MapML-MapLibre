@@ -30,6 +30,7 @@ import { MapFeature } from './map-feature';
 import { MapTile, type MapTileRunOwner } from './map-tile';
 import type { MapmlViewer } from './mapml-viewer';
 import type { RendererLayer } from '../core/LayerGroup';
+import { harvestMetaTile } from '../renderer/mapLibreMapmlTileProtocol';
 import type {
   FeatureRendererLayer,
   ImageRendererLayer,
@@ -1150,6 +1151,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     const id = `map-link-${++nextLinkId}`;
     const attribution = this.#extractAttribution();
     const template = this.#resolveAgainstBase(result.url);
+    const spec = this.#extentSpec();
 
     // Raster runs first so their MapLibre layers land BELOW the feature
     // layers created next — features must overlay the raster (painter
@@ -1160,6 +1162,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       template,
       visible: extent.renders,
       ...(attribution !== undefined ? { attribution } : {}),
+      ...spec,
       onTileParsed: (info) => {
         this.#onMapmlTileParsed(info);
       }
@@ -1186,10 +1189,16 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
 
     // Prune stale-zoom / off-view harvested tiles as the user
     // navigates so the link-owned source doesn't grow without bound.
+    // Also reharvest every visible cell at the current zoom — MapLibre's
+    // own raster cache short-circuits protocol invocation on revisit,
+    // so features would otherwise drop out on zoom-back / pan-back.
+    // `harvestMetaTile` dedupes via the shared parse cache and replays
+    // `onTileParsed` on cache hits.
     const listener = (): void => {
       if (this.#registeredId !== id) return;
       const currentMap = viewer.renderer.map;
       if (!currentMap) return;
+      this.#reharvestVisibleMapmlTiles(currentMap, id);
       this.#pruneMapmlTileFeatures(currentMap);
     };
     this.#moveendListener = listener;
@@ -1216,16 +1225,13 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     if (!this.#connected) return;
     if (info.runCount > 0) this.#mapmlTileHandle?.setRunCount(info.runCount);
 
-    // Zoom changed (pan across a zoom boundary, or GeoServer over-zoom
-    // clamping the tile to a coarser level): the accumulated harvest is
-    // stale — drop it before folding in this tile's features.
-    if (this.#mapmlActiveZoom !== info.z) {
-      this.#mapmlActiveZoom = info.z;
-      this.#mapmlTileFeatures.clear();
-    }
+    this.#mapmlActiveZoom = info.z;
 
     // Overwrite (not append) under this key so a re-parse of the same
-    // cell dedupes rather than doubling its features.
+    // cell dedupes rather than doubling its features. Features from
+    // other zooms are cleared later by `#pruneMapmlTileFeatures` on
+    // moveend, which lets a mid-flight zoom-transition parse land
+    // without wiping the last-visible frame's features.
     this.#mapmlTileFeatures.set(info.key, this.#harvestFeatures(info.doc));
     this.#scheduleMapmlFeatureFlush();
   }
@@ -1298,14 +1304,43 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
   }
 
   /**
+   * Kick off a `harvestMetaTile` for every cell the current viewport
+   * covers at the map's floor zoom. Idempotent — the shared parse
+   * cache dedupes concurrent requests and `#onMapmlTileParsed`
+   * overwrites its per-tile bucket by key, so replaying on a cached
+   * parse doesn't inflate the feature list.
+   *
+   * Called on every moveend because MapLibre's own raster cache can
+   * serve a previously-fetched tile from bytes without invoking the
+   * `mapmlmetatile://` protocol handler, which would otherwise be the
+   * only path that harvests features — revisiting a zoom / pan target
+   * would leave the feature source empty.
+   */
+  #reharvestVisibleMapmlTiles(map: MapLibreMap, id: string): void {
+    const z = Math.floor(map.getZoom());
+    if (!Number.isFinite(z) || z < 0) return;
+    const bounds = map.getBounds();
+    const [nwX, nwY] = lngLatToTile(bounds.getWest(), bounds.getNorth(), z);
+    const [seX, seY] = lngLatToTile(bounds.getEast(), bounds.getSouth(), z);
+    for (let x = nwX; x <= seX; x++) {
+      for (let y = nwY; y <= seY; y++) {
+        void harvestMetaTile(id, z, x, y);
+      }
+    }
+  }
+
+  /**
    * Drop harvested tiles that are no longer at the active zoom or
    * inside the current viewport's tile range (with a one-tile margin),
    * then flush if anything changed. Keeps {@link #mapmlTileFeatures}
    * bounded across a long pan session.
    */
   #pruneMapmlTileFeatures(map: MapLibreMap): void {
-    const z = this.#mapmlActiveZoom;
-    if (z === undefined) return;
+    // Prune against the *map's* current zoom rather than the last
+    // parsed tile's zoom — mid-zoom-transition parses can race with
+    // moveend and would otherwise anchor the prune to a stale z.
+    const z = Math.floor(map.getZoom());
+    if (!Number.isFinite(z) || z < 0) return;
     const bounds = map.getBounds();
     const [nwX, nwY] = lngLatToTile(bounds.getWest(), bounds.getNorth(), z);
     const [seX, seY] = lngLatToTile(bounds.getEast(), bounds.getSouth(), z);

@@ -227,6 +227,18 @@ export interface MapmlTileLayerOptions {
   tileSize?: number;
   /** Optional attribution HTML. */
   attribution?: string;
+  /**
+   * Optional geographic bounding box `[west, south, east, north]` in
+   * WGS84 degrees. Applied to every run source so MapLibre skips
+   * tiles outside the layer's declared extent — keeps GeoServer from
+   * being asked for cells that will only ever return over-bound
+   * padding features. See {@link RasterTileLayerOptions.bounds}.
+   */
+  bounds?: [number, number, number, number];
+  /** Lowest zoom the tile template is valid at. */
+  minzoom?: number;
+  /** Highest zoom the tile template is valid at. */
+  maxzoom?: number;
   /** When false, the run sources are added with `visibility: none`. */
   visible?: boolean;
   /**
