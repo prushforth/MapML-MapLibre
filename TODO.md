@@ -1007,3 +1007,9 @@ a row here with (a) a user-observable description of the behaviour,
 (b) the MapML.js file it's implemented in, (c) our implementation
 site, and (d) any note about test coverage on either side.
 
+wmts query links
+text/mapml and application/geo+json query response renderings
+opacity weirdness of layers with hidden extents
+compass control
+fix icons for views
+make popup dismiss button same as remove layer X
