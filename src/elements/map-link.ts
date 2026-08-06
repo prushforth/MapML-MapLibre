@@ -4,6 +4,7 @@ import {
   osmtileGcrsToPcrs,
   osmtilePcrsToGcrs,
   osmtilePcrsToTcrs,
+  osmtileTilematrixToPcrs,
   OSMTILE_TILE_SIZE,
   pcrsBoundsOverlap,
   projectionMaxZoom,
@@ -1135,10 +1136,11 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       console.warn(`<map-link rel="tile" type="text/mapml">: ${result.reason}`);
       return;
     }
-    if (result.kind !== 'maplibre-tile') {
+    if (result.kind !== 'maplibre-tile' && result.kind !== 'wms-tile') {
       console.warn(
         '<map-link rel="tile" type="text/mapml">: tref must resolve to a ' +
-          '{z}/{x}/{y} tile template (OSMTILE tilematrix col/row/zoom). Ignoring.'
+          '{z}/{x}/{y} tile template (WMTS) or a {bbox} corner template ' +
+          '(WMS GetMap). Ignoring.'
       );
       return;
     }
@@ -1150,8 +1152,25 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
 
     const id = `map-link-${++nextLinkId}`;
     const attribution = this.#extractAttribution();
-    const template = this.#resolveAgainstBase(result.url);
     const spec = this.#extentSpec();
+
+    // WMTS tref: template carries `{z}/{x}/{y}` (MapLibre expands them).
+    // WMS-bbox tref: template carries the four `{corner}` tokens which
+    // the `mapmlmetatile://` handler resolves per tile from z/x/y — the
+    // same shape the raster `mapmlwmstile://` path uses. Either way the
+    // fetched document may stack raster `<map-tile>` runs *and*
+    // `<map-feature>`s (recall Spearfish).
+    const wmsCorners =
+      result.kind === 'wms-tile'
+        ? {
+            cornerMap: result.cornerMap,
+            unitsForCorners: this.#wmsTileUnits(result.cornerMap, extent),
+            scheme: this.tms ? ('tms' as const) : ('xyz' as const)
+          }
+        : undefined;
+    const template = this.#resolveAgainstBase(
+      result.kind === 'wms-tile' ? result.templateUrl : result.url
+    );
 
     // Raster runs first so their MapLibre layers land BELOW the feature
     // layers created next — features must overlay the raster (painter
@@ -1162,6 +1181,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       template,
       visible: extent.renders,
       ...(attribution !== undefined ? { attribution } : {}),
+      ...(wmsCorners ?? {}),
       ...spec,
       onTileParsed: (info) => {
         this.#onMapmlTileParsed(info);
@@ -3092,6 +3112,12 @@ function buildClickSnapshot(
   const tcrs = osmtilePcrsToTcrs(pcrsX, pcrsY, zoom);
   const col = Math.floor(tcrs.horizontal / OSMTILE_TILE_SIZE);
   const row = Math.floor(tcrs.vertical / OSMTILE_TILE_SIZE);
+  // PCRS bbox of the tile containing the click. Same corner math the
+  // `mapmlwmstile://` image protocol uses (top-left of (col,row),
+  // bottom-right of (col+1,row+1)), so a tiled query's bbox lines up
+  // exactly with the tile the user clicked.
+  const [tileWest, tileNorth] = osmtileTilematrixToPcrs(col, row, zoom);
+  const [tileEast, tileSouth] = osmtileTilematrixToPcrs(col + 1, row + 1, zoom);
   // `iPx` / `jPx` are the `units="map" axis="i|j"` cursor pixel that
   // WMS GetFeatureInfo unprojects *linearly within the Mercator BBOX*.
   // The raw container pixel (`e.point.x/y`) only maps linearly to that
@@ -3120,6 +3146,12 @@ function buildClickSnapshot(
     tile: {
       i: Math.round(tcrs.horizontal) - col * OSMTILE_TILE_SIZE,
       j: Math.round(tcrs.vertical) - row * OSMTILE_TILE_SIZE
+    },
+    tileBounds: {
+      west: tileWest,
+      south: tileSouth,
+      east: tileEast,
+      north: tileNorth
     }
   };
 }

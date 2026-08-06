@@ -63,7 +63,15 @@ export function ensureMapmlWmsTileProtocol(): void {
       // silently rather than reporting a network error.
       return { data: new ArrayBuffer(0) };
     }
-    const targetUrl = substituteCornerTokens(parsed, entry);
+    const targetUrl = substituteWmsTileCorners(
+      entry.templateUrl,
+      entry.cornerMap,
+      entry.unitsForCorners,
+      entry.scheme,
+      parsed.z,
+      parsed.x,
+      parsed.y
+    );
     const init: RequestInit = { signal: abortController.signal };
     if (params.credentials !== undefined) {
       init.credentials = params.credentials as RequestCredentials;
@@ -95,23 +103,36 @@ function parseWmsTileUrl(
   return { id: decodeURIComponent(encId), z, x, y };
 }
 
-function substituteCornerTokens(
-  parsed: { id: string; z: number; x: number; y: number },
-  entry: WmsTileRegistryEntry
+/**
+ * Compute tile `(z,x,y)`'s bbox corners and substitute them into a
+ * template carrying `{token}` corner placeholders. Shared by the
+ * `mapmlwmstile://` raster handler and the `mapmlmetatile://`
+ * text/mapml handler (a WMS-bbox `rel="tile" type="text/mapml"` link
+ * builds its per-tile document URL the same way a raster tile builds
+ * its image URL).
+ */
+export function substituteWmsTileCorners(
+  templateUrl: string,
+  cornerMap: Record<string, TileCorner>,
+  unitsForCorners: 'pcrs' | 'gcrs',
+  scheme: 'xyz' | 'tms',
+  z: number,
+  x: number,
+  y: number
 ): string {
-  let row = parsed.y;
-  if (entry.scheme === 'tms') {
-    const n = Math.pow(2, parsed.z);
-    row = n - 1 - parsed.y;
+  let row = y;
+  if (scheme === 'tms') {
+    const n = Math.pow(2, z);
+    row = n - 1 - y;
   }
-  const [westPcrs, northPcrs] = osmtileTilematrixToPcrs(parsed.x, row, parsed.z);
-  const [eastPcrs, southPcrs] = osmtileTilematrixToPcrs(parsed.x + 1, row + 1, parsed.z);
+  const [westPcrs, northPcrs] = osmtileTilematrixToPcrs(x, row, z);
+  const [eastPcrs, southPcrs] = osmtileTilematrixToPcrs(x + 1, row + 1, z);
 
   let west: number;
   let east: number;
   let north: number;
   let south: number;
-  if (entry.unitsForCorners === 'gcrs') {
+  if (unitsForCorners === 'gcrs') {
     [west, north] = osmtilePcrsToGcrs(westPcrs, northPcrs);
     [east, south] = osmtilePcrsToGcrs(eastPcrs, southPcrs);
   } else {
@@ -121,8 +142,8 @@ function substituteCornerTokens(
     south = southPcrs;
   }
 
-  let url = entry.templateUrl;
-  for (const [token, corner] of Object.entries(entry.cornerMap)) {
+  let url = templateUrl;
+  for (const [token, corner] of Object.entries(cornerMap)) {
     const value =
       corner === 'west' ? west
       : corner === 'east' ? east

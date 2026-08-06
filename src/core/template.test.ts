@@ -448,7 +448,8 @@ describe('evaluateQueryTemplate', () => {
     pcrs: { easting: 278298.6, northing: 557305.3 },
     tcrs: { x: 2144, y: 1873 },
     tilematrix: { column: 8, row: 7 },
-    tile: { i: 96, j: 81 }
+    tile: { i: 96, j: 81 },
+    tileBounds: { west: 250000, south: 500000, east: 350000, north: 600000 }
   };
 
   const zoomInp: MapInputDef = { name: 'z', type: 'zoom', min: 0, max: 19 };
@@ -527,6 +528,38 @@ describe('evaluateQueryTemplate', () => {
     axis: 'northing',
     units: 'pcrs',
     position: 'top-right'
+  };
+
+  // Per-tile bbox shapes: `units="tilematrix"` + a corner position
+  // resolves to the clicked tile's PCRS bbox edge (GeoServer's
+  // tile-shaped WMS GetFeatureInfo request).
+  const tileBboxWest: MapInputDef = {
+    name: 'txmin',
+    type: 'location',
+    axis: 'easting',
+    units: 'tilematrix',
+    position: 'top-left'
+  };
+  const tileBboxSouth: MapInputDef = {
+    name: 'tymin',
+    type: 'location',
+    axis: 'northing',
+    units: 'tilematrix',
+    position: 'bottom-left'
+  };
+  const tileBboxEast: MapInputDef = {
+    name: 'txmax',
+    type: 'location',
+    axis: 'easting',
+    units: 'tilematrix',
+    position: 'top-right'
+  };
+  const tileBboxNorth: MapInputDef = {
+    name: 'tymax',
+    type: 'location',
+    axis: 'northing',
+    units: 'tilematrix',
+    position: 'top-left'
   };
 
   it('substitutes cursor pixel coords (i/j) for MAP-units location inputs', () => {
@@ -625,6 +658,37 @@ describe('evaluateQueryTemplate', () => {
     if (result.kind === 'query') {
       expect(result.url).toBe(
         'https://q.example/q?bbox=-1000000,-500000,2000000,1500000'
+      );
+    }
+  });
+
+  it('resolves TILEMATRIX bbox corners to the clicked tile\u2019s PCRS bbox (not the viewport)', () => {
+    const result = evaluateQueryTemplate(
+      'https://q.example/q?bbox={txmin},{tymin},{txmax},{tymax}',
+      [tileBboxWest, tileBboxSouth, tileBboxEast, tileBboxNorth],
+      OSMTILE,
+      view,
+      click
+    );
+    expect(result.kind).toBe('query');
+    if (result.kind === 'query') {
+      // click.tileBounds = { west: 250000, south: 500000, east: 350000, north: 600000 }
+      expect(result.url).toBe('https://q.example/q?bbox=250000,500000,350000,600000');
+    }
+  });
+
+  it('mixes tile bbox corners with tile-local i/j (GeoServer tiled GetFeatureInfo shape)', () => {
+    const result = evaluateQueryTemplate(
+      'https://wms.example/q?bbox={txmin},{tymin},{txmax},{tymax}&x={ti}&y={tj}',
+      [tileBboxWest, tileBboxSouth, tileBboxEast, tileBboxNorth, tileI, tileJ],
+      OSMTILE,
+      view,
+      click
+    );
+    expect(result.kind).toBe('query');
+    if (result.kind === 'query') {
+      expect(result.url).toBe(
+        'https://wms.example/q?bbox=250000,500000,350000,600000&x=96&y=81'
       );
     }
   });

@@ -153,6 +153,14 @@ export interface ViewSnapshot {
  *     `<map-input type="location" units="tilematrix" axis="column|row">`.
  *   - `tile` \u2014 cursor pixel *within* its tile (0..tileSize-1).
  *     `<map-input type="location" units="tile" axis="i|j">`.
+ *   - `tileBounds` \u2014 the PCRS bbox of the *tile that contains the
+ *     cursor* (west/south/east/north, meters). What a
+ *     `<map-input type="location" units="tilematrix" axis="…"
+ *     position="…">` resolves to: unlike the `pcrs`/`gcrs` viewport
+ *     corners, these edges are scoped to the single tile under the
+ *     click, mirroring the per-tile bbox `evaluateTileTemplate`
+ *     substitutes for `rel="tile"`. `units="tilematrix"` is the
+ *     signal that the input is per-tile rather than per-viewport.
  */
 export interface ClickSnapshot {
   iPx: number;
@@ -162,6 +170,7 @@ export interface ClickSnapshot {
   tcrs: { x: number; y: number };
   tilematrix: { column: number; row: number };
   tile: { i: number; j: number };
+  tileBounds: { west: number; south: number; east: number; north: number };
 }
 
 const TOKEN_RE = /\{([A-Za-z_][\w-]*)\}/g;
@@ -624,6 +633,16 @@ function queryValueFor(
     if (input.units === 'tile' && (input.axis === 'i' || input.axis === 'j')) {
       return String(input.axis === 'i' ? click.tile.i : click.tile.j);
     }
+    // TILE-bbox corner: a `units="tilematrix"` location input with a
+    // corner `position` resolves to the click's containing tile's PCRS
+    // bbox edge (west/south/east/north) — scoped to that one tile, not
+    // the viewport. `units="tilematrix"` is the signal that the input
+    // is per-tile (mirrors evaluateTileTemplate's tileCornerRole); the
+    // tile's min/max are PCRS meters by MapML.js convention.
+    if (input.units === 'tilematrix' && input.position !== undefined) {
+      const edge = locationEdge(input);
+      if (edge !== null) return String(click.tileBounds[edge]);
+    }
     // Cursor coordinates in a spatial CS: these are cursor-valued only
     // when `position` is absent. When `position` is present the caller
     // is asking for a viewport corner instead, which the image
@@ -662,7 +681,7 @@ function describeUnsupportedQueryInput(input: MapInputDef): string {
   ]
     .filter(Boolean)
     .join(' ');
-  return `<map-input ${attrs}> is not a recognised rel="query" template variable. Supported shapes are the rel="image" set (type="zoom" | type="width" | type="height" | type="location" position="top-left|top-right|bottom-left|bottom-right" axis="easting|northing|longitude|latitude" units="pcrs|gcrs") plus the cursor-relative set (type="location" units="map|tile" axis="i|j", or type="location" without position with units="tilematrix|tcrs|pcrs|gcrs"). Static \`value\` inputs are also passed through.`;
+  return `<map-input ${attrs}> is not a recognised rel="query" template variable. Supported shapes are the rel="image" set (type="zoom" | type="width" | type="height" | type="location" position="top-left|top-right|bottom-left|bottom-right" axis="easting|northing|longitude|latitude" units="pcrs|gcrs") plus the cursor-relative set (type="location" units="map|tile" axis="i|j", or type="location" without position with units="tilematrix|tcrs|pcrs|gcrs") plus the per-tile bbox set (type="location" units="tilematrix" position="top-left|top-right|bottom-left|bottom-right" axis="easting|northing", resolving to the clicked tile's PCRS bbox edge). Static \`value\` inputs are also passed through.`;
 }
 
 

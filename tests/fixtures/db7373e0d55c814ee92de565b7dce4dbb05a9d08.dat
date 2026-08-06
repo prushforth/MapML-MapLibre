@@ -1,0 +1,31 @@
+<mapml- xmlns="http://www.w3.org/1999/xhtml">
+  <map-head>
+    <map-title>GetFeatureInfo Results</map-title>
+    <map-base href="http://localhost:8080/geoserver/mapml/?Language=en"></map-base>
+    <map-meta charset="UTF-8"></map-meta>
+    <map-meta content="text/mapml" http-equiv="Content-Type"></map-meta>
+    <map-meta name="projection"></map-meta>
+    <map-meta name="cs" content="pcrs"></map-meta>
+  </map-head>
+  <map-body>
+    <map-feature id="">
+      <map-properties>
+        <table xmlns="http://www.w3.org/1999/xhtml">
+          <thead>
+            <tr>
+              <th role="columnheader" scope="col">Property name</th>
+              <th role="columnheader" scope="col">Property value</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">GRAY_INDEX</th>
+              <td itemprop="GRAY_INDEX">1179.0</td>
+            </tr>
+          </tbody>
+        </table>
+      </map-properties>
+    </map-feature>
+  </map-body>
+</mapml->
+

@@ -449,7 +449,10 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
       maxzoom,
       bounds,
       visible = true,
-      onTileParsed
+      onTileParsed,
+      cornerMap,
+      unitsForCorners,
+      scheme
     } = options;
     this.#tileSize = tileSize;
     this.#attribution = attribution;
@@ -461,6 +464,9 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
     ensureMapmlMetaTileProtocol();
     mapmlMetaTileRegistry.set(this.id, {
       template,
+      ...(cornerMap ? { cornerMap } : {}),
+      ...(unitsForCorners ? { unitsForCorners } : {}),
+      ...(scheme ? { scheme } : {}),
       ...(onTileParsed ? { onTileParsed } : {})
     });
 

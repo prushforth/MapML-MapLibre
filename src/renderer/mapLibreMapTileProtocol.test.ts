@@ -1,7 +1,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { inflateSync } from 'node:zlib';
 import maplibregl from 'maplibre-gl';
 import {
   MAPML_MAP_TILE_PROTOCOL,
+  TRANSPARENT_TILE_PNG,
   ensureMapmlMapTileProtocol,
   mapTileKey,
   mapmlMapTileRegistry,
@@ -70,6 +72,39 @@ afterEach(() => {
 describe('mapTileKey', () => {
   it('formats as z/x/y', () => {
     expect(mapTileKey(3, 4, 5)).toBe('3/4/5');
+  });
+});
+
+describe('TRANSPARENT_TILE_PNG', () => {
+  // Guards against a non-transparent blank-tile PNG: a previous base64
+  // decoded to a semi-transparent cyan pixel (RGBA 0,255,255,127), which
+  // the raster protocols stretched across every feature-only tile — a
+  // solid cyan wash the browser showed but node unit tests (no
+  // `createImageBitmap`) couldn't. We decode the raw IDAT here instead.
+  it('decodes to a fully transparent 1x1 pixel', () => {
+    const png = Buffer.from(TRANSPARENT_TILE_PNG);
+    let idat: Buffer | null = null;
+    let width = -1;
+    let height = -1;
+    let i = 8; // skip the 8-byte signature
+    while (i < png.length) {
+      const len = png.readUInt32BE(i);
+      const type = png.toString('ascii', i + 4, i + 8);
+      const data = png.subarray(i + 8, i + 8 + len);
+      if (type === 'IHDR') {
+        width = data.readUInt32BE(0);
+        height = data.readUInt32BE(4);
+      } else if (type === 'IDAT') {
+        idat = data;
+      }
+      i += 12 + len;
+    }
+    expect(width).toBe(1);
+    expect(height).toBe(1);
+    expect(idat).not.toBeNull();
+    const raw = inflateSync(idat!);
+    // filter byte (0) + RGBA — every channel, including alpha, must be 0.
+    expect([...raw]).toEqual([0, 0, 0, 0, 0]);
   });
 });
 

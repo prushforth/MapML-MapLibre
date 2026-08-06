@@ -215,8 +215,22 @@ export interface MapmlTileLayerOptions {
   /**
    * Tile URL template carrying `{z}`/`{x}`/`{y}` tokens (already
    * resolved against the link's base). Fetched as `text/mapml`.
+   * When {@link cornerMap} is set, the template instead carries the
+   * four `{corner}` bbox tokens (WMS GetMap-per-tile form).
    */
   template: string;
+  /**
+   * When set, {@link template} is a WMS-bbox document URL whose
+   * `{token}` placeholders resolve to each tile's bbox corners (the
+   * shape GeoServer emits for `rel="tile" type="text/mapml"` when the
+   * layer's tile cache is dropped). Absent → a `{z}`/`{x}`/`{y}` WMTS
+   * template.
+   */
+  cornerMap?: Record<string, TileCorner>;
+  /** CS to compute corner values in when {@link cornerMap} is set. */
+  unitsForCorners?: 'pcrs' | 'gcrs';
+  /** Tile row scheme (`'xyz'` default, `'tms'` inverts the row). */
+  scheme?: 'xyz' | 'tms';
   /**
    * Number of raster run sources to create up front (default 1). Grown
    * on demand via the handle's `setRunCount` when a fetched tile

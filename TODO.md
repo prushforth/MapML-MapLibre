@@ -1008,7 +1008,30 @@ a row here with (a) a user-observable description of the behaviour,
 site, and (d) any note about test coverage on either side.
 
 wmts query links
-templated tile-shaped wms requests
+templated tile-shaped wms requests — *done for images + query*. GeoServer's
+tiled WMS output (`<map-input units="tilematrix" position="…">`) drives both
+the `rel="tile"` GetMap-per-tile image request (via `evaluateTileTemplate` +
+`mapmlwmstile://`) and the `rel="query"` GetFeatureInfo request. For the
+query, `units="tilematrix"` corner inputs resolve to the *clicked tile's*
+PCRS bbox (not the viewport), with tile-local `x={i}`/`y={j}` offsets.
+Sources: `queryValueFor` tile-bbox branch + `ClickSnapshot.tileBounds` in
+[src/core/template.ts](src/core/template.ts), `buildClickSnapshot` in
+[src/elements/map-link.ts](src/elements/map-link.ts). Fixture
+[demo/wms-tile-query.html](demo/wms-tile-query.html); tests
+[tests/wms-tile-query.spec.ts](tests/wms-tile-query.spec.ts) +
+[src/core/template.test.ts](src/core/template.test.ts).
+
+The **WMTS `text/mapml` variant** (`<map-link rel="tile" type="text/mapml">`
++ WMTS `{z}`/`{x}`/`{y}` GetTile, paired with a WMTS GetFeatureInfo
+`rel="query"` whose tokens are tile-local `i`/`j` + tilematrix
+`column`/`row` (no position) + `zoom`) is also covered: the tile bodies
+render via `#applyMapmlTile` + the `mapmlmetatile://` protocol, and the
+query resolves through the existing `evaluateQueryTemplate` cursor shapes
+(tile i/j, tilematrix col/row, zoom) → text/mapml popup. Fixtures
+[demo/link-tile-mapml.html](demo/link-tile-mapml.html) +
+[demo/map-link-rel-tile-mapml.html](demo/map-link-rel-tile-mapml.html);
+tests [tests/link-tile-mapml.spec.ts](tests/link-tile-mapml.spec.ts)
+(incl. the WMTS GetFeatureInfo query case).
 text/mapml and application/geo+json query response renderings
 opacity weirdness of layers with hidden extents
 compass control

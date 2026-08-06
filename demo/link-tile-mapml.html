@@ -51,6 +51,12 @@
             type="text/mapml"
             tref="https://tiles.example.test/wmts?request=GetTile&amp;tilematrixset=OSMTILE&amp;tilematrix={z}&amp;TileRow={y}&amp;service=WMTS&amp;format=text/mapml&amp;style=&amp;TileCol={x}&amp;version=1.0.0&amp;layer=fixture"
           ></map-link>
+          <map-input name="i" type="location" axis="i" units="tile"></map-input>
+          <map-input name="j" type="location" axis="j" units="tile"></map-input>
+          <map-link
+            rel="query"
+            tref="https://query.example.test/wmts?request=GetFeatureInfo&amp;format=image/png&amp;i={i}&amp;j={j}&amp;TileCol={x}&amp;version=1.0.0&amp;layer=fixture&amp;tilematrixset=OSMTILE&amp;tilematrix={z}&amp;TileRow={y}&amp;service=WMTS&amp;infoformat=text/mapml&amp;feature_count=50&amp;style="
+          ></map-link>
         </map-extent>
       </map-layer>
     </mapml-viewer>

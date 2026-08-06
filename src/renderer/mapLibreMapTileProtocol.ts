@@ -56,10 +56,12 @@ export function mapTileKey(z: number, x: number, y: number): string {
  * fringe cells the server didn't return — those must decode cleanly as
  * transparent instead of erroring.
  *
- * NB: this base64 is verified to decode via `createImageBitmap` in a
- * real browser. If you ever swap it, re-verify — an invalid transparent
- * PNG is silent under unit tests (node has no `createImageBitmap`) but
- * hangs rendering in the browser.
+ * NB: this 1×1 PNG must decode to a fully transparent pixel
+ * (RGBA 0,0,0,0). The base64 below is verified — its single pixel is
+ * `[0,0,0,0]`. If you ever swap it, re-verify BOTH that it decodes via
+ * `createImageBitmap` AND that the pixel is transparent: node has no
+ * `createImageBitmap`, so unit tests can't catch a non-transparent (or
+ * invalid) swap, but it paints as a solid tile in the browser.
  *
  * Exported so the sibling `mapmlmetatile://` handler
  * ({@link ./mapLibreMapmlTileProtocol}) can return the same blank cell
@@ -67,7 +69,7 @@ export function mapTileKey(z: number, x: number, y: number): string {
  */
 export const TRANSPARENT_TILE_PNG = Uint8Array.from(
   atob(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+P+/HgAFhAJ/wlseKgAAAABJRU5ErkJggg=='
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII='
   ),
   (ch) => ch.charCodeAt(0)
 );

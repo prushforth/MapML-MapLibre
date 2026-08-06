@@ -414,4 +414,92 @@ test.describe('<map-link rel="tile" type="text/mapml">', () => {
     // The value immediately after the bbox predicate is its opacity.
     expect(expr[bboxIdx + 1]).toBe(0);
   });
+
+  test('sibling rel="query" (WMTS GetFeatureInfo, text/mapml) sends tile-local i/j + tile col/row/zoom and opens a popup', async ({
+    page
+  }) => {
+    await stubTiles(page);
+
+    const queryBody = `<?xml version="1.0" encoding="UTF-8"?>
+<mapml- xmlns="http://www.w3.org/1999/xhtml">
+  <map-head>
+    <map-meta name="projection" content="OSMTILE"></map-meta>
+    <map-meta name="cs" content="pcrs"></map-meta>
+  </map-head>
+  <map-body>
+    <map-feature id="queried-1">
+      <map-featurecaption>Queried stream</map-featurecaption>
+      <map-properties><p>name: Queried stream</p></map-properties>
+      <map-geometry>
+        <map-point><map-coordinates>-11550500 5605000</map-coordinates></map-point>
+      </map-geometry>
+    </map-feature>
+  </map-body>
+</mapml->`;
+
+    const infoRequests: URLSearchParams[] = [];
+    await page.route('**/query.example.test/**', (route: Route) => {
+      infoRequests.push(new URL(route.request().url()).searchParams);
+      route.fulfill({ status: 200, contentType: 'text/mapml', body: queryBody });
+    });
+
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+
+    const box = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as HTMLElement;
+      const r = v.getBoundingClientRect();
+      return { left: r.left, top: r.top, w: r.width, h: r.height };
+    });
+    await page.mouse.click(
+      box.left + Math.round(box.w * 0.5),
+      box.top + Math.round(box.h * 0.5)
+    );
+
+    await expect.poll(() => infoRequests.length).toBeGreaterThan(0);
+    const params = infoRequests[0]!;
+
+    // Tile-local pixel offsets: integers within a 256px tile.
+    const i = Number(params.get('i'));
+    const j = Number(params.get('j'));
+    expect(Number.isInteger(i)).toBe(true);
+    expect(Number.isInteger(j)).toBe(true);
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(i).toBeLessThan(256);
+    expect(j).toBeGreaterThanOrEqual(0);
+    expect(j).toBeLessThan(256);
+
+    // The clicked tile's WMTS col/row/zoom (tilematrix, no position).
+    const col = Number(params.get('TileCol'));
+    const row = Number(params.get('TileRow'));
+    const zoom = Number(params.get('tilematrix'));
+    expect(Number.isInteger(col)).toBe(true);
+    expect(Number.isInteger(row)).toBe(true);
+    expect(col).toBeGreaterThan(0);
+    expect(row).toBeGreaterThan(0);
+    // Zoom matches the viewer's integer zoom (fixture starts at 12).
+    const mapZoom = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer: { map: { getZoom(): number } };
+      };
+      return Math.round(v.renderer.map.getZoom());
+    });
+    expect(zoom).toBe(mapZoom);
+
+    // The returned feature opens a popup.
+    const caption = await page.evaluate(async () => {
+      const v = document.querySelector('mapml-viewer') as HTMLElement & {
+        shadowRoot: ShadowRoot;
+      };
+      for (let n = 0; n < 60; n++) {
+        const h3 = v.shadowRoot.querySelector(
+          '.mapml-feature-content-popup .mapml-popup-content h3'
+        );
+        if (h3) return h3.textContent;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return null;
+    });
+    expect(caption).toContain('Queried stream');
+  });
 });

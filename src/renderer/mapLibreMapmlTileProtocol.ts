@@ -1,5 +1,7 @@
 import maplibregl from 'maplibre-gl';
 import { fetchTileImage, TRANSPARENT_TILE_PNG } from './mapLibreMapTileProtocol';
+import { substituteWmsTileCorners } from './mapLibreWmsProtocol';
+import type { TileCorner } from '../core/template';
 
 /**
  * Shared plumbing for `<map-link rel="tile" type="text/mapml">` — the
@@ -69,10 +71,24 @@ export type MetaTileParsedCallback = (
 /** Per-handle configuration, keyed by the handle's id. */
 export interface MetaTileConfig {
   /**
-   * Tile URL template carrying `{z}`/`{x}`/`{y}` tokens (already
-   * resolved against the link's base). Fetched as `text/mapml`.
+   * Tile URL template (already resolved against the link's base),
+   * fetched as `text/mapml`. Carries either `{z}`/`{x}`/`{y}` tokens
+   * (WMTS GetTile form) or, when {@link cornerMap} is set, the four
+   * `{corner}` bbox tokens (WMS GetMap form — see {@link cornerMap}).
    */
   template: string;
+  /**
+   * When present, {@link template} is a WMS-bbox document URL whose
+   * `{token}` placeholders are per-tile bbox corners (the same shape
+   * the `mapmlwmstile://` raster handler resolves). The parse resolves
+   * them from the requested `z/x/y` before fetching. Absent → the
+   * template is a `{z}`/`{x}`/`{y}` WMTS URL.
+   */
+  cornerMap?: Record<string, TileCorner>;
+  /** CS to compute corner values in when {@link cornerMap} is set. */
+  unitsForCorners?: 'pcrs' | 'gcrs';
+  /** Tile row scheme for corner resolution. Defaults to `'xyz'`. */
+  scheme?: 'xyz' | 'tms';
   /** Fired once per unique tile after parse (feature harvest + run growth). */
   onTileParsed?: MetaTileParsedCallback;
 }
@@ -151,13 +167,23 @@ async function parseMetaTile(
   x: number,
   y: number
 ): Promise<ParsedMetaTile> {
-  const url = config.template
-    .split('{z}')
-    .join(String(z))
-    .split('{x}')
-    .join(String(x))
-    .split('{y}')
-    .join(String(y));
+  const url = config.cornerMap
+    ? substituteWmsTileCorners(
+        config.template,
+        config.cornerMap,
+        config.unitsForCorners ?? 'pcrs',
+        config.scheme ?? 'xyz',
+        z,
+        x,
+        y
+      )
+    : config.template
+        .split('{z}')
+        .join(String(z))
+        .split('{x}')
+        .join(String(x))
+        .split('{y}')
+        .join(String(y));
 
   let text: string;
   try {
