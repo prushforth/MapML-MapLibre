@@ -894,6 +894,77 @@ ${debugOverlayCss}`;
   }
 
   /**
+   * One-shot geolocation. Ports MapML.js's `mapEl.locate(options)` in
+   * `src/mapml-viewer.js`, which delegates to Leaflet's `map.locate`.
+   *
+   * MapLibre GL JS has no `map.locate` equivalent, so we call the
+   * browser's `navigator.geolocation.getCurrentPosition` directly and
+   * translate the result into the same DOM events MapML.js emits:
+   *
+   *   - `maplocationfound` — `detail: { latlng: { lat, lng }, accuracy }`
+   *   - `locationerror`    — `detail: { error }`
+   *
+   * Options mirror the subset of Leaflet's locate-options MapML.js
+   * honours:
+   *   - `setView` (default `true`) — recentre the map on the fix.
+   *   - `zoomTo` — MapML.js's alias for `setView`; wins when both are
+   *     given (upstream deletes `setView` and rewrites it from `zoomTo`).
+   *   - `maxZoom` (default `16`) — zoom level applied when recentring.
+   *   - `enableHighAccuracy` / `timeout` / `maximumAge` — forwarded to
+   *     `getCurrentPosition`.
+   *
+   * Unlike MapML.js we don't stop an in-progress geolocate-control watch
+   * first: the one-shot fix recentres on the same coordinates the watch
+   * would, so there's nothing to fight.
+   */
+  locate(options?: {
+    setView?: boolean;
+    zoomTo?: boolean;
+    maxZoom?: number;
+    enableHighAccuracy?: boolean;
+    timeout?: number;
+    maximumAge?: number;
+  }): void {
+    const geo = navigator.geolocation;
+    if (!geo) {
+      this.dispatchEvent(
+        new CustomEvent('locationerror', {
+          detail: { error: 'Geolocation API is not available.' }
+        })
+      );
+      return;
+    }
+    const setView = options?.zoomTo ?? options?.setView ?? true;
+    const maxZoom = options?.maxZoom ?? 16;
+    geo.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude, accuracy } = pos.coords;
+        if (setView) {
+          this.#renderer.map?.jumpTo({
+            center: [longitude, latitude],
+            zoom: maxZoom
+          });
+        }
+        this.dispatchEvent(
+          new CustomEvent('maplocationfound', {
+            detail: { latlng: { lat: latitude, lng: longitude }, accuracy }
+          })
+        );
+      },
+      (err) => {
+        this.dispatchEvent(
+          new CustomEvent('locationerror', { detail: { error: err.message } })
+        );
+      },
+      {
+        enableHighAccuracy: options?.enableHighAccuracy ?? false,
+        timeout: options?.timeout,
+        maximumAge: options?.maximumAge
+      } as PositionOptions
+    );
+  }
+
+  /**
    * Open a new window / tab containing the viewer's captured markup
    * for the "View Source" affordance.
    *
