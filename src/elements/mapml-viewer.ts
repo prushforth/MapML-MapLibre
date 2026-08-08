@@ -27,6 +27,8 @@ import { ReloadButton } from '../controls/ReloadButton';
 import { reloadButtonCss } from '../controls/reloadButton.css';
 import { ViewControl } from '../controls/ViewControl';
 import { viewControlCss } from '../controls/viewControl.css';
+import { StaticControl } from '../controls/StaticControl';
+import { staticControlCss } from '../controls/staticControl.css';
 import { ContextMenu } from '../controls/ContextMenu';
 import { contextMenuCss } from '../controls/contextMenu.css';
 import { iconOverridesCss } from '../controls/iconOverrides.css';
@@ -338,6 +340,7 @@ export class MapmlViewer extends HTMLElement {
 ${layerControlCss}
 ${reloadButtonCss}
 ${viewControlCss}
+${staticControlCss}
 ${contextMenuCss}
 ${iconOverridesCss}
 ${crosshairCss}
@@ -2190,6 +2193,13 @@ ${debugOverlayCss}`;
       this.#controls.viewControl = new ViewControl(this);
       this.#renderer.addControl(this.#controls.viewControl, 'top-right');
     }
+    // top-right (below the view toggle): static toggle. Opt-in via
+    // `controlslist="static"` (default-off). Installed after the
+    // ViewControl so MapLibre stacks it beneath.
+    if (!this.#controls.staticControl && has('static')) {
+      this.#controls.staticControl = new StaticControl(this);
+      this.#renderer.addControl(this.#controls.staticControl, 'top-right');
+    }
 
     // bottom-left: scale
     if (!this.#controls.scale && !has('noscale')) {
@@ -2600,6 +2610,9 @@ ${debugOverlayCss}`;
     zoomButtons?.forEach((btn) => {
       btn.disabled = isStatic;
     });
+    // Let the StaticControl button (and any author listeners) sync their
+    // pressed state to the new attribute value.
+    this.dispatchEvent(new CustomEvent('mapml:staticchanged'));
   }
 }
 
@@ -2609,6 +2622,7 @@ interface ControlsBag {
   fullscreen?: maplibregl.FullscreenControl;
   layerControl?: LayerControl;
   viewControl?: ViewControl;
+  staticControl?: StaticControl;
   scale?: MapmlScaleControl;
   geolocate?: MapmlGeolocateControl;
   layerContextMenu?: LayerContextMenu;

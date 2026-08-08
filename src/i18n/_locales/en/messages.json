@@ -100,6 +100,9 @@
   "viewPerspective": {
     "message": "Perspective"
   },
+  "btnStatic": {
+    "message": "Toggle static map"
+  },
   "btnAttribution": {
     "message": "Map data attribution"
   },

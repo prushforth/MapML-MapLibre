@@ -92,6 +92,10 @@ export interface Locale {
   viewGlobe: string;
   /** Display name of the `perspective` (tilted) view. */
   viewPerspective: string;
+  // Static control — toggles the `<mapml-viewer static>` attribute.
+  // Opt-in via `controlslist="static"`.
+  /** `title` / `aria-label` for the static-toggle button. */
+  btnStatic: string;
   // Layer/extent right-click submenus
   lmZoomToLayer: string;
   lmCopyLayer: string;
@@ -241,6 +245,7 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'viewMap',
   'viewGlobe',
   'viewPerspective',
+  'btnStatic',
   'lmZoomToLayer',
   'lmCopyLayer',
   'lmZoomToExtent',
