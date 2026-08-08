@@ -31,6 +31,27 @@ deferred, or out of scope) see [tests-migration.md](tests-migration.md).
 > (contentRoot walking, `shadowCrossingClosest*`, `#getBaseUrl` /
 > `#resolveAgainstBase`, remote-layer smoke test, Rm.15 deferrals).
 
+## Remaining feature work  *(authoritative, 2026-08)*
+
+Most former DEFER items have shipped (see the
+[Status correction](tests-migration.md#status-correction-2026-08) in
+tests-migration.md). The genuinely-remaining feature work is:
+
+1. **Feature-index a11y overlay** — expose it as a
+   MapML-MapLibre control (bullhorn icon) in the `top-right` well,
+   *after* the {@link ViewControl}, gated by a new `featureindex`
+   `controlslist` token. This is distinct from the already-shipped
+   [FeatureFocusIndex](src/renderer/FeatureFocusIndex.ts) (arrow-key
+   focus proxies); the overlay is the visible/AT results list.
+2. **`static` control** — a toolbar button toggling the existing
+   `static` attribute (`#toggleStatic` already implemented), gated by a
+   new `static` `controlslist` token, rendered `top-right` *below* the
+   ViewControl.
+3. **Step layers** — `featureStep` / `imageStep` / `tileStep`
+   (multi-zoom-level scaling).
+4. **Touch-device layer-control expand** — *unverified*; not yet tested
+   on a real touch device.
+
 ## ReloadButton / navigation history  *(done; gaps below)*
 
 [src/controls/ReloadButton.ts](src/controls/ReloadButton.ts) is wired to
