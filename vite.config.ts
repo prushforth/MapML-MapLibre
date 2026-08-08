@@ -12,12 +12,15 @@ export default defineConfig(({ command }) => ({
             formats: ['es'],
             fileName: 'mapml-maplibre'
           },
-          rollupOptions: {
-            external: ['maplibre-gl', 'pmtiles', 'proj4']
-          },
           sourcemap: true
         }
       : undefined,
+  // MapLibre's background worker ships as a sibling ESM chunk referenced
+  // via `?worker&url`; keep the emitted worker ESM so its internal
+  // imports resolve.
+  worker: {
+    format: 'es'
+  },
   server: {
     open: '/demo/'
   }

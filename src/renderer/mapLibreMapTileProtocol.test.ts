@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { inflateSync } from 'node:zlib';
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import {
   MAPML_MAP_TILE_PROTOCOL,
   TRANSPARENT_TILE_PNG,
@@ -10,12 +10,21 @@ import {
   prefetchMapTiles
 } from './mapLibreMapTileProtocol';
 
-// The protocol handler is registered globally via
-// `maplibregl.addProtocol`. To exercise it in isolation we spy on
-// `addProtocol`, force the (idempotent) registration, and capture the
-// handler MapLibre would have invoked. Vitest isolates each test file's
-// module graph, so the registration flag starts fresh here and our spy
-// reliably captures the handler.
+// `addProtocol` is a sealed ESM namespace export in maplibre-gl v6, so it
+// can't be spied on. Mock the module with a capturing `addProtocol`
+// (spreading the real exports) to grab the handler that
+// `ensureMapmlMapTileProtocol()` registers. Vitest isolates each test
+// file's module graph, so the registration flag starts fresh here.
+const captured = vi.hoisted(() => ({ handler: undefined as unknown }));
+vi.mock('maplibre-gl', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('maplibre-gl')>();
+  return {
+    ...actual,
+    addProtocol: (_scheme: string, cb: unknown) => {
+      captured.handler = cb;
+    }
+  };
+});
 
 type ProtocolHandler = Parameters<typeof maplibregl.addProtocol>[1];
 
@@ -51,13 +60,8 @@ function isTransparentFallback(data: ArrayBuffer): boolean {
 }
 
 beforeAll(() => {
-  const spy = vi
-    .spyOn(maplibregl, 'addProtocol')
-    .mockImplementation((_scheme, cb) => {
-      handler = cb as ProtocolHandler;
-    });
   ensureMapmlMapTileProtocol();
-  spy.mockRestore();
+  handler = captured.handler as ProtocolHandler;
 });
 
 beforeEach(() => {

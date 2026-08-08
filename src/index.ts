@@ -1,3 +1,5 @@
+import { setWorkerUrl } from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { MapmlViewer } from './elements/mapml-viewer';
 import { MapLayer } from './elements/map-layer';
 import { MapExtent } from './elements/map-extent';
@@ -102,6 +104,12 @@ import { mapml2geojson as _mapml2geojson } from './core/mapml2geojson';
 M.geojson2mapml = _geojson2mapml;
 M.mapml2geojson = _mapml2geojson;
 export { M };
+
+// Point MapLibre at its background worker before any `<mapml-viewer>`
+// constructs a map. The worker ships as a sibling ESM chunk emitted by
+// the bundler (`?worker&url`); consumers load only this library and
+// never wire the worker themselves.
+setWorkerUrl(maplibreWorkerUrl);
 
 if (typeof customElements !== 'undefined') {
   const define = (name: string, ctor: CustomElementConstructor): void => {

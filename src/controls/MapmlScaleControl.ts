@@ -1,4 +1,5 @@
-import maplibregl, { type Map as MapLibreMap } from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 
 /**
  * `MapmlScaleControl` — MapLibre `ScaleControl` with the MapML.js

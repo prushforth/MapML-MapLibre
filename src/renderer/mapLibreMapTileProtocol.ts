@@ -1,4 +1,4 @@
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 
 /**
  * Shared plumbing for `<map-tile>` rendering. A contiguous run of
@@ -194,6 +194,96 @@ export async function fetchTileImage(
     return null;
   }
   return data;
+}
+
+/**
+ * Cap on concurrent {@link decodeTileImage} decodes. MapLibre v6 hands
+ * every custom-protocol raster tile to its own internal
+ * `createImageBitmap` (`arrayBufferToImageBitmap`) with no ceiling and no
+ * retry, so a burst of tiles becomes a synchronized wall of decodes that
+ * intermittently chokes headless Chromium ("source image could not be
+ * decoded"); the failure escapes unhandled and wedges the tile so the map
+ * never reaches `idle`. Decoding here — behind a small semaphore, handing
+ * MapLibre a ready `ImageBitmap` — both skips that fragile internal path
+ * and keeps the number of in-flight decodes bounded.
+ */
+const MAX_CONCURRENT_TILE_DECODES = 3;
+let activeTileDecodes = 0;
+const tileDecodeQueue: Array<() => void> = [];
+
+function acquireTileDecodeSlot(): Promise<void> {
+  if (activeTileDecodes < MAX_CONCURRENT_TILE_DECODES) {
+    activeTileDecodes++;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => tileDecodeQueue.push(resolve));
+}
+
+function releaseTileDecodeSlot(): void {
+  const next = tileDecodeQueue.shift();
+  // Hand the slot straight to the next waiter (count unchanged), or free it.
+  if (next) next();
+  else activeTileDecodes--;
+}
+
+/**
+ * Decode raster tile bytes into an `ImageBitmap` so MapLibre uploads the
+ * tile directly instead of running its own un-retried, unbounded decode.
+ * See {@link MAX_CONCURRENT_TILE_DECODES}.
+ *
+ * `createImageBitmap` is unavailable under Vitest's `node` environment,
+ * where we return the raw bytes (MapLibre accepts either an `ImageBitmap`
+ * or an `ArrayBuffer`, and the browser-only decode is moot in unit tests).
+ */
+export async function decodeTileImage(
+  bytes: ArrayBuffer
+): Promise<ImageBitmap | ArrayBuffer> {
+  if (typeof createImageBitmap !== 'function') return bytes;
+  await acquireTileDecodeSlot();
+  try {
+    const image = await decodeWithRetry(
+      new Blob([new Uint8Array(bytes)], { type: 'image/png' })
+    );
+    if (image !== null) return image;
+    // Every attempt lost the headless decode race. Never hand MapLibre the
+    // raw bytes — its own decode is un-retried and would wedge the tile the
+    // same way, so the map would never reach `idle`. A decoded blank cell
+    // keeps the pipeline moving (worst case: one transparent tile).
+    const blank = await decodeWithRetry(
+      new Blob([new Uint8Array(TRANSPARENT_TILE_PNG)], { type: 'image/png' })
+    );
+    return blank ?? bytes;
+  } finally {
+    releaseTileDecodeSlot();
+  }
+}
+
+/**
+ * Try `createImageBitmap` back-to-back on the same blob (no scheduler
+ * yields — yielding only lets more concurrent decodes pile up). Returns
+ * the decoded image, or `null` if every attempt lost the decode race.
+ */
+async function decodeWithRetry(blob: Blob): Promise<ImageBitmap | null> {
+  for (let attempt = 0; attempt <= TILE_DECODE_RETRIES; attempt++) {
+    try {
+      return await createImageBitmap(blob);
+    } catch {
+      // Transient headless decode race — retry immediately on the same blob.
+    }
+  }
+  return null;
+}
+
+/** Back-to-back {@link decodeWithRetry} attempts before giving up on bytes. */
+const TILE_DECODE_RETRIES = 3;
+
+/**
+ * A freshly decoded transparent-tile image for a blank cell. Decoded per
+ * call (never shared) so MapLibre can safely close the `ImageBitmap` after
+ * uploading it to a GPU texture. See {@link decodeTileImage}.
+ */
+export function decodeBlankTile(): Promise<ImageBitmap | ArrayBuffer> {
+  return decodeTileImage(TRANSPARENT_TILE_PNG.slice().buffer);
 }
 
 /**

@@ -1,4 +1,4 @@
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import { osmtilePcrsToGcrs, osmtileTilematrixToPcrs } from '../core/crs';
 import type { TileCorner } from '../core/template';
 

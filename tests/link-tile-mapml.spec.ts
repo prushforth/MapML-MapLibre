@@ -19,9 +19,14 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 
 const FIXTURE = '/demo/link-tile-mapml.html';
 
-// A 1x1 transparent PNG for the raster `<map-tile src>`.
-const PNG_1x1 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+// A full 256x256 opaque PNG for the raster `<map-tile src>`. A real
+// tile size (not a degenerate 1x1) so `createImageBitmap` decodes it
+// reliably in headless Chromium — MapLibre v6's raster pipeline routes
+// custom-protocol bytes through its own un-retried `createImageBitmap`,
+// and a 1x1 stub intermittently loses that decode race and wedges the
+// tile so the map never reaches `idle`.
+const PNG_TILE =
+  'iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAACX0lEQVR42u3UMQEAAAjDsPn3OC1gAAfkiIEeTdsBfooIYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAGIAIYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAGIAIYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAGIAQYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAGABgAIABAAYAGABgAIABAAYAGABgAIABAAYAGABgAIABAAYAGABgAIABAAYAGABgAIABAAYAGABgAIABAAYAGABgAIABAAYAGABgAIABAAYAGAAYAGAAgAEABgAYAGAAgAEABgAYAGAAgAEABgAYAGAAgAEABgAYAGAAgAEABgAYAGAAgAEABgAYAGAAgAEABgAYAGAAgAEABgAYAGAAgAEABgAYABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAYACAAQAGABgAcFky2jXLTHD6TgAAAABJRU5ErkJggg==';
 
 // PCRS (Web Mercator metres) coordinates near the Spearfish view
 // centre (lon -103.755913, lat 44.439932). Returned verbatim in the
@@ -103,7 +108,7 @@ async function stubTiles(page: Page): Promise<void> {
     route.fulfill({
       status: 200,
       contentType: 'image/png',
-      body: Buffer.from(PNG_1x1, 'base64')
+      body: Buffer.from(PNG_TILE, 'base64')
     });
   });
 }

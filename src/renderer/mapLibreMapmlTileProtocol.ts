@@ -1,5 +1,9 @@
-import maplibregl from 'maplibre-gl';
-import { fetchTileImage, TRANSPARENT_TILE_PNG } from './mapLibreMapTileProtocol';
+import * as maplibregl from 'maplibre-gl';
+import {
+  decodeBlankTile,
+  decodeTileImage,
+  fetchTileImage
+} from './mapLibreMapTileProtocol';
 import { substituteWmsTileCorners } from './mapLibreWmsProtocol';
 import type { TileCorner } from '../core/template';
 
@@ -330,7 +334,7 @@ export function ensureMapmlMetaTileProtocol(): void {
     }
     const config = mapmlMetaTileRegistry.get(parsed.id);
     if (config === undefined) {
-      return { data: TRANSPARENT_TILE_PNG.slice().buffer };
+      return { data: await decodeBlankTile() };
     }
 
     const { pending } = ensureMetaTileParse(
@@ -346,7 +350,7 @@ export function ensureMapmlMetaTileProtocol(): void {
     if (src === undefined) {
       // No raster for this run index at this cell (feature-only tile,
       // or a run source above the document's run count). Blank cell.
-      return { data: TRANSPARENT_TILE_PNG.slice().buffer };
+      return { data: await decodeBlankTile() };
     }
     const init: RequestInit = { signal: abortController.signal };
     if (params.credentials !== undefined) {
@@ -354,8 +358,8 @@ export function ensureMapmlMetaTileProtocol(): void {
     }
     const data = await fetchTileImage(src, init);
     return data !== null
-      ? { data }
-      : { data: TRANSPARENT_TILE_PNG.slice().buffer };
+      ? { data: await decodeTileImage(data) }
+      : { data: await decodeBlankTile() };
   });
 }
 

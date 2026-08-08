@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import {
   ensureMapmlMetaTileProtocol,
   harvestMetaTile,
@@ -8,11 +8,21 @@ import {
   type MetaTileParsedCallback
 } from './mapLibreMapmlTileProtocol';
 
-// Register the protocol handler once, mirroring the sibling
-// `mapLibreMapTileProtocol.test.ts` setup: spy on `addProtocol`,
-// force the (idempotent) registration, and capture the handler so we
-// can invoke it directly. Vitest isolates each test file's module
-// graph, so the registration flag starts fresh here.
+// `addProtocol` is a sealed ESM namespace export in maplibre-gl v6, so it
+// can't be spied on. Mock the module with a capturing `addProtocol`
+// (spreading the real exports) to grab the handler that
+// `ensureMapmlMetaTileProtocol()` registers. Vitest isolates each test
+// file's module graph, so the registration flag starts fresh here.
+const captured = vi.hoisted(() => ({ handler: undefined as unknown }));
+vi.mock('maplibre-gl', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('maplibre-gl')>();
+  return {
+    ...actual,
+    addProtocol: (_scheme: string, cb: unknown) => {
+      captured.handler = cb;
+    }
+  };
+});
 
 type ProtocolHandler = Parameters<typeof maplibregl.addProtocol>[1];
 
@@ -68,13 +78,8 @@ function stubDomParser(runSrc = 'https://img.example.test/tile.png'): void {
 }
 
 beforeAll(() => {
-  const spy = vi
-    .spyOn(maplibregl, 'addProtocol')
-    .mockImplementation((_scheme, cb) => {
-      handler = cb as ProtocolHandler;
-    });
   ensureMapmlMetaTileProtocol();
-  spy.mockRestore();
+  handler = captured.handler as ProtocolHandler;
 });
 
 beforeEach(() => {

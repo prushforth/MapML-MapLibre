@@ -1,4 +1,5 @@
-import maplibregl, { type Map as MapLibreMap, type IControl, type ControlPosition } from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
+import type { Map as MapLibreMap, IControl, ControlPosition } from 'maplibre-gl';
 
 import type {
   FeatureCollectionLayerOptions,
