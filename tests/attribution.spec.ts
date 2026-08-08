@@ -27,7 +27,7 @@ async function openAttribution(page: Page): Promise<void> {
 
 test.describe('sacred attribution', () => {
   test('installed when the viewer has NO `controls` attribute', async ({ page }) => {
-    await page.goto('/demo/no-controls.html');
+    await page.goto('/demo/no-controls.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
 
@@ -45,7 +45,7 @@ test.describe('sacred attribution', () => {
   });
 
   test('carries the Maps for HTML Community Group prefix', async ({ page }) => {
-    await page.goto('/demo/no-controls.html');
+    await page.goto('/demo/no-controls.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
 
@@ -80,7 +80,7 @@ test.describe('sacred attribution', () => {
     // no-controls.html declares a `<map-link rel="license">` on its OSM
     // layer, so the popover has (a) our prefix and (b) an OSM license
     // link. The prefix must come first.
-    await page.goto('/demo/no-controls.html');
+    await page.goto('/demo/no-controls.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
     await openAttribution(page);
@@ -96,7 +96,7 @@ test.describe('sacred attribution', () => {
   });
 
   test('layer attributions render in DOM order after the prefix', async ({ page }) => {
-    await page.goto('/demo/attribution-order.html');
+    await page.goto('/demo/attribution-order.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
     await openAttribution(page);
@@ -115,7 +115,7 @@ test.describe('sacred attribution', () => {
   });
 
   test('survives removing the `controls` attribute at runtime', async ({ page }) => {
-    await page.goto('/demo/controls-list.html');
+    await page.goto('/demo/controls-list.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
 
@@ -135,7 +135,7 @@ test.describe('sacred attribution', () => {
   });
 
   test('is not affected by any controlslist token', async ({ page }) => {
-    await page.goto('/demo/controls-list.html');
+    await page.goto('/demo/controls-list.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
 
