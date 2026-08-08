@@ -96,11 +96,15 @@ export class ViewControl implements IControl {
   }
 }
 
-/** Placeholder unicode glyph per view (override via CSS `background-image`). */
+/**
+ * Text glyph per view. Every view now renders a real icon via the CSS
+ * `background-image` on its `.mapml-view-icon-*` class, so the text is blank
+ * (authors can still override the background-image).
+ */
 const VIEW_GLYPH: Record<MapmlView, string> = {
-  map: '\u{1F5FA}', // 🗺
-  globe: '\u{1F310}', // 🌐
-  perspective: '\u{26F0}' // ⛰
+  map: '',
+  globe: '',
+  perspective: ''
 };
 
 /** Localized display name per view. */
