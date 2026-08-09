@@ -96,6 +96,17 @@ export interface Locale {
   // Opt-in via `controlslist="static"`.
   /** `title` / `aria-label` for the static-toggle button. */
   btnStatic: string;
+  // Feature-index overlay control — the numbered a11y list of features
+  // overlapping the map-centre reticle. Opt-in via
+  // `controlslist="featureindex"`.
+  /** `title` / `aria-label` for the feature-index toggle button. */
+  btnFeatureIndex: string;
+  /** Overlay message when no feature overlaps the reticle. */
+  fIndexNoFeatures: string;
+  /** Overlay key `9` label — page to the next set of results. */
+  fIndexMoreResults: string;
+  /** Overlay key `8` label — page to the previous set of results. */
+  fIndexPreviousResults: string;
   // Layer/extent right-click submenus
   lmZoomToLayer: string;
   lmCopyLayer: string;
@@ -246,6 +257,10 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'viewGlobe',
   'viewPerspective',
   'btnStatic',
+  'btnFeatureIndex',
+  'fIndexNoFeatures',
+  'fIndexMoreResults',
+  'fIndexPreviousResults',
   'lmZoomToLayer',
   'lmCopyLayer',
   'lmZoomToExtent',

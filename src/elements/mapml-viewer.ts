@@ -29,6 +29,8 @@ import { ViewControl } from '../controls/ViewControl';
 import { viewControlCss } from '../controls/viewControl.css';
 import { StaticControl } from '../controls/StaticControl';
 import { staticControlCss } from '../controls/staticControl.css';
+import { FeatureIndexControl } from '../controls/FeatureIndexControl';
+import { featureIndexControlCss } from '../controls/featureIndexControl.css';
 import { ContextMenu } from '../controls/ContextMenu';
 import { contextMenuCss } from '../controls/contextMenu.css';
 import { iconOverridesCss } from '../controls/iconOverrides.css';
@@ -341,6 +343,7 @@ ${layerControlCss}
 ${reloadButtonCss}
 ${viewControlCss}
 ${staticControlCss}
+${featureIndexControlCss}
 ${contextMenuCss}
 ${iconOverridesCss}
 ${crosshairCss}
@@ -2200,6 +2203,13 @@ ${debugOverlayCss}`;
       this.#controls.staticControl = new StaticControl(this);
       this.#renderer.addControl(this.#controls.staticControl, 'top-right');
     }
+    // top-right (below the static toggle): feature-index overlay toggle.
+    // Opt-in via `controlslist="featureindex"` (default-off). Installed
+    // after the StaticControl so MapLibre stacks it beneath.
+    if (!this.#controls.featureIndexControl && has('featureindex')) {
+      this.#controls.featureIndexControl = new FeatureIndexControl(this);
+      this.#renderer.addControl(this.#controls.featureIndexControl, 'top-right');
+    }
 
     // bottom-left: scale
     if (!this.#controls.scale && !has('noscale')) {
@@ -2623,6 +2633,7 @@ interface ControlsBag {
   layerControl?: LayerControl;
   viewControl?: ViewControl;
   staticControl?: StaticControl;
+  featureIndexControl?: FeatureIndexControl;
   scale?: MapmlScaleControl;
   geolocate?: MapmlGeolocateControl;
   layerContextMenu?: LayerContextMenu;

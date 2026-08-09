@@ -103,6 +103,9 @@
   "btnStatic": {
     "message": "Toggle static map"
   },
+  "btnFeatureIndex": {
+    "message": "Feature index"
+  },
   "btnAttribution": {
     "message": "Map data attribution"
   },
@@ -234,5 +237,11 @@
   },
   "fIndexNoFeatures": {
     "message": "No features found"
+  },
+  "fIndexMoreResults": {
+    "message": "More results"
+  },
+  "fIndexPreviousResults": {
+    "message": "Previous results"
   }
 }
