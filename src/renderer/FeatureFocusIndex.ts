@@ -1,5 +1,9 @@
 import type { Map as MapLibreMap, LngLat } from 'maplibre-gl';
 import type { Locale } from '../i18n/locale';
+import type {
+  FeatureIndexEntry,
+  FeatureIndexHost
+} from './FeatureIndexOverlay';
 
 /**
  * Descriptor for a single `<map-feature>` that participates in the
@@ -170,10 +174,17 @@ export type FocusCaptionHandler = (
  *     renderer's popup close handler to send focus back to a specific
  *     feature (regardless of intervening arrow-key nav).
  */
-export class FeatureFocusIndex {
+export class FeatureFocusIndex implements FeatureIndexHost {
   #map: MapLibreMap;
   #locale: Locale;
   #openPopup: OpenFeaturePopupHandler;
+  /**
+   * Renderer-supplied callback that dismisses any open feature-content
+   * popup. Invoked when the index activates a feature that has no popup,
+   * so a popup left open by a previously-activated feature can't linger
+   * over a different, popup-less one.
+   */
+  #closePopup: () => void;
   /**
    * Renderer-supplied callback for `<map-a>`-wrapped feature
    * activation via Enter / Space. Fires only when the focused item's
@@ -219,18 +230,23 @@ export class FeatureFocusIndex {
   /** Debounces refresh across coalesced move/zoom/data events. */
   #refreshScheduled = false;
 
+  /** Listeners notified after each {@link #refresh} (the feature-index overlay). */
+  #entriesChangedListeners = new Set<() => void>();
+
   constructor(
     map: MapLibreMap,
     locale: Locale,
     openPopup: OpenFeaturePopupHandler,
     onFocusCaption: FocusCaptionHandler = () => {},
-    onActivateLink: ActivateFeatureLinkHandler = () => {}
+    onActivateLink: ActivateFeatureLinkHandler = () => {},
+    closePopup: () => void = () => {}
   ) {
     this.#map = map;
     this.#locale = locale;
     this.#openPopup = openPopup;
     this.#onFocusCaption = onFocusCaption;
     this.#onActivateLink = onActivateLink;
+    this.#closePopup = closePopup;
 
     // Anchor the proxy container between the canvas and the control
     // container so the natural tab order is canvas → proxies →
@@ -348,6 +364,61 @@ export class FeatureFocusIndex {
     return this.#entries.get(key)?.item;
   }
 
+  /**
+   * {@link FeatureIndexHost} implementation for the feature-index overlay.
+   * Returns the current inbound features (centroid in viewport, within
+   * their zoom range) nearest-to-centre first — {@link #sorted} already
+   * holds exactly that set — each with its GCRS bbox and an `activate`
+   * that opens the feature's popup when it has `<map-properties>`, else
+   * moves keyboard focus to it. Mirrors MapML.js's
+   * `FeatureIndexOverlay._onKeyDown` number-key branch
+   * (`layer._popup ? openPopup() : group.focus()`).
+   */
+  getInboundEntries(): readonly FeatureIndexEntry[] {
+    return this.#sorted.map((entry) => {
+      const item = entry.item;
+      return {
+        label: item.caption !== '' ? item.caption : this.#locale.dfFeatureCaption,
+        bboxWest: item.bboxWest,
+        bboxSouth: item.bboxSouth,
+        bboxEast: item.bboxEast,
+        bboxNorth: item.bboxNorth,
+        activate: () => {
+          if (item.hasPopup) {
+            this.#openPopup(
+              item,
+              entry.proxy,
+              this.#map.unproject(
+                this.#map.project([item.centerLng, item.centerLat])
+              )
+            );
+          } else {
+            // No popup: dismiss any popup a previously-activated feature
+            // left open, then move keyboard focus to this feature so a
+            // stale popup can't linger over a popup-less one.
+            this.#closePopup();
+            const idx = this.#sorted.indexOf(entry);
+            if (idx >= 0) this.#setCurrent(idx);
+            entry.proxy.focus();
+          }
+        }
+      };
+    });
+  }
+
+  /**
+   * {@link FeatureIndexHost} subscription. The overlay registers here to be
+   * told when {@link #sorted} changes (after every {@link #refresh}), since
+   * the refresh runs asynchronously — a `moveend` read would be stale — and
+   * feature loads (`setFeatureFocusItems`) fire no map event at all.
+   */
+  onEntriesChanged(listener: () => void): () => void {
+    this.#entriesChangedListeners.add(listener);
+    return () => {
+      this.#entriesChangedListeners.delete(listener);
+    };
+  }
+
   destroy(): void {
     this.#map.off('moveend', this.#scheduleRefresh);
     this.#map.off('styledata', this.#scheduleRefresh);
@@ -360,6 +431,7 @@ export class FeatureFocusIndex {
     this.#bySource.clear();
     this.#sorted = [];
     this.#currentIndex = 0;
+    this.#entriesChangedListeners.clear();
   }
 
   #createProxy(item: FeatureFocusItem): HTMLButtonElement {
@@ -406,6 +478,7 @@ export class FeatureFocusIndex {
       this.#container.replaceChildren();
       this.#sorted = [];
       this.#currentIndex = 0;
+      this.#notifyEntriesChanged();
       return;
     }
     const map = this.#map;
@@ -496,6 +569,12 @@ export class FeatureFocusIndex {
     } else {
       this.#currentIndex = 0;
     }
+    this.#notifyEntriesChanged();
+  }
+
+  /** Fire the {@link onEntriesChanged} subscribers after a refresh. */
+  #notifyEntriesChanged(): void {
+    for (const listener of this.#entriesChangedListeners) listener();
   }
 
   #setCurrent(index: number): void {

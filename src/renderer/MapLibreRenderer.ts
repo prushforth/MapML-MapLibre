@@ -14,6 +14,7 @@ import type {
   WmsTileLayerOptions
 } from './MapRenderer';
 import { FeatureFocusIndex, type FeatureFocusItem } from './FeatureFocusIndex';
+import type { FeatureIndexHost } from './FeatureIndexOverlay';
 import type { Locale } from '../i18n/locale';
 import { defaultLocale } from '../i18n/locale';
 import { viewProfile, type MapmlView } from '../core/view';
@@ -179,6 +180,15 @@ export class MapLibreRenderer implements MapRenderer {
   #contentPopupSourceId: string | null = null;
 
   /**
+   * One-shot guard for the `close` handler: set while switching from
+   * one open feature popup straight to another, where MapLibre's
+   * `addTo` -> `remove()` fires a spurious `close` after the incoming
+   * feature's source state is already in place. Swallows that single
+   * close so the switch stays seamless. See {@link #openFeatureContentPopupAt}.
+   */
+  #suppressPopupCloseOnce = false;
+
+  /**
    * MapML {@link Locale} bundle. Consumed by the click-popup pipeline
    * for the "Zoom to here" link label and the fallback heading when
    * a `<map-feature>` has no `<map-featurecaption>`. Set once in
@@ -300,6 +310,11 @@ export class MapLibreRenderer implements MapRenderer {
       // renderer stays agnostic of `<mapml-viewer>` / `<map-layer>`.
       (item) => {
         this.#onFeatureLinkActivate?.(item);
+      },
+      // Close callback: the feature-index overlay activating a
+      // popup-less feature dismisses any popup still open over the map.
+      () => {
+        this.#featureContentPopup?.remove();
       }
     );
 
@@ -740,6 +755,13 @@ export class MapLibreRenderer implements MapRenderer {
     // Retract the hover popup so it doesn't sit on top of the
     // content popup for the same feature.
     this.#featurePopup?.remove();
+    const popup = this.#ensureFeatureContentPopup();
+    // Switching from one open feature popup to another (index number
+    // keys): MapLibre's `addTo` calls `remove()` first, firing a
+    // transient `close` that would wipe the source state set below and
+    // bounce the reticle. Suppress that one close so the switch is
+    // seamless and Escape / focus-return bind to the new feature.
+    if (popup.isOpen()) this.#suppressPopupCloseOnce = true;
     this.#popupSourceProxy = source?.sourceProxy ?? null;
     this.#popupSourceItem = source?.sourceItem ?? null;
     this.#popupFeatures = features;
@@ -756,10 +778,7 @@ export class MapLibreRenderer implements MapRenderer {
       this.#popupIndex,
       features.length
     );
-    this.#ensureFeatureContentPopup()
-      .setLngLat(lngLat)
-      .setDOMContent(content)
-      .addTo(map);
+    popup.setLngLat(lngLat).setDOMContent(content).addTo(map);
   }
 
   /**
@@ -1112,8 +1131,22 @@ export class MapLibreRenderer implements MapRenderer {
         // Matches MapML.js's `focusFeature` handler in
         // `_attachSkipButtons`.
         el.addEventListener('keydown', this.#onPopupKeyDown);
+        // Notify the feature-index overlay so it can hide its reticle
+        // behind the popup (the container is the shared element both
+        // live in; the overlay listens for these events).
+        this.#map
+          ?.getContainer()
+          .dispatchEvent(new CustomEvent('mapml:contentpopupopen'));
       });
       this.#featureContentPopup.on('close', () => {
+        // A switch between two open feature popups fires a transient
+        // `close` from MapLibre's `addTo` -> `remove()`; swallow it so
+        // the source state just set for the incoming feature survives
+        // and the reticle doesn't flash back on mid-switch.
+        if (this.#suppressPopupCloseOnce) {
+          this.#suppressPopupCloseOnce = false;
+          return;
+        }
         // Only steal focus back to the source when the popup was
         // dismissed while our proxy/canvas still expects it. If
         // focus has already moved elsewhere (e.g. the |< or >|
@@ -1127,6 +1160,10 @@ export class MapLibreRenderer implements MapRenderer {
         this.#popupIndex = 0;
         this.#contentPopupIsQuery = false;
         this.#contentPopupSourceId = null;
+        // Restore the feature-index reticle now the popup is gone.
+        this.#map
+          ?.getContainer()
+          .dispatchEvent(new CustomEvent('mapml:contentpopupclose'));
       });
     }
     return this.#featureContentPopup;
@@ -1317,6 +1354,17 @@ export class MapLibreRenderer implements MapRenderer {
   /** Escape hatch for early development; will be replaced by typed APIs. */
   get map(): MapLibreMap | undefined {
     return this.#map;
+  }
+
+  /**
+   * The live feature data source for the feature-index a11y overlay
+   * ({@link import('./FeatureIndexOverlay').FeatureIndexOverlay}). The
+   * {@link FeatureFocusIndex} already tracks the inbound, in-zoom feature
+   * set and implements {@link import('./FeatureIndexOverlay').FeatureIndexHost}.
+   * `undefined` before {@link init}.
+   */
+  get featureIndexHost(): FeatureIndexHost | undefined {
+    return this.#featureFocusIndex;
   }
 
   #requireMap(): MapLibreMap {

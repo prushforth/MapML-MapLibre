@@ -414,6 +414,26 @@ export interface MOptions {
    * in `<head>` before the MapML script tag.
    */
   announceMovement: boolean;
+  /**
+   * Feature-index accessibility overlay preference. Tri-state:
+   *   - `'on'`  — force the overlay on, overriding author markup / UI.
+   *   - `'off'` — force it off, overriding author markup / UI.
+   *   - `undefined` — no preference (default); the viewer's
+   *     `featureindex` attribute / `featureIndex` property decides.
+   *
+   * This is a user / UA preference (like `prefers-reduced-motion`): when
+   * set to `'on'` or `'off'` it wins over the author's `featureindex`
+   * attribute and the megaphone control, and that control renders
+   * pressed-and-disabled to signal the preference can't be overridden
+   * from map UI.
+   *
+   * BREAKING CHANGE vs MapML.js, whose `featureIndexOverlayOption` is a
+   * boolean defaulting to `false`. For back-compat a legacy boolean in
+   * `<map-options>` is migrated on read: `true` → `'on'`, `false` →
+   * `undefined` (no-preference, so it doesn't suppress the new author
+   * `featureindex` attribute). See {@link applyMapOptionsOverride}.
+   */
+  featureIndexOverlayOption?: 'on' | 'off' | undefined;
 }
 
 /** Deep-copy so `M.options.locale` is mutable independent of the frozen bundles. */
@@ -485,7 +505,11 @@ export const M: MSingleton = {
     // (parsed by `applyMapOptionsOverride` at module load) or by
     // writing `M.options.announceMovement = true` before mounting a
     // `<mapml-viewer>`.
-    announceMovement: false
+    announceMovement: false,
+    // Tri-state feature-index overlay preference; no preference by
+    // default. Legacy boolean `<map-options>` values are migrated in
+    // `applyMapOptionsOverride`.
+    featureIndexOverlayOption: undefined
   }
 };
 
@@ -525,6 +549,15 @@ export function applyMapOptionsOverride(): void {
   // consumed today, but future MapML.js-parity fields (e.g. defaultCS)
   // will land the same way.
   Object.assign(M.options, parsed as Partial<MOptions>);
+  // Migrate the legacy boolean `featureIndexOverlayOption` (MapML.js) to
+  // the tri-state model: `true` → 'on', `false` → undefined (no
+  // preference, so it doesn't suppress an author `featureindex`
+  // attribute). Anything other than 'on' / 'off' normalises to undefined.
+  const fio = (M.options as { featureIndexOverlayOption?: unknown })
+    .featureIndexOverlayOption;
+  if (fio === true) M.options.featureIndexOverlayOption = 'on';
+  else if (fio !== 'on' && fio !== 'off')
+    M.options.featureIndexOverlayOption = undefined;
 }
 
 /**

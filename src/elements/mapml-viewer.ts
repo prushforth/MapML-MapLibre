@@ -49,6 +49,8 @@ import { MapmlScaleControl } from '../controls/MapmlScaleControl';
 import { crosshairCss, crosshairSvg } from '../controls/crosshair.css';
 import { featurePopupCss } from '../renderer/featurePopup.css';
 import { featureFocusCss } from '../renderer/FeatureFocusIndex';
+import { FeatureIndexOverlay } from '../renderer/FeatureIndexOverlay';
+import { featureIndexOverlayCss } from '../renderer/featureIndexOverlay.css';
 import { type Locale, getViewerLocale, M } from '../i18n/locale';
 import type { QueryFeatureProperties } from '../core/queryResponse';
 import { handleFeatureLink, readFeatureLink } from '../core/featureLinks';
@@ -134,7 +136,8 @@ export class MapmlViewer extends HTMLElement {
     'controlslist',
     'width',
     'height',
-    'static'
+    'static',
+    'featureindex'
   ] as const;
 
   static readonly HISTORY_LIMIT = 64;
@@ -331,6 +334,34 @@ export class MapmlViewer extends HTMLElement {
    */
   #announceMovementOutput: HTMLOutputElement | null = null;
 
+  /**
+   * Feature-index a11y overlay (reticle + numbered results). Mounted once
+   * the map exists ({@link #mountFeatureIndexOverlay}); `null` before that
+   * and after {@link disconnectedCallback}.
+   */
+  #featureIndexOverlay: FeatureIndexOverlay | null = null;
+
+  /**
+   * Live source of truth for the feature-index overlay, ignoring the
+   * {@link M.options.featureIndexOverlayOption} preference. Seeded from the
+   * initial `featureindex` attribute at connect; the {@link featureIndex}
+   * getter folds the tri-state preference over this to produce the
+   * *effective* state.
+   */
+  #featureIndex = false;
+
+  /**
+   * Whether {@link featureIndex} property changes mirror back to the
+   * `featureindex` attribute. True only when the attribute was present at
+   * connect or has since been written by the author, so control-driven
+   * toggles don't churn the attribute (mirrors the input `value` vs
+   * `defaultValue` pattern).
+   */
+  #reflectFeatureIndexAttr = false;
+
+  /** Re-entrancy guard while the setter mirrors to the attribute. */
+  #reflectingFeatureIndex = false;
+
   constructor() {
     super();
     const root = this.attachShadow({ mode: 'open' });
@@ -349,6 +380,7 @@ ${iconOverridesCss}
 ${crosshairCss}
 ${featurePopupCss}
 ${featureFocusCss}
+${featureIndexOverlayCss}
 ${searchControlCss}
 ${attributionControlCss}
 ${debugOverlayCss}`;
@@ -504,6 +536,17 @@ ${debugOverlayCss}`;
     if (this.hasAttribute('static') && this.hasAttribute('controls')) {
       void this.#renderer.whenReady().then(() => this.#toggleStatic());
     }
+
+    // Feature-index a11y overlay. Seed the live property from the initial
+    // `featureindex` attribute (the author's initial declaration only) and
+    // record whether to reflect later property changes back to the
+    // attribute. The tri-state `M.options.featureIndexOverlayOption`
+    // preference is folded in by the {@link featureIndex} getter, so it can
+    // force the state on/off regardless of markup. Mount the overlay once
+    // the map exists.
+    this.#reflectFeatureIndexAttr = this.hasAttribute('featureindex');
+    this.#featureIndex = this.hasAttribute('featureindex');
+    void this.#renderer.whenReady().then(() => this.#mountFeatureIndexOverlay());
   }
 
   disconnectedCallback(): void {
@@ -513,6 +556,8 @@ ${debugOverlayCss}`;
     this.#uninstallCrosshair();
     this.#uninstallDragDropHandlers();
     this.#uninstallAnnounceMovement();
+    this.#featureIndexOverlay?.destroy();
+    this.#featureIndexOverlay = null;
     this.#contextMenu?.destroy();
     this.#contextMenu = null;
     this.#debug?.disable();
@@ -597,6 +642,15 @@ ${debugOverlayCss}`;
       this.#applySizeAttribute(name);
     } else if (name === 'static') {
       this.#toggleStatic();
+    } else if (name === 'featureindex') {
+      // Ignore our own mirror writes (setter -> setAttribute).
+      if (this.#reflectingFeatureIndex) return;
+      // A runtime author write opts the attribute into live reflection so
+      // `[featureindex]` stays honest; removal keeps reflection on but
+      // turns the overlay off.
+      const present = newValue !== null;
+      this.#reflectFeatureIndexAttr = present || this.#reflectFeatureIndexAttr;
+      this.#setFeatureIndex(present, true);
     }
   }
 
@@ -658,6 +712,79 @@ ${debugOverlayCss}`;
     } else {
       this.removeAttribute('static');
     }
+  }
+
+  /**
+   * Effective feature-index overlay state: the live {@link #featureIndex}
+   * property with the tri-state {@link M.options.featureIndexOverlayOption}
+   * user / UA preference folded over it. A `'on'` / `'off'` preference wins
+   * over author markup and the megaphone control (like
+   * `prefers-reduced-motion`); `undefined` defers to the property.
+   *
+   * Unlike {@link static}, this is NOT a plain attribute reflection: the
+   * `featureindex` attribute is only the author's *initial* declaration,
+   * and the property is the source of truth. Assigning drives the overlay
+   * and, when the attribute was present at connect (or written since),
+   * mirrors back to it.
+   */
+  get featureIndex(): boolean {
+    const pref = M.options.featureIndexOverlayOption;
+    if (pref === 'on') return true;
+    if (pref === 'off') return false;
+    return this.#featureIndex;
+  }
+  set featureIndex(value: boolean) {
+    this.#setFeatureIndex(!!value, false);
+  }
+
+  /**
+   * Apply a new raw feature-index property value. `fromAttribute` is true
+   * when driven by {@link attributeChangedCallback}, in which case we must
+   * NOT mirror back to the attribute (it's already the write we're
+   * reacting to). Otherwise mirror only when {@link #reflectFeatureIndexAttr}.
+   */
+  #setFeatureIndex(next: boolean, fromAttribute: boolean): void {
+    this.#featureIndex = next;
+    if (!fromAttribute && this.#reflectFeatureIndexAttr) {
+      this.#reflectingFeatureIndex = true;
+      if (next) this.setAttribute('featureindex', '');
+      else this.removeAttribute('featureindex');
+      this.#reflectingFeatureIndex = false;
+    }
+    this.#applyFeatureIndex();
+  }
+
+  /**
+   * Enable / disable the overlay to match the current *effective* state
+   * (preference folded in) and broadcast `mapml:featureindexchanged` so the
+   * megaphone control and any author listeners re-render.
+   */
+  #applyFeatureIndex(): void {
+    const effective = this.featureIndex;
+    if (this.#featureIndexOverlay) {
+      if (effective) this.#featureIndexOverlay.enable();
+      else this.#featureIndexOverlay.disable();
+    }
+    this.dispatchEvent(
+      new CustomEvent('mapml:featureindexchanged', {
+        detail: { active: effective }
+      })
+    );
+  }
+
+  /**
+   * Create the {@link FeatureIndexOverlay} once the map is ready and apply
+   * the current effective state. The inbound-feature data source is the
+   * renderer's {@link FeatureFocusIndex} (via
+   * {@link MapLibreRenderer.featureIndexHost}), which already tracks the
+   * in-viewport, in-zoom feature set nearest-to-centre first.
+   */
+  #mountFeatureIndexOverlay(): void {
+    const map = this.#renderer.map;
+    const host = this.#renderer.featureIndexHost;
+    if (!map || !host || this.#featureIndexOverlay) return;
+    this.#featureIndexOverlay = new FeatureIndexOverlay(map, host, this.locale);
+    if (this.featureIndex) this.#featureIndexOverlay.enable();
   }
 
   /**

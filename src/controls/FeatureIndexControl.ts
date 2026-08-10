@@ -1,5 +1,6 @@
 import type { IControl, Map as MapLibreMap } from 'maplibre-gl';
 
+import { M } from '../i18n/locale';
 import type { MapmlViewer } from '../elements/mapml-viewer';
 
 /**
@@ -13,19 +14,22 @@ import type { MapmlViewer } from '../elements/mapml-viewer';
  * {@link StaticControl}. The icon is Material Symbols `campaign`
  * (megaphone), styled by `featureIndexControl.css`.
  *
- * NOTE: the button is intentionally inert for now — clicking flips its
- * own `aria-pressed` state and dispatches `mapml:featureindexchanged`,
- * but is not yet wired to the overlay. The public API for adding /
- * removing the reticle + results overlay is still to be designed; once
- * it lands this control will drive it. See TODO.md.
+ * The button drives the viewer's public {@link MapmlViewer.featureIndex}
+ * property (never the overlay internals), and re-renders on the viewer's
+ * `mapml:featureindexchanged` event — mirroring how {@link StaticControl}
+ * drives `viewer.static` and listens for `mapml:staticchanged`.
+ *
+ * When the user / UA preference `M.options.featureIndexOverlayOption` forces
+ * the state (`'on'` / `'off'`), the button reflects that pressed state but
+ * renders `disabled` + `aria-disabled`, and clicking is a no-op: an
+ * accessibility preference can't be overridden from the map UI.
  */
 export class FeatureIndexControl implements IControl {
   #container: HTMLDivElement | undefined;
   #button: HTMLButtonElement | undefined;
   #icon: HTMLSpanElement | undefined;
   readonly #viewer: MapmlViewer;
-  /** Local pressed state until the overlay API is wired in. */
-  #active = false;
+  #onFeatureIndexChanged: (() => void) | undefined;
 
   constructor(viewer: MapmlViewer) {
     this.#viewer = viewer;
@@ -55,11 +59,21 @@ export class FeatureIndexControl implements IControl {
     this.#button = button;
     this.#icon = icon;
 
+    const onChanged = (): void => this.#render();
+    this.#onFeatureIndexChanged = onChanged;
+    this.#viewer.addEventListener('mapml:featureindexchanged', onChanged);
     this.#render();
     return container;
   }
 
   onRemove(): void {
+    if (this.#onFeatureIndexChanged) {
+      this.#viewer.removeEventListener(
+        'mapml:featureindexchanged',
+        this.#onFeatureIndexChanged
+      );
+      this.#onFeatureIndexChanged = undefined;
+    }
     this.#button?.removeEventListener('click', this.#onClick);
     this.#container?.remove();
     this.#container = undefined;
@@ -69,23 +83,24 @@ export class FeatureIndexControl implements IControl {
 
   #onClick = (event: MouseEvent): void => {
     event.stopPropagation();
-    // No-op placeholder: flip the local pressed state and notify
-    // listeners. Wiring to the overlay lands with the reticle API.
-    this.#active = !this.#active;
-    this.#render();
-    this.#viewer.dispatchEvent(
-      new CustomEvent('mapml:featureindexchanged', {
-        detail: { active: this.#active }
-      })
-    );
+    // A user / UA preference overrides the map UI: can't toggle when forced.
+    if (M.options.featureIndexOverlayOption) return;
+    // Drive the viewer through its public `featureIndex` setter; the
+    // property owns the overlay lifecycle + change event.
+    this.#viewer.featureIndex = !this.#viewer.featureIndex;
   };
 
-  /** Sync the label + pressed state. */
+  /** Sync the label + pressed / disabled state to the viewer's state. */
   #render(): void {
     if (!this.#button) return;
+    const forced = M.options.featureIndexOverlayOption !== undefined;
+    const active = this.#viewer.featureIndex;
     const label = this.#viewer.locale.btnFeatureIndex;
     this.#button.title = label;
     this.#button.setAttribute('aria-label', label);
-    this.#button.setAttribute('aria-pressed', String(this.#active));
+    this.#button.setAttribute('aria-pressed', String(active));
+    this.#button.disabled = forced;
+    if (forced) this.#button.setAttribute('aria-disabled', 'true');
+    else this.#button.removeAttribute('aria-disabled');
   }
 }
