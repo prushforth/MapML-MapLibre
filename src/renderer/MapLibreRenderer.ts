@@ -169,6 +169,13 @@ export class MapLibreRenderer implements MapRenderer {
   #contentPopupIsQuery = false;
 
   /**
+   * True while a transient `<map-link rel="query">` highlight overlay
+   * is mounted (source {@link #QUERY_HIGHLIGHT_SOURCE} + its paint
+   * layers). Guards teardown so {@link #clearQueryHighlight} is a
+   * cheap no-op when nothing is highlighted.
+   */
+  #queryHighlightActive = false;
+  /**
    * The feature-collection source id that owns the open content popup
    * (a `<map-feature>` click / keyboard-activation popup), or `null`
    * for query popups (which have no single owning composite). When the
@@ -615,6 +622,13 @@ export class MapLibreRenderer implements MapRenderer {
     // Mark this as a query popup so the viewer can dismiss it when a
     // contributing layer / extent is unchecked or removed.
     this.#contentPopupIsQuery = true;
+    // Highlight only the feature currently shown in the popup, not the
+    // whole aggregated result set — so as the user steps through the
+    // `1/N` nav bar the highlight tracks the visible feature one at a
+    // time (matching MapML.js's per-feature focus highlight). Covers
+    // both MapML-fragment and GeoJSON responses — geometry arrives
+    // pre-projected to GCRS on each feature's `highlightGeometries`.
+    this.#refreshQueryHighlight();
   }
 
   /**
@@ -630,6 +644,118 @@ export class MapLibreRenderer implements MapRenderer {
     if (!this.#contentPopupIsQuery) return;
     this.#contentPopupIsQuery = false;
     this.#featureContentPopup?.remove();
+    this.#clearQueryHighlight();
+  }
+
+  /**
+   * Source id + paint-layer id prefix for the transient query-result
+   * highlight overlay. One shared source is reused across queries;
+   * {@link #setQueryHighlight} replaces its data each time.
+   */
+  static readonly #QUERY_HIGHLIGHT_SOURCE = 'mapml-query-highlight';
+
+  /**
+   * Highlight only the feature currently shown in the query popup
+   * (`#popupFeatures[#popupIndex]`). Called on popup open and after
+   * each nav-bar step so the on-map highlight tracks the visible
+   * feature one at a time rather than painting the whole aggregated
+   * set at once. Clears the overlay when the current feature carries
+   * no geometry (HTML / plain-text responses).
+   */
+  #refreshQueryHighlight(): void {
+    const feature = this.#popupFeatures[this.#popupIndex];
+    if (!feature) {
+      this.#clearQueryHighlight();
+      return;
+    }
+    this.#setQueryHighlight([feature]);
+  }
+
+  /**
+   * Mount (or refresh) the query-result highlight overlay from the
+   * `highlightGeometries` carried on the given popup feature(s).
+   * Flattens their geometries into a single GeoJSON
+   * `FeatureCollection` and paints it via a fill / line / circle
+   * layer triple so polygons, lines, and points all show. Replaces
+   * any previous highlight. A no-op (and a teardown of any prior
+   * overlay) when no feature carries geometry — e.g. HTML /
+   * plain-text GetFeatureInfo responses, which live in the popup only.
+   */
+  #setQueryHighlight(features: ReadonlyArray<Record<string, unknown>>): void {
+    const map = this.#map;
+    if (!map) return;
+    const collected: GeoJSON.Feature[] = [];
+    for (const f of features) {
+      const geoms = f.highlightGeometries;
+      if (!Array.isArray(geoms)) continue;
+      for (const g of geoms as GeoJSON.Geometry[]) {
+        collected.push({ type: 'Feature', geometry: g, properties: {} });
+      }
+    }
+    if (collected.length === 0) {
+      this.#clearQueryHighlight();
+      return;
+    }
+    const data: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: collected
+    };
+    const sourceId = MapLibreRenderer.#QUERY_HIGHLIGHT_SOURCE;
+    const apply = (): void => {
+      const existing = map.getSource(sourceId);
+      if (existing) {
+        (existing as maplibregl.GeoJSONSource).setData(data);
+      } else {
+        map.addSource(sourceId, { type: 'geojson', data });
+        map.addLayer({
+          id: `${sourceId}-fill`,
+          type: 'fill',
+          source: sourceId,
+          filter: ['==', ['geometry-type'], 'Polygon'],
+          paint: { 'fill-color': '#ffff00', 'fill-opacity': 0.25 }
+        });
+        map.addLayer({
+          id: `${sourceId}-line`,
+          type: 'line',
+          source: sourceId,
+          filter: ['in', ['geometry-type'], ['literal', ['LineString', 'Polygon']]],
+          paint: { 'line-color': '#ffcc00', 'line-width': 3 }
+        });
+        map.addLayer({
+          id: `${sourceId}-circle`,
+          type: 'circle',
+          source: sourceId,
+          filter: ['==', ['geometry-type'], 'Point'],
+          paint: {
+            'circle-radius': 6,
+            'circle-color': '#ffff00',
+            'circle-opacity': 0.6,
+            'circle-stroke-color': '#ffcc00',
+            'circle-stroke-width': 2
+          }
+        });
+      }
+      this.#queryHighlightActive = true;
+    };
+    if (map.isStyleLoaded()) apply();
+    else map.once('idle', apply);
+  }
+
+  /**
+   * Tear down the query-result highlight overlay (paint layers +
+   * source). Idempotent — safe to call when nothing is highlighted.
+   */
+  #clearQueryHighlight(): void {
+    if (!this.#queryHighlightActive) return;
+    this.#queryHighlightActive = false;
+    const map = this.#map;
+    if (!map) return;
+    const sourceId = MapLibreRenderer.#QUERY_HIGHLIGHT_SOURCE;
+    for (const suffix of ['-fill', '-line', '-circle']) {
+      const id = `${sourceId}${suffix}`;
+      if (map.getLayer(id)) map.removeLayer(id);
+    }
+    if (map.getSource(sourceId)) map.removeSource(sourceId);
   }
 
   #onFeatureEnter = (e: maplibregl.MapLayerMouseEvent): void => {
@@ -808,6 +934,9 @@ export class MapLibreRenderer implements MapRenderer {
       total
     );
     popup.setDOMContent(content);
+    // Move the on-map highlight to the newly-shown feature so the
+    // overlay tracks the popup one feature at a time.
+    if (this.#contentPopupIsQuery) this.#refreshQueryHighlight();
     // Re-focus the same-direction nav button so keyboard users can
     // rapidly advance / retreat through the aggregated set without
     // having to Tab back to the nav bar each time. If that button
@@ -1160,6 +1289,10 @@ export class MapLibreRenderer implements MapRenderer {
         this.#popupIndex = 0;
         this.#contentPopupIsQuery = false;
         this.#contentPopupSourceId = null;
+        // A query popup's highlight overlay is tied to the popup's
+        // lifetime — drop it on any dismissal (Escape, close button,
+        // or a switch to a static feature popup).
+        this.#clearQueryHighlight();
         // Restore the feature-index reticle now the popup is gone.
         this.#map
           ?.getContainer()

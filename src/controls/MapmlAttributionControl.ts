@@ -48,6 +48,14 @@ export interface MapmlAttributionControlOptions {
 export class MapmlAttributionControl extends maplibregl.AttributionControl {
   #locale: Locale;
   #dialog: HTMLDialogElement | null = null;
+  /**
+   * Standalone attribution strings not tied to a MapLibre source or
+   * layer — set via {@link setExtraAttributions}. Used for layers
+   * whose only renderable children are `<map-link rel="query">`,
+   * which register no source that would otherwise carry an
+   * `attribution` string.
+   */
+  #extraAttributions: readonly string[] = [];
 
   constructor(options: MapmlAttributionControlOptions) {
     const base: {
@@ -132,6 +140,18 @@ export class MapmlAttributionControl extends maplibregl.AttributionControl {
     }
   };
 
+  /**
+   * Replace the set of standalone attribution strings (see
+   * {@link #extraAttributions}) and re-render. Called by the viewer's
+   * query-click coordinator whenever a `<map-link rel="query">`
+   * registers or unregisters, so a query-only layer's license shows
+   * in the attribution control alongside source-backed layers.
+   */
+  setExtraAttributions(attributions: readonly string[]): void {
+    this.#extraAttributions = attributions.slice();
+    this._updateAttributions();
+  }
+
   override _updateAttributions(): void {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const style = (this._map as any)?.style;
@@ -195,6 +215,17 @@ export class MapmlAttributionControl extends maplibregl.AttributionControl {
       if (meta === null || typeof meta !== 'object') continue;
       const attr = (meta as Record<string, unknown>)['mapml:attribution'];
       if (typeof attr !== 'string') continue;
+      const trimmed = attr.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      parts.push(attr);
+      seen.add(trimmed);
+    }
+
+    // 4) Standalone attributions not tied to a source or layer —
+    //    `<map-link rel="query">`-only layers, pushed via
+    //    {@link setExtraAttributions}. Appended after source /
+    //    image-layer attributions; deduped against them.
+    for (const attr of this.#extraAttributions) {
       const trimmed = attr.trim();
       if (!trimmed || seen.has(trimmed)) continue;
       parts.push(attr);

@@ -35,22 +35,34 @@ deferred, or out of scope) see [tests-migration.md](tests-migration.md).
 
 Most former DEFER items have shipped (see the
 [Status correction](tests-migration.md#status-correction-2026-08) in
-tests-migration.md). The genuinely-remaining feature work is:
+tests-migration.md). Disposition of the previously-remaining items:
 
-1. **Feature-index a11y overlay** — expose it as a
+1. **Feature-index a11y overlay** — *done.* Shipped as a
    MapML-MapLibre control (bullhorn icon) in the `top-right` well,
-   *after* the {@link ViewControl}, gated by a new `featureindex`
-   `controlslist` token. This is distinct from the already-shipped
-   [FeatureFocusIndex](src/renderer/FeatureFocusIndex.ts) (arrow-key
-   focus proxies); the overlay is the visible/AT results list.
-2. **`static` control** — a toolbar button toggling the existing
-   `static` attribute (`#toggleStatic` already implemented), gated by a
-   new `static` `controlslist` token, rendered `top-right` *below* the
-   ViewControl.
-3. **Step layers** — `featureStep` / `imageStep` / `tileStep`
-   (multi-zoom-level scaling).
+   after the {@link ViewControl}, gated by the `featureindex`
+   `controlslist` token. Distinct from the
+   [FeatureFocusIndex](src/renderer/FeatureFocusIndex.ts) arrow-key
+   focus proxies; this is the visible/AT results list.
+2. **`static` control** — *done.* Toolbar button toggling the
+   `static` attribute (`#toggleStatic`), gated by the `static`
+   `controlslist` token, rendered `top-right` below the ViewControl.
+3. **Step layers** — *skip (out of scope for v1).* `featureStep` /
+   `imageStep` / `tileStep` multi-zoom-level scaling
+   (`layers/step/*`). Not planned.
 4. **Touch-device layer-control expand** — *unverified*; not yet tested
    on a real touch device.
+
+Won't-do for v1 (renderer targets Mercator / Globe only):
+
+- **Live projection switching** — not going to implement. The
+  `map-projectionchange` event still fires on attribute mutation (unit
+  tests cover that), but nothing re-renders across projections.
+  Cascading deferrals: `map-projection.test.js`,
+  `projectionChange.test.js`, `zoomChangeProjection.test.js`,
+  projection-flip `matchMedia`.
+- **Non-OSMTILE projections** (CBMTILE / APSTILE / WGS84) — not going
+  to implement. Blocks custom-TCRS + cross-projection tests
+  (`customTCRS`, `CustomProjectionLayers`, etc.).
 
 ## ReloadButton / navigation history  *(done; gaps below)*
 
@@ -625,9 +637,10 @@ Response handling (v1):
   `<iframe srcdoc>` in the popup (MapML.js-parity;
   `sandbox="allow-same-origin allow-forms"` \u2014 no `allow-scripts`).
 - `text/plain` (and anything else) \u2192 escaped `<pre>` in the popup.
-- `text/mapml` / `application/vnd.mapml-mime-type` \u2192 placeholder
-  popup announcing the fragment path isn't parsed yet (deferred to
-  a follow-on slice that materialises the returned `<map-feature>`s).
+- `text/mapml` / `application/vnd.mapml-mime-type` \u2192 parsed into one
+  popup entry per `<map-feature>` (with `1/N` nav, per-feature "Zoom to
+  here" link, and a transient map highlight); see "Supported response
+  types" below.
 
 Sources of truth:
 
@@ -688,44 +701,61 @@ Sources of truth:
 
 ### Remaining gaps
 
-- **Feature geometry rendering** \u2014 returned features are shown
-  in a popup but not rendered as visible highlights on the map.
-  MapML.js's `QueryHandler` builds a transient `MapFeatureLayer`
-  attached to the query link's owning layer, so the features
-  visibly appear (and disappear on popup close). Our GeoJSON path
-  goes through `geojson2mapml` which produces the DOM but we
-  discard the geometry after extracting properties. Ports
-  alongside the fragment-materialisation work.
-- **Per-feature centroid \u2192 "Zoom to here" link** \u2014 query popups
-  omit the zoom-link today because we don't compute a per-feature
-  centroid (only the click point is known). MapML.js zooms to
-  the feature's own bbox. Ports when we start walking the
-  geometry.
-- **Top-queryable-layer disambiguation** \u2014 every rel="query" link
-  registers its own click listener today; two overlapping
-  queryable layers both fire and both open popups (the last one
-  wins visually because the renderer reuses a single popup
-  instance). MapML.js's `QueryHandler._getTopQueryableLayer`
-  picks the DOM-top layer via `layers[l].queryable()` and
-  fires only its templates. Central click coordinator + per-
-  layer `queryable()` predicate would port that behaviour.
-- **Keyboard-triggered query** \u2014 MapML.js's
-  `_queryTopLayerAtMapCenter` maps Enter / Space to a synthetic
-  click at the map centre when the map is focused. Not wired
-  here; would go alongside the top-queryable-layer coordinator.
-- **Query-link attribution** \u2014 `<map-link rel="license">` on a
-  layer whose only children are `rel="query"` links doesn't
-  surface in the attribution popover today. Query links don't
-  add a renderer *layer*, so they don't have a source-attribution
-  or layer-metadata slot to hang the license on. Sibling
-  `rel="tile"` / `rel="image"` links pick it up, so the common
-  "queryable tile + license" shape works; a query-only layer
-  needs a separate mechanism (probably a renderer-side set of
-  invisible attribution entries kept on the AttributionControl).
-- **`_leafletLayer` / feature `_linkEl` back-references** \u2014
-  MapML.js stores back-pointers from returned `<map-feature>`s to
-  the originating `<map-link>` for later inspection. Ports along
-  with the fragment-materialisation path.
+- **Top-queryable-layer disambiguation** \u2014 *intentional divergence
+  from MapML.js (not a gap).* MapML.js's
+  `QueryHandler._getTopQueryableLayer` picks the single DOM-top
+  queryable `<map-layer>` and fires only its templates. MapML-MapLibre
+  instead **aggregates** across every visible queryable layer/extent:
+  one click coordinator (`mapml-viewer.#handleQueryClick`) fires all
+  registered `rel="query"` links in parallel and merges their features
+  into a single `1/N` popup. This is the shipped behaviour the
+  `wms-query.spec.ts` suite encodes (e.g. "two overlapping queryable
+  links → popup aggregates features from BOTH"). UX tradeoff: with
+  aggregation it's not obvious *which* layer a given result came from,
+  whereas "queries the top queryable layer only" is more memorable. We
+  may revisit the aggregation rule later; for now it's deliberate and
+  documented.
+- **`_leafletLayer` / feature `_linkEl` back-references** \u2014 N/A.
+  MapML.js stores Leaflet-specific back-pointers from returned
+  `<map-feature>`s to the originating `<map-link>` for later
+  inspection. Not applicable to the MapLibre renderer, which paints
+  query results directly (see highlight overlay below) rather than
+  materialising a Leaflet feature layer.
+
+### Recently completed (was in this section)
+
+- **Feature geometry rendering** \u2014 *done.* Returned features are
+  now painted on the map as a transient highlight overlay for the
+  popup's lifetime (fill / line / circle layers over a shared
+  `mapml-query-highlight` GeoJSON source), matching MapML.js's
+  transient `MapFeatureLayer`. When a query aggregates several
+  features (multiple queryable layers/extents), the overlay shows
+  **one feature at a time** and tracks the popup's `<` / `>` nav bar
+  (`#refreshQueryHighlight` re-highlights `#popupFeatures[#popupIndex]`
+  on each step), rather than painting the whole set at once. Covers
+  BOTH `text/mapml` fragment responses and `application/geo+json`
+  responses (both funnel through `mapFeatureElementToQueryProperties`
+  \u2192 `highlightGeometries`). The overlay clears on any popup dismissal
+  (Escape / close button / switch to a static feature popup). See
+  [src/renderer/MapLibreRenderer.ts](src/renderer/MapLibreRenderer.ts)
+  (`#refreshQueryHighlight` / `#setQueryHighlight` /
+  `#clearQueryHighlight`) and the highlight tests in
+  [tests/wms-query.spec.ts](tests/wms-query.spec.ts).
+- **Per-feature centroid \u2192 "Zoom to here" link** \u2014 *done.* Query
+  popups compute each feature's GCRS centroid from its `<map-geometry>`
+  bbox and render a "Zoom to here" link (both MapML and GeoJSON paths).
+- **Keyboard-triggered query** \u2014 *done.* Enter / Space at the map
+  centre (crosshair reticle) synthesises a query click.
+- **`<map-meta name="cs">` fallback** \u2014 *done.* Document-level `cs`
+  meta supplies the default CS for geometry interpretation, overridden
+  by an explicit `cs` on `<map-geometry>`.
+- **Query-link attribution** \u2014 *done.* A layer whose only renderable
+  child is `<map-link rel="query">` now surfaces its
+  `<map-link rel="license">` in the attribution popover via the
+  viewer's query-click coordinator (`#syncQueryAttributions` \u2192
+  `MapmlAttributionControl.setExtraAttributions`). See the
+  "attribution popover" test in
+  [tests/wms-query.spec.ts](tests/wms-query.spec.ts).
 
 ## Remote content (`<map-layer src="…">`)  *(done)*
 

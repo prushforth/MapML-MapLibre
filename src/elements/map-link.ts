@@ -2971,6 +2971,19 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * links are joined with `; ` for parity with MapLibre's own multi-source
    * attribution joiner.
    */
+  /**
+   * Public read of the owning layer's attribution string (its
+   * `<map-link rel="license">` children, formatted). Used by the
+   * viewer's query-click coordinator to surface attribution for
+   * layers whose only renderable children are `<map-link rel="query">`
+   * — such a layer registers no MapLibre source/image layer, so its
+   * license text has nothing to ride on and would otherwise be lost.
+   * Returns `undefined` when the owning layer declares no licenses.
+   */
+  get queryAttribution(): string | undefined {
+    return this.#extractAttribution();
+  }
+
   #extractAttribution(): string | undefined {
     const layer = this.parentLayer;
     if (!layer) return undefined;

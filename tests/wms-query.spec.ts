@@ -69,6 +69,61 @@ async function waitForImageSourceReady(page: Page): Promise<void> {
   });
 }
 
+async function readHighlightState(page: Page): Promise<{
+  source: boolean;
+  fill: boolean;
+  line: boolean;
+  circle: boolean;
+}> {
+  // Inspect the MapLibre style for the transient query-highlight
+  // overlay: its shared GeoJSON source plus the fill / line / circle
+  // paint layers that render polygons, lines, and points.
+  return page.evaluate(() => {
+    const v = document.querySelector('mapml-viewer') as unknown as {
+      renderer: {
+        map: {
+          getSource(id: string): unknown;
+          getLayer(id: string): unknown;
+        };
+      };
+    };
+    const m = v.renderer.map;
+    const id = 'mapml-query-highlight';
+    return {
+      source: !!m.getSource(id),
+      fill: !!m.getLayer(`${id}-fill`),
+      line: !!m.getLayer(`${id}-line`),
+      circle: !!m.getLayer(`${id}-circle`)
+    };
+  });
+}
+
+async function readHighlightData(page: Page): Promise<{
+  count: number;
+  firstCoords: unknown;
+}> {
+  // Read the highlight source's current GeoJSON data so a test can
+  // assert *which* feature is highlighted (and that only one is at a
+  // time). `serialize()` returns the source spec including `data`.
+  return page.evaluate(() => {
+    const v = document.querySelector('mapml-viewer') as unknown as {
+      renderer: { map: { getSource(id: string): unknown } };
+    };
+    const src = v.renderer.map.getSource('mapml-query-highlight') as
+      | { serialize(): { data?: GeoJSON.FeatureCollection } }
+      | undefined;
+    const data = src?.serialize().data;
+    const features =
+      data && data.type === 'FeatureCollection' ? data.features : [];
+    const first = features[0]?.geometry;
+    return {
+      count: features.length,
+      firstCoords:
+        first && 'coordinates' in first ? first.coordinates : null
+    };
+  });
+}
+
 test.describe('<map-link rel="query"> (click identify)', () => {
   test('click fires request with cursor i/j, viewport bbox, width, and height', async ({
     page
@@ -1060,6 +1115,178 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     });
     expect(centre.lng).toBeCloseTo(2.5, 4);
     expect(centre.lat).toBeCloseTo(45, 4);
+  });
+
+  test('MapML response with geometry paints a transient highlight overlay that clears on popup close', async ({
+    page
+  }) => {
+    // A returned feature's geometry is added to the map as a
+    // highlight overlay for the popup's lifetime (matching MapML.js,
+    // which adds query results as a highlighted feature layer). A
+    // Polygon exercises the fill + line paint layers.
+    const mapmlBody = `<mapml->
+      <map-body>
+        <map-feature>
+          <map-featurecaption>Region</map-featurecaption>
+          <map-properties><p>info</p></map-properties>
+          <map-geometry cs="gcrs">
+            <map-polygon><map-coordinates>-76 44 -74 44 -74 46 -76 46 -76 44</map-coordinates></map-polygon>
+          </map-geometry>
+        </map-feature>
+      </map-body>
+    </mapml->`;
+    await page.route('**/q-mapij.example.test/**', (route: Route) =>
+      route.fulfill({ status: 200, contentType: 'text/mapml', body: mapmlBody })
+    );
+    await page.route('**/q-gcrs.example.test/**', (route: Route) =>
+      route.fulfill({ status: 200, contentType: 'text/plain', body: '' })
+    );
+
+    await page.goto(FIXTURE);
+    await waitForImageSourceReady(page);
+
+    await clickMap(page, 0.5, 0.5);
+
+    // Overlay source + its three paint layers should be present.
+    await expect
+      .poll(() => readHighlightState(page))
+      .toEqual({ source: true, fill: true, line: true, circle: true });
+
+    // Dismiss the popup with Escape → overlay is torn down.
+    await page.keyboard.press('Escape');
+    await expect
+      .poll(() => readHighlightState(page))
+      .toEqual({ source: false, fill: false, line: false, circle: false });
+  });
+
+  test('multi-feature query highlights one feature at a time, tracking the popup nav bar', async ({
+    page
+  }) => {
+    // With more than one returned feature the highlight must NOT paint
+    // the whole result set at once — it shows only the feature the
+    // popup is currently on, and moves with the `<` / `>` nav bar.
+    const mapmlBody = `<mapml->
+      <map-body>
+        <map-feature>
+          <map-featurecaption>First</map-featurecaption>
+          <map-properties><p>one</p></map-properties>
+          <map-geometry cs="gcrs">
+            <map-point><map-coordinates>-76 44</map-coordinates></map-point>
+          </map-geometry>
+        </map-feature>
+        <map-feature>
+          <map-featurecaption>Second</map-featurecaption>
+          <map-properties><p>two</p></map-properties>
+          <map-geometry cs="gcrs">
+            <map-point><map-coordinates>-74 46</map-coordinates></map-point>
+          </map-geometry>
+        </map-feature>
+      </map-body>
+    </mapml->`;
+    await page.route('**/q-mapij.example.test/**', (route: Route) =>
+      route.fulfill({ status: 200, contentType: 'text/mapml', body: mapmlBody })
+    );
+    await page.route('**/q-gcrs.example.test/**', (route: Route) =>
+      route.fulfill({ status: 200, contentType: 'text/plain', body: '' })
+    );
+
+    await page.goto(FIXTURE);
+    await waitForImageSourceReady(page);
+
+    await clickMap(page, 0.5, 0.5);
+
+    // Exactly one feature highlighted, matching the first entry.
+    await expect
+      .poll(() => readHighlightData(page).then((d) => d.count))
+      .toBe(1);
+    expect((await readHighlightData(page)).firstCoords).toEqual([-76, 44]);
+
+    // Advance the popup with the "next" nav button.
+    await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer') as HTMLElement;
+      const next = v.shadowRoot!.querySelector<HTMLButtonElement>(
+        '.mapml-feature-content-popup [data-nav-role="next"]'
+      );
+      next?.click();
+    });
+
+    // Highlight now tracks the second feature (still just one).
+    await expect
+      .poll(() => readHighlightData(page).then((d) => d.firstCoords))
+      .toEqual([-74, 46]);
+    expect((await readHighlightData(page)).count).toBe(1);
+  });
+
+  test('GeoJSON response also paints a highlight overlay for the returned feature', async ({
+    page
+  }) => {
+    // Same behaviour via the GeoJSON branch: geojson2mapml
+    // synthesises a `<map-geometry>`, so highlightGeometries flow
+    // through the shared feature-element mapper.
+    const geojson = JSON.stringify({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { name: 'Point of interest' },
+          geometry: { type: 'Point', coordinates: [-73.5, 40] }
+        }
+      ]
+    });
+    await page.route('**/q-mapij.example.test/**', (route: Route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/geo+json',
+        body: geojson
+      })
+    );
+    await page.route('**/q-gcrs.example.test/**', (route: Route) =>
+      route.fulfill({ status: 200, contentType: 'text/plain', body: '' })
+    );
+
+    await page.goto(FIXTURE);
+    await waitForImageSourceReady(page);
+
+    await clickMap(page, 0.5, 0.5);
+
+    await expect
+      .poll(() => readHighlightState(page))
+      .toEqual({ source: true, fill: true, line: true, circle: true });
+  });
+
+  test('query-only layer\u2019s <map-link rel="license"> surfaces in the attribution popover', async ({
+    page
+  }) => {
+    // A layer whose only renderable child is `<map-link rel="query">`
+    // registers no MapLibre source/image layer, so its license text
+    // has nothing to ride on. The viewer's query-click coordinator
+    // surfaces it via the attribution control's standalone-attribution
+    // slot (setExtraAttributions). Verified here for lyr-mapij, which
+    // carries a license link but no visible rendering.
+    await stubQueryHosts(page, '<p>html</p>', 'text');
+    await page.goto(FIXTURE);
+    await waitForImageSourceReady(page);
+
+    // Force the compact <details> open so the inner popover is queryable.
+    await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer');
+      const details = v?.shadowRoot?.querySelector<HTMLDetailsElement>(
+        '.maplibregl-ctrl-attrib'
+      );
+      if (details) {
+        details.open = true;
+        details.classList.add('maplibregl-compact-show');
+      }
+    });
+
+    const attributionHtml = await page.evaluate(() => {
+      const v = document.querySelector('mapml-viewer');
+      return (
+        v?.shadowRoot?.querySelector('.maplibregl-ctrl-attrib-inner')
+          ?.innerHTML ?? null
+      );
+    });
+    expect(attributionHtml).toContain('q-mapij.example.test/license');
   });
 
   test('GeoJSON response derives a centroid \u2192 "Zoom to here" link is present and jumps to the feature', async ({

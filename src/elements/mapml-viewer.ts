@@ -1404,6 +1404,10 @@ ${debugOverlayCss}`;
     // active" predicate from false to true and reveal the reticle
     // (if the canvas is already keyboard-focused).
     this.#updateCrosshairVisibility();
+    // Surface the owning layer's license in the attribution control.
+    // A query-only layer registers no MapLibre source, so its
+    // `<map-link rel="license">` text would otherwise be lost.
+    this.#syncQueryAttributions();
   }
 
   /**
@@ -1424,6 +1428,28 @@ ${debugOverlayCss}`;
     // Reticle may need to hide when the last queryable link is
     // removed (or the last visible one).
     this.#updateCrosshairVisibility();
+    // Drop the (now-departed) layer's query-only attribution entry.
+    this.#syncQueryAttributions();
+  }
+
+  /**
+   * Push the current set of query-only layer attributions into the
+   * attribution control. Reads each registered link's
+   * {@link MapLink.queryAttribution} live, so this reflects the
+   * present `<map-link rel="license">` state each time it runs.
+   * No-op until the attribution control is installed; callers that
+   * may run before install (e.g. {@link registerQueryLink} during
+   * the connect race) are covered by a re-sync in
+   * {@link #installAttribution}.
+   */
+  #syncQueryAttributions(): void {
+    if (!this.#attribution) return;
+    const attrs: string[] = [];
+    for (const link of this.#queryLinks) {
+      const a = link.queryAttribution;
+      if (a) attrs.push(a);
+    }
+    this.#attribution.setExtraAttributions(attrs);
   }
 
   #installQueryClickListener(): void {
@@ -2231,6 +2257,10 @@ ${debugOverlayCss}`;
       locale: this.locale
     });
     this.#renderer.addControl(this.#attribution, 'bottom-right');
+
+    // Query links may have registered before the control existed
+    // (connect race); surface their layers' licenses now.
+    this.#syncQueryAttributions();
 
     const map = this.#renderer.map;
     if (!map) return;

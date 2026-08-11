@@ -2,6 +2,7 @@ import { osmtilePcrsToGcrs } from './crs';
 import {
   parseGeometryCS,
   shapesFromGeometry,
+  shapesToGeoJson,
   shapesToPcrsBounds
 } from './feature';
 import { geojson2mapml, type GeoJsonFeature, type GeoJsonInput } from './geojson2mapml';
@@ -67,6 +68,19 @@ export interface QueryFeatureProperties {
    * recenters without changing zoom level.
    */
   zoom?: number;
+  /**
+   * GCRS (WGS84 lon/lat) GeoJSON geometries for this feature, used to
+   * paint a transient highlight overlay on the map while the query
+   * popup is open. One entry per shape in the returned
+   * `<map-geometry>` (a multi-shape geometry yields several). Present
+   * for MapML and GeoJSON query responses that carry geometry
+   * (including WMS GetFeatureInfo rows whose null geometry was
+   * replaced by a Point at the click); absent for HTML / plain-text
+   * responses. Matches MapML.js's `QueryHandler._query`, which adds
+   * the returned features to the map as a highlighted feature layer
+   * for the lifetime of the popup.
+   */
+  highlightGeometries?: GeoJSON.Geometry[];
 }
 
 /**
@@ -293,7 +307,31 @@ function mapFeatureElementToQueryProperties(
   // one is declared).
   let centroid: { lng: number; lat: number } | null = null;
   if (geometryEl !== null) {
-    centroid = geometryCentroid(geometryEl, projection, defaultCs);
+    const cs = parseGeometryCS(geometryEl.getAttribute('cs')) ?? defaultCs;
+    const shapes = shapesFromGeometry(geometryEl);
+    if (shapes.length > 0) {
+      // Centroid: PCRS bbox centre reprojected to GCRS. Matches
+      // MapML.js's `<a class="mapml-zoom-link">`, which averages the
+      // feature's GCRS corners. Point geometries collapse the bbox
+      // to a single coordinate so the centre *is* the point.
+      const bounds = shapesToPcrsBounds(shapes, cs, projection);
+      if (bounds !== null) {
+        const [minX, minY] = bounds.min;
+        const [maxX, maxY] = bounds.max;
+        const [lng, lat] = osmtilePcrsToGcrs(
+          (minX + maxX) / 2,
+          (minY + maxY) / 2
+        );
+        centroid = { lng, lat };
+      }
+      // Transient highlight overlay geometry (GCRS lon/lat). One
+      // GeoJSON geometry per shape so the renderer can paint the
+      // returned feature on the map for the popup's lifetime.
+      const geoms = shapesToGeoJson(shapes, cs, projection)
+        .map((f) => f.geometry)
+        .filter((g): g is GeoJSON.Geometry => g != null);
+      if (geoms.length > 0) props.highlightGeometries = geoms;
+    }
   }
   if (centroid === null) {
     centroid = { lng: clickLng, lat: clickLat };
@@ -308,41 +346,6 @@ function mapFeatureElementToQueryProperties(
   props.zoom = Number.isFinite(zoomAttrN) ? zoomAttrN : currentZoom;
 
   return props;
-}
-
-/**
- * Compute a GCRS centroid `{lng, lat}` for a `<map-geometry>`
- * element. Reads the geometry's own `cs` attribute (see
- * {@link parseGeometryCS}); when absent, falls back to `defaultCs`
- * which the caller sourced from `<map-meta name="cs">` at the
- * document level (MapML) or from a projected-coordinate heuristic
- * (GeoJSON). Delegates to {@link shapesFromGeometry} +
- * {@link shapesToPcrsBounds} to derive a PCRS bbox, then reprojects
- * the bbox centre back to GCRS. Returns `null` when the geometry
- * has no readable shapes (e.g. an empty `<map-geometry>` element or
- * unsupported CS).
- *
- * The bbox-centre approach matches MapML.js's `<a
- * class="mapml-zoom-link">`, which reads
- * `featureEl.extent.topLeft.gcrs` / `bottomRight.gcrs` and averages
- * them via `latLngBounds().getCenter()`. Point geometries collapse
- * the bbox to a single coordinate so the centre *is* the point.
- */
-function geometryCentroid(
-  geometryEl: Element,
-  projection: MapmlProjection,
-  defaultCs: 'gcrs' | 'pcrs'
-): { lng: number; lat: number } | null {
-  const csAttr = geometryEl.getAttribute('cs');
-  const cs = parseGeometryCS(csAttr) ?? defaultCs;
-  const shapes = shapesFromGeometry(geometryEl);
-  if (shapes.length === 0) return null;
-  const bounds = shapesToPcrsBounds(shapes, cs, projection);
-  if (bounds === null) return null;
-  const [minX, minY] = bounds.min;
-  const [maxX, maxY] = bounds.max;
-  const [lng, lat] = osmtilePcrsToGcrs((minX + maxX) / 2, (minY + maxY) / 2);
-  return { lng, lat };
 }
 
 /**
