@@ -29,6 +29,8 @@ import { ViewControl } from '../controls/ViewControl';
 import { viewControlCss } from '../controls/viewControl.css';
 import { StaticControl } from '../controls/StaticControl';
 import { staticControlCss } from '../controls/staticControl.css';
+import { CompassControl } from '../controls/CompassControl';
+import { compassControlCss } from '../controls/compassControl.css';
 import { FeatureIndexControl } from '../controls/FeatureIndexControl';
 import { featureIndexControlCss } from '../controls/featureIndexControl.css';
 import { ContextMenu } from '../controls/ContextMenu';
@@ -374,6 +376,7 @@ ${layerControlCss}
 ${reloadButtonCss}
 ${viewControlCss}
 ${staticControlCss}
+${compassControlCss}
 ${featureIndexControlCss}
 ${contextMenuCss}
 ${iconOverridesCss}
@@ -2346,9 +2349,16 @@ ${debugOverlayCss}`;
         this.locale
       );
     }
-    // top-right (below the layer control): view toggle. Opt-in via
+    // top-right (below the layer control, above the view toggle): compass.
+    // Opt-in via `controlslist="compass"` (default-off). Installed after the
+    // LayerControl so MapLibre stacks it beneath.
+    if (!this.#controls.compass && has('compass')) {
+      this.#controls.compass = new CompassControl(this);
+      this.#renderer.addControl(this.#controls.compass, 'top-right');
+    }
+    // top-right (below the compass): view toggle. Opt-in via
     // `controlslist="view"` (default-off, like search / geolocation).
-    // Installed after the LayerControl so MapLibre stacks it beneath.
+    // Installed after the compass so MapLibre stacks it beneath.
     if (!this.#controls.viewControl && has('view')) {
       this.#controls.viewControl = new ViewControl(this);
       this.#renderer.addControl(this.#controls.viewControl, 'top-right');
@@ -2788,6 +2798,7 @@ interface ControlsBag {
   reload?: ReloadButton;
   fullscreen?: maplibregl.FullscreenControl;
   layerControl?: LayerControl;
+  compass?: CompassControl;
   viewControl?: ViewControl;
   staticControl?: StaticControl;
   featureIndexControl?: FeatureIndexControl;

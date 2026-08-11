@@ -96,6 +96,10 @@ export interface Locale {
   // Opt-in via `controlslist="static"`.
   /** `title` / `aria-label` for the static-toggle button. */
   btnStatic: string;
+  // Compass control — resets the camera to north-up. Opt-in via
+  // `controlslist="compass"`.
+  /** `title` / `aria-label` for the compass (reset-north) button. */
+  btnCompass: string;
   // Feature-index overlay control — the numbered a11y list of features
   // overlapping the map-centre reticle. Opt-in via
   // `controlslist="featureindex"`.
@@ -257,6 +261,7 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'viewGlobe',
   'viewPerspective',
   'btnStatic',
+  'btnCompass',
   'btnFeatureIndex',
   'fIndexNoFeatures',
   'fIndexMoreResults',
