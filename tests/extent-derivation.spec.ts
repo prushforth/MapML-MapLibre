@@ -338,6 +338,74 @@ test.describe('<map-layer>.extent \u2014 envelope shape (MapML.js parity)', () =
     // picks up the parent layer's meta \u2014 4..4.
     expect(ext.zoom).toEqual({ minZoom: 4, maxZoom: 4 });
   });
+
+  test('updates when a <map-extent> is added and reverts to the whole projection extent when it is removed', async ({
+    page
+  }) => {
+    // Ports the dynamic half of MapML.js's map-extent.test.js tests
+    // "An empty layer's extent equals projection extent + it updates
+    // once content is added" and "map-extent.extent set by map-meta
+    // and/or map-inputs". An empty layer reports the whole projection
+    // extent; adding a bounded <map-extent> narrows the layer's
+    // envelope to that extent; removing it reverts to the projection
+    // extent.
+    await build(
+      page,
+      `
+      <mapml-viewer controls lat="0" lon="0" zoom="2"
+                    style="width:500px;height:400px">
+        <map-layer data-testid="lyr" label="Empty" checked></map-layer>
+      </mapml-viewer>
+      `
+    );
+
+    const lyr = page.locator('[data-testid="lyr"]');
+    const readEnvelope = (): Promise<{
+      topLeft: { pcrs: { horizontal: number; vertical: number } };
+      bottomRight: { pcrs: { horizontal: number; vertical: number } };
+      zoom: { minZoom: number; maxZoom: number };
+    }> =>
+      lyr.evaluate((el) => (el as unknown as { extent: unknown }).extent as never);
+
+    // Empty layer → whole projection extent + native OSMTILE zoom range.
+    const empty = await readEnvelope();
+    expect(empty.topLeft.pcrs.horizontal).toBeCloseTo(-HALF_C, 3);
+    expect(empty.topLeft.pcrs.vertical).toBeCloseTo(HALF_C, 3);
+    expect(empty.bottomRight.pcrs.horizontal).toBeCloseTo(HALF_C, 3);
+    expect(empty.bottomRight.pcrs.vertical).toBeCloseTo(-HALF_C, 3);
+    expect(empty.zoom).toEqual({ minZoom: 0, maxZoom: 24 });
+
+    // Add a bounded <map-extent> (via <map-input> min/max + zoom meta).
+    await lyr.evaluate((el) => {
+      el.insertAdjacentHTML(
+        'beforeend',
+        `<map-extent units="OSMTILE" checked>
+           <map-meta name="zoom" content="min=3,max=6"></map-meta>
+           <map-input name="lon" type="location" axis="longitude" min="-10" max="0"></map-input>
+           <map-input name="lat" type="location" axis="latitude" min="40" max="50"></map-input>
+         </map-extent>`
+      );
+    });
+
+    // Layer envelope now equals the added extent (narrower than world),
+    // and the zoom range is the extent's declared 3..6.
+    await expect
+      .poll(async () => (await readEnvelope()).zoom)
+      .toEqual({ minZoom: 3, maxZoom: 6 });
+    const withExtent = await readEnvelope();
+    expect(withExtent.topLeft.pcrs.horizontal).toBeGreaterThan(-HALF_C);
+    expect(withExtent.bottomRight.pcrs.horizontal).toBeLessThan(HALF_C);
+
+    // Remove the extent → layer reverts to the whole projection extent.
+    await lyr.evaluate((el) => el.querySelector('map-extent')?.remove());
+
+    await expect
+      .poll(async () => (await readEnvelope()).zoom)
+      .toEqual({ minZoom: 0, maxZoom: 24 });
+    const reverted = await readEnvelope();
+    expect(reverted.topLeft.pcrs.horizontal).toBeCloseTo(-HALF_C, 3);
+    expect(reverted.bottomRight.pcrs.horizontal).toBeCloseTo(HALF_C, 3);
+  });
 });
 
 test.describe('<mapml-viewer>.extent \u2014 envelope shape (MapML.js parity)', () => {

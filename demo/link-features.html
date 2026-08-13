@@ -107,5 +107,39 @@
         </map-extent>
       </map-layer>
     </mapml-viewer>
+
+    <!--
+      Bounded remote-features layer used by the "disabled when panned
+      out of bounds" test (port of MapML.js templatedFeatures.test.js
+      case b). Its extent is constrained to an eastern-Canada bbox via
+      <map-meta name="extent">, so the layer is enabled at the fixture's
+      initial view (lat 45, lon -75) but becomes `disabled` once the map
+      is panned/zoomed outside those bounds. Kept in a <template> so it
+      doesn't perturb the source/feature counts the other tests assert;
+      the test clones it into the viewer on demand. See
+      tests/link-features.spec.ts.
+    -->
+    <template data-testid="bounded-features">
+      <map-layer data-testid="lyr-bounded" label="Bounded features" checked>
+        <map-extent units="OSMTILE" checked>
+          <map-meta
+            name="extent"
+            content="top-left-longitude=-80,top-left-latitude=47,bottom-right-longitude=-70,bottom-right-latitude=43"
+          ></map-meta>
+          <map-meta name="zoom" content="min=0,max=18"></map-meta>
+          <map-input name="z" type="zoom" min="0" max="18"></map-input>
+          <map-input name="w" type="width"></map-input>
+          <map-input name="h" type="height"></map-input>
+          <map-input name="xmin" type="location" units="gcrs" axis="longitude" position="top-left" min="-80" max="-70"></map-input>
+          <map-input name="ymin" type="location" units="gcrs" axis="latitude" position="bottom-left" min="43" max="47"></map-input>
+          <map-input name="xmax" type="location" units="gcrs" axis="longitude" position="bottom-right" min="-80" max="-70"></map-input>
+          <map-input name="ymax" type="location" units="gcrs" axis="latitude" position="top-right" min="43" max="47"></map-input>
+          <map-link
+            rel="features"
+            tref="https://features.example.test/mapml?w={w}&amp;h={h}&amp;z={z}&amp;bbox={xmin},{ymin},{xmax},{ymax}"
+          ></map-link>
+        </map-extent>
+      </map-layer>
+    </template>
   </body>
 </html>

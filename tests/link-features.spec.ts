@@ -729,4 +729,72 @@ test.describe('<map-link rel="features"> — upstream test parity', () => {
     const finalIds = await featureSourceIds(page);
     expect(finalIds).toEqual(initialIds);
   });
+
+  test('a bounded features layer becomes disabled when panned out of its declared bounds (templatedFeatures case b parity)', async ({
+    page
+  }) => {
+    // Port of MapML.js templatedFeatures.test.js's "templated features
+    // disabled when panned out of bounds". The bounded layer's extent
+    // is constrained to an eastern-Canada bbox via <map-meta
+    // name="extent">, so it renders at the fixture's initial view but
+    // must flip `disabled` once the viewport no longer overlaps those
+    // bounds. Cloned from a <template> so it doesn't perturb the other
+    // tests' source/feature counts.
+    await stubRemoteHost(page);
+    await page.goto(FIXTURE);
+    await waitForMapReady(page);
+
+    await page.evaluate(() => {
+      const tpl = document.querySelector(
+        'template[data-testid="bounded-features"]'
+      ) as HTMLTemplateElement;
+      const viewer = document.querySelector('mapml-viewer') as HTMLElement;
+      viewer.appendChild(tpl.content.cloneNode(true));
+    });
+
+    const bounded = page.locator('map-layer[data-testid="lyr-bounded"]');
+    await bounded.waitFor({ state: 'attached' });
+
+    // Enabled at the initial in-bounds view (lat 45, lon -75).
+    await expect
+      .poll(() =>
+        bounded.evaluate((el) => (el as unknown as { disabled: boolean }).disabled)
+      )
+      .toBe(false);
+
+    // Pan far away — Sydney, Australia — outside the eastern-Canada
+    // bbox. The layer's sole (features) template no longer overlaps
+    // the viewport, so the extent + layer must go disabled.
+    await page.evaluate(async () => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer: {
+          map: {
+            jumpTo(o: { center: [number, number]; zoom: number }): void;
+            once(e: string, cb: () => void): void;
+            isMoving(): boolean;
+          };
+        };
+      };
+      v.renderer.map.jumpTo({ center: [151.21, -33.87], zoom: 6 });
+      if (v.renderer.map.isMoving()) {
+        await new Promise<void>((r) => v.renderer.map.once('moveend', r));
+      }
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    });
+
+    await expect
+      .poll(() =>
+        bounded.evaluate((el) => (el as unknown as { disabled: boolean }).disabled)
+      )
+      .toBe(true);
+
+    // The layer-control checkbox for the disabled layer is inert.
+    await page.locator('mapml-viewer .mapml-layer-control').hover();
+    const fieldset = page
+      .locator('mapml-viewer')
+      .locator('fieldset.mapml-layer-item', { hasText: 'Bounded features' });
+    await expect(fieldset).toHaveClass(/mapml-layer-item-disabled/);
+    const checkbox = fieldset.locator('input[type="checkbox"]').first();
+    await expect(checkbox).toBeDisabled();
+  });
 });

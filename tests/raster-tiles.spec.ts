@@ -389,4 +389,69 @@ test.describe('raster tile pipeline', () => {
     });
     expect(reflected).toBe('image/*');
   });
+
+  test('bbox-per-tile layer with no <map-input type="zoom"> still installs a layer and fetches tiles (upstream #669 parity)', async ({
+    page
+  }) => {
+    // Port of MapML.js issue #669 / templatedTileLayer.test.js's
+    // "Templated tile layer works without <map-input> for zoom level".
+    // Upstream asserts the layer survives (stays listed in the layer
+    // control) despite the extent declaring no zoom input. Here the
+    // renderer-truth equivalent: the bbox-per-tile (WMS GetMap) link
+    // installs its own `map-link-*` layer and its `mapmlwmstile://`
+    // handler fetches tiles from the fake host — proving zoom is
+    // derived from each tile's bbox rather than requiring a
+    // `<map-input type="zoom">`.
+    await stubFakeHosts(page);
+    const nozoomRequests: string[] = [];
+    await page.route('**/nozoom.example.test/**', (route: Route) => {
+      nozoomRequests.push(route.request().url());
+      return route.fulfill({ status: 200, contentType: 'image/png', body: ONE_PIXEL_PNG });
+    });
+
+    const warnings: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') warnings.push(msg.text());
+    });
+
+    await page.goto(FIXTURE);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
+    await page.waitForFunction(() => {
+      const v = document.querySelector('mapml-viewer') as unknown as {
+        renderer?: { map?: { getStyle(): { layers: Array<{ id: string }> } } };
+      };
+      return (v?.renderer?.map?.getStyle().layers ?? []).filter((l) => l.id.startsWith('map-link-')).length === 2;
+    });
+    const before = await rasterLayerCount(page);
+
+    await page.evaluate(() => {
+      const tpl = document.querySelector(
+        'template[data-testid="no-zoom-input"]'
+      ) as HTMLTemplateElement;
+      const viewer = document.querySelector('mapml-viewer') as HTMLElement;
+      viewer.appendChild(tpl.content.cloneNode(true));
+    });
+
+    // The layer installs even though its extent declares no zoom input.
+    await expect
+      .poll(() => rasterLayerCount(page), { timeout: 5000 })
+      .toBe(before + 1);
+
+    // And it actually fetches tiles from the bbox WMS endpoint.
+    await expect.poll(() => nozoomRequests.length, { timeout: 5000 }).toBeGreaterThan(0);
+
+    // Every request carries a well-formed 4-number bbox (the corner
+    // tokens were substituted per tile), and no template-evaluation
+    // warning fired for the missing zoom input.
+    for (const url of nozoomRequests) {
+      const bbox = new URL(url).searchParams.get('bbox');
+      expect(bbox).not.toBeNull();
+      const parts = (bbox ?? '').split(',').map(Number);
+      expect(parts).toHaveLength(4);
+      expect(parts.every((n) => Number.isFinite(n))).toBe(true);
+    }
+    expect(
+      warnings.find((w) => /nozoom/i.test(w) || /no <map-input/i.test(w))
+    ).toBeUndefined();
+  });
 });
