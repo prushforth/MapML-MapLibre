@@ -15,6 +15,14 @@ export default defineConfig(({ command }) => ({
           sourcemap: true
         }
       : undefined,
+  // Resolve emitted asset URLs (e.g. the MapLibre worker chunk) relative to
+  // the module via import.meta.url, so dist/ works when copied anywhere
+  // rather than assuming the assets live at the server root.
+  experimental: {
+    renderBuiltUrl() {
+      return { relative: true };
+    }
+  },
   // MapLibre's background worker ships as a sibling ESM chunk referenced
   // via `?worker&url`; keep the emitted worker ESM so its internal
   // imports resolve.
