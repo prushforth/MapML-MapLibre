@@ -725,17 +725,22 @@ export class MapExtent extends HTMLElement {
 
   /**
    * Compare this extent's raw `units` attribute against the viewer's
-   * raw `projection` attribute. We deliberately bypass the sanitising
-   * `units` getter (which folds unknown values to `OSMTILE`) so that
-   * an author-written `units="CBMTILE"` is correctly detected as a
-   * mismatch when the viewer is `OSMTILE`. Missing attributes fall
-   * back to the same `OSMTILE` default the getters use.
+   * **effective** projection (the `projection` getter, which folds an
+   * unsupported author value such as `CBMTILE` down to the renderable
+   * `OSMTILE`). We bypass only the sanitising `units` getter — reading
+   * the raw `units` attribute — so an author-written `units="CBMTILE"`
+   * is still recognised as its own projection. Using the effective
+   * viewer projection (not the raw `projection` attribute) means that
+   * when a `projection="CBMTILE"` viewer degrades to `OSMTILE`, a
+   * sibling `units="OSMTILE"` extent matches (stays enabled and draws)
+   * while the un-renderable `units="CBMTILE"` extent is disabled.
+   * Missing attributes fall back to the same `OSMTILE` default the
+   * getters use.
    */
   #projectionMatch(): boolean {
     const rawUnits = this.getAttribute('units') ?? 'OSMTILE';
-    const rawViewerProj =
-      this.viewer?.getAttribute('projection') ?? 'OSMTILE';
-    return rawUnits.toUpperCase() === rawViewerProj.toUpperCase();
+    const effectiveViewerProj = this.viewer?.projection ?? 'OSMTILE';
+    return rawUnits.toUpperCase() === effectiveViewerProj.toUpperCase();
   }
 
   /**
