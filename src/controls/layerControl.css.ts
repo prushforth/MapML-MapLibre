@@ -153,7 +153,9 @@ label.mapml-layer-item-toggle:has(:focus-visible)
   border: 1px solid #fff;
   margin: 0;
   padding: 0;
-  min-height: 44px;
+  /* 40px matches the collapsed toggle + standalone controls, so a single-layer
+     control doesn't grow (shifting controls below) when expanded on hover. */
+  min-height: 40px;
 }
 
 .mapml-layer-item:first-of-type,
@@ -191,10 +193,10 @@ label.mapml-layer-item-toggle:has(:focus-visible)
   align-items: center;
   display: flex;
   justify-content: center;
-  min-height: 44px;
-  min-width: 44px;
-  height: 44px;
-  width: 44px;
+  min-height: 40px;
+  min-width: 40px;
+  height: 40px;
+  width: 40px;
 }
 
 .mapml-layer-item-controls button span {
@@ -211,7 +213,7 @@ label.mapml-layer-item-toggle {
   display: inline-flex;
   align-items: center;
   width: 100%;
-  min-height: 44px;
+  min-height: 40px;
   cursor: pointer;
 }
 
