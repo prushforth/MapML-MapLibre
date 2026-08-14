@@ -60,7 +60,7 @@ test.describe('<map-a>', () => {
   test('registers as a custom element with expected attribute reflection', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     const info = await page.evaluate(() => {
@@ -119,7 +119,7 @@ test.describe('<map-a>', () => {
   test('emits linkHref / linkTarget / linkType into the aggregated GeoJSON source', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Reach into the layer's aggregated FeatureCollection and pick
@@ -182,7 +182,7 @@ test.describe('<map-a>', () => {
   test('keyboard Enter on a pan-only `<map-a>` link pans the viewer', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Direct-focus the Toronto proxy so we don't have to guess the
@@ -242,7 +242,7 @@ test.describe('<map-a>', () => {
   test('keyboard Enter on a `_blank` + text/html `<map-a>` calls window.open', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Stub `window.open` so we can assert the URL without actually
@@ -278,7 +278,7 @@ test.describe('<map-a>', () => {
   test('keyboard Enter on a `<map-a target="_top">` navigates the top window', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Point the `_top` link at a same-origin URL so we can observe
@@ -313,7 +313,7 @@ test.describe('<map-a>', () => {
   test('keyboard Enter on a non-linked feature opens the properties popup', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     await page.evaluate(() => {
@@ -390,7 +390,7 @@ test.describe('<map-a>', () => {
   test('`_blank` (non-html) appends a new `<map-layer src=…>` at the end of the viewer', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     const layersBefore = await page.evaluate(() =>
@@ -426,7 +426,7 @@ test.describe('<map-a>', () => {
   test('`_parent` removes every sibling `<map-layer>` and replaces the owning layer with the new one', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     await pressEnterOn(page, 'Vancouver');
@@ -451,7 +451,7 @@ test.describe('<map-a>', () => {
   test('`_self` (default) replaces just the owning `<map-layer>` in place', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     await pressEnterOn(page, 'Winnipeg');

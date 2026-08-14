@@ -64,7 +64,7 @@ test.describe('<map-layer src="…"> — remote content (Slice B)', () => {
   test('Rm.1 fetches src, parses XML, and grafts <map-head>/<map-body> children into the shadow root', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'remote-osm');
 
@@ -102,7 +102,7 @@ test.describe('<map-layer src="…"> — remote content (Slice B)', () => {
   test('Rm.2 grafted <map-extent> upgrades to its custom-element class', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'remote-osm');
 
@@ -148,7 +148,7 @@ test.describe('<map-layer src="…"> — remote content (Slice B)', () => {
   test('Rm.3 <map-title> in remote doc wins over the label attribute', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'remote-osm');
 
@@ -171,7 +171,7 @@ test.describe('<map-layer src="…"> — remote content (Slice B)', () => {
   test('Rm.4 <map-link rel="license"> from remote <map-head> surfaces in the attribution popover', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'remote-osm');
 
@@ -199,7 +199,7 @@ test.describe('<map-layer src="…"> — remote content (Slice B)', () => {
       if (url.includes('tile.openstreetmap.org')) tileRequests.push(url);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'remote-osm');
 
@@ -229,7 +229,7 @@ test.describe('<map-layer src="…"> — remote content (Slice B)', () => {
   test('Rm.7 layer.extent reflects the remote extent envelope', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'remote-osm');
 
@@ -265,7 +265,7 @@ test.describe('<map-layer src="…"> — remote content (Slice B)', () => {
 
     // Load a bare fixture without the remote layer, then inject a
     // second layer whose src fails so we can observe the error.
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'remote-osm');
 
@@ -338,7 +338,7 @@ test.describe('<map-layer src="…"> — remote content (Slice B)', () => {
       })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'remote-osm');
 

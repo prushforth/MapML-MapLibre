@@ -89,7 +89,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
       else if (p.host === 'wms-gcrs') gcrsReqs.push(p);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     await expect.poll(() => pcrsReqs.length).toBeGreaterThan(0);
@@ -122,7 +122,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
       if (p?.host === 'wms-pcrs') pcrsReqs.push(p);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => pcrsReqs.length).toBeGreaterThan(0);
 
@@ -160,7 +160,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
       if (p?.host === 'wms-gcrs') gcrsReqs.push(p);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => gcrsReqs.length).toBeGreaterThan(0);
 
@@ -197,7 +197,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => requestBboxes.length).toBeGreaterThan(0);
     const initialBbox = requestBboxes[0];
@@ -218,7 +218,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
 
   test('installs a MapLibre `type: "image"` source, not raster/geojson', async ({ page }) => {
     await stubFakeHosts(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBe(2);
 
@@ -232,7 +232,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
 
   test('removing a <map-layer> tears down the image source', async ({ page }) => {
     await stubFakeHosts(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBe(2);
 
@@ -248,7 +248,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
 
   test('license link surfaces in the attribution popover', async ({ page }) => {
     await stubFakeHosts(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBe(2);
 
@@ -291,7 +291,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBe(2);
     const before = (await layerIds(page)).length;
@@ -348,7 +348,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
       if (p?.host === 'wms-gcrs') gcrsReqs.push(p);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBe(2);
 
@@ -395,7 +395,7 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBe(2);
     const before = (await layerIds(page)).length;

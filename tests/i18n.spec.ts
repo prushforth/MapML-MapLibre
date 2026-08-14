@@ -122,7 +122,7 @@ async function rightClick(viewer: Locator): Promise<void> {
 
 test.describe('locale — invariants and M globals', () => {
   test('every bundled locale exposes the same keys as English', async ({ page }) => {
-    await page.goto('/demo/i18n.html');
+    await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
     await page.waitForFunction(
       () => (window as unknown as { M?: { options: unknown } }).M !== undefined
     );
@@ -148,7 +148,7 @@ test.describe('locale — invariants and M globals', () => {
   test('M.options exposes locale + one bundle per language and freezes the bundles', async ({
     page
   }) => {
-    await page.goto('/demo/i18n.html');
+    await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
     await page.waitForFunction(
       () => (window as unknown as { M?: { options: unknown } }).M !== undefined
     );
@@ -171,6 +171,7 @@ test.describe('locale — invariants and M globals', () => {
         'announceMovement',
         'defaultExtCoor',
         'defaultLocCoor',
+        'featureIndexOverlayOption',
         'locale',
         'localeEn',
         'localeFr',
@@ -192,7 +193,7 @@ test.describe('locale — invariants and M globals', () => {
 
 test.describe('locale — per-viewer :lang() resolution', () => {
   test('each viewer picks the bundle matching its lang attribute', async ({ page }) => {
-    await page.goto('/demo/i18n.html');
+    await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
     for (const lang of LANGUAGES) {
       const viewer = page.getByTestId(lang);
       const active = await viewer.evaluate((el) => {
@@ -211,7 +212,7 @@ test.describe('locale — per-viewer :lang() resolution', () => {
 test.describe('locale — context menu', () => {
   for (const lang of LANGUAGES) {
     test(`${lang}: context menu items match locale`, async ({ page }) => {
-      await page.goto('/demo/i18n.html');
+      await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
       const viewer = page.getByTestId(lang);
       await viewer.locator('canvas.maplibregl-canvas').waitFor();
       await rightClick(viewer);
@@ -241,7 +242,7 @@ test.describe('locale — layer control', () => {
     test(`${lang}: layer + extent titles and opacity summary match locale`, async ({
       page
     }) => {
-      await page.goto('/demo/i18n.html');
+      await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
       const viewer = page.getByTestId(lang);
       const control = viewer.locator('.mapml-layer-control');
       await control.hover();
@@ -285,7 +286,7 @@ test.describe('locale — top-left buttons (zoom / fullscreen / reload)', () => 
     test(`${lang}: zoom in/out, fullscreen, and reload titles match locale`, async ({
       page
     }) => {
-      await page.goto('/demo/i18n.html');
+      await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
       const viewer = page.getByTestId(lang);
       await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -320,7 +321,7 @@ test.describe('locale — top-left buttons (zoom / fullscreen / reload)', () => 
 test.describe('locale — attribution toggle aria-label', () => {
   for (const lang of LANGUAGES) {
     test(`${lang}: attribution toggle uses btnAttribution`, async ({ page }) => {
-      await page.goto('/demo/i18n.html');
+      await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
       const viewer = page.getByTestId(lang);
       await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -347,7 +348,7 @@ test.describe('locale — geolocate control', () => {
     test(`${lang}: title cycles btnLocTrackOff → On → LastKnown as state classes change`, async ({
       page
     }) => {
-      await page.goto('/demo/i18n.html');
+      await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
       await enableGeolocation(page);
 
       const viewer = page.getByTestId(lang);
@@ -415,7 +416,7 @@ test.describe('locale — geolocate control', () => {
       //      MapmlGeolocateControl caches a lastFix + attaches its popup.
       //   3. Toggling the state classes MapLibre would toggle in
       //      ACTIVE_LOCK / BACKGROUND transitions.
-      await page.goto('/demo/i18n.html');
+      await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
       await enableGeolocation(page);
 
       const viewer = page.getByTestId(lang);
@@ -501,7 +502,7 @@ test.describe('locale — geolocate control', () => {
     // manually because MapLibre's marker isn't focusable). This test
     // only covers focus ordering; the localised label content is
     // covered by the per-language tests above. English fixture only.
-    await page.goto('/demo/i18n.html');
+    await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
     await enableGeolocation(page);
     const viewer = page.getByTestId('english');
     const btn = viewer.locator('button.maplibregl-ctrl-geolocate');
@@ -569,7 +570,7 @@ async function enableGeolocation(page: Page): Promise<void> {
 
 test.describe('locale — <map-options> runtime override', () => {
   test('injected locale replaces M.options.locale before viewers connect', async ({ page }) => {
-    await page.goto('/demo/i18n-options.html');
+    await page.goto('/demo/i18n-options.html', { waitUntil: 'networkidle' });
     await page.waitForFunction(
       () => (window as unknown as { M?: { options: unknown } }).M !== undefined
     );
@@ -594,7 +595,7 @@ test.describe('locale — <map-options> runtime override', () => {
   test('viewer with lang="browser-language" falls through to injected locale', async ({
     page
   }) => {
-    await page.goto('/demo/i18n-options.html');
+    await page.goto('/demo/i18n-options.html', { waitUntil: 'networkidle' });
     const viewer = page.getByTestId('browser');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 

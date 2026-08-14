@@ -136,7 +136,7 @@ test.describe('Spearfish WMS-bbox text/mapml tiles (recorded GeoServer)', () => 
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Features harvested from the per-tile documents.

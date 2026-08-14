@@ -239,7 +239,7 @@ test.describe('<map-link rel="tile" type="text/mapml"> (WMS-bbox)', () => {
     });
 
     await stubHosts(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     await expect.poll(() => tileBboxes.length, { timeout: 10000 }).toBeGreaterThan(0);
@@ -271,7 +271,7 @@ test.describe('<map-link rel="tile" type="text/mapml"> (WMS-bbox)', () => {
     page
   }) => {
     await stubHosts(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     const sourceId = await waitForFeatureSourceId(page);
@@ -299,7 +299,7 @@ test.describe('<map-link rel="tile" type="text/mapml"> (WMS-bbox)', () => {
     page
   }) => {
     await stubHosts(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     await expect
@@ -323,7 +323,7 @@ test.describe('<map-link rel="tile" type="text/mapml"> (WMS-bbox)', () => {
     });
 
     await stubHosts(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     await clickMapCentre(page);
 

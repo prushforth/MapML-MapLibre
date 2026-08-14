@@ -205,7 +205,7 @@ test.describe('<map-link rel="features"> — fetched tiles', () => {
     await stubTileFeaturesHost(page, record);
     await stubTileImageHost(page, tileRequests);
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // The link fetched text/mapml for the current view.
@@ -242,7 +242,7 @@ test.describe('<map-link rel="features"> — fetched tiles', () => {
     await stubTileFeaturesHost(page, record);
     await stubTileImageHost(page, tileRequests);
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     await expect.poll(() => record.featureRequests).toBeGreaterThan(0);
 

@@ -117,7 +117,7 @@ test.describe('MapLibre-native fullscreen control button', () => {
   test('clicking the fullscreen button sets document.fullscreenElement to the viewer host', async ({
     page
   }) => {
-    await page.goto(FIXTURE_ONE);
+    await page.goto(FIXTURE_ONE, { waitUntil: 'networkidle' });
     await waitForViewers(page, 1);
     const viewer = page.locator('mapml-viewer');
 
@@ -140,7 +140,7 @@ test.describe('MapLibre-native fullscreen control button', () => {
   });
 
   test('second click on the same button exits fullscreen', async ({ page }) => {
-    await page.goto(FIXTURE_ONE);
+    await page.goto(FIXTURE_ONE, { waitUntil: 'networkidle' });
     await waitForViewers(page, 1);
     const viewer = page.locator('mapml-viewer');
     const btn = singleFullscreenButton(page);
@@ -163,7 +163,7 @@ test.describe('MapLibre-native fullscreen control button', () => {
   test('multi-viewer: clicking each viewer\'s button targets that viewer\'s host', async ({
     page
   }) => {
-    await page.goto(FIXTURE_TWO);
+    await page.goto(FIXTURE_TWO, { waitUntil: 'networkidle' });
     await waitForViewers(page, 2);
 
     // Enter fullscreen on the first viewer.
@@ -196,7 +196,7 @@ test.describe('MapLibre-native fullscreen control button', () => {
     // clickable in the mocked API, and its click swaps
     // `document.fullscreenElement` to the second viewer. Both shapes
     // preserve the "only one at a time" invariant.
-    await page.goto(FIXTURE_TWO);
+    await page.goto(FIXTURE_TWO, { waitUntil: 'networkidle' });
     await waitForViewers(page, 2);
 
     await fullscreenButton(page, 'map1').click();

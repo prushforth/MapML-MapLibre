@@ -136,7 +136,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       if (p?.host === 'q-mapij') mapijReqs.push(p);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     const { x, y } = await clickMap(page, 0.4, 0.6);
@@ -182,7 +182,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       if (p?.host === 'q-mapij') reqs.push(p);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     // Switch to the globe and settle.
@@ -263,7 +263,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       if (p?.host === 'q-gcrs') gcrsReqs.push(p);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     // Read what MapLibre thinks the (lng, lat) is at the click point,
@@ -306,7 +306,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     const htmlBody = '<h1>Feature 42</h1><p>species: mapleus canadensis</p>';
     await stubQueryHosts(page, htmlBody, '');
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -345,7 +345,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
   test('plain-text response opens a popup with <pre>-wrapped text', async ({ page }) => {
     await stubQueryHosts(page, '', 'name: Ottawa\npopulation: 1000000');
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.7, 0.3);
@@ -379,7 +379,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       if (p?.host === 'q-gcrs') gcrsCount.push(1);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -398,7 +398,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       if (p?.host === 'q-gcrs') gcrsCount.push(1);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -424,7 +424,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     // to the queried layer).
     await stubQueryHosts(page, '<p>html</p>', 'text');
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     // Narrow to a single queried layer so intent is unambiguous.
@@ -470,7 +470,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     // that just left the map.
     await stubQueryHosts(page, '<p>html</p>', 'text');
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await page.evaluate(() => {
@@ -511,7 +511,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await page.evaluate(() => {
@@ -544,7 +544,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       if (/q-bad\.example\.test/.test(req.url())) badReqs.push(req.url());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await page.evaluate(() => {
@@ -597,7 +597,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     // Remove the gcrs layer so its listener doesn't compete for the
     // popup after we set the mapml one's response.
@@ -810,7 +810,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     // Remove mapij so gcrs's response is the last popup content.
     await page.evaluate(() => {
@@ -889,7 +889,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     // present, |< / >| enabled, < / > disabled).
     await stubQueryHosts(page, '<p>solo</p>', '');
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     // Isolate to just the mapij layer.
     await page.evaluate(() => {
@@ -943,7 +943,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/mapml', body: '' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -990,7 +990,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -1023,7 +1023,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     // Isolate to just the gcrs layer.
     await page.evaluate(() => {
@@ -1073,7 +1073,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
       document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
@@ -1142,7 +1142,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: '' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -1190,7 +1190,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: '' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -1244,7 +1244,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: '' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -1264,7 +1264,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     // slot (setExtraAttributions). Verified here for lyr-mapij, which
     // carries a license link but no visible rendering.
     await stubQueryHosts(page, '<p>html</p>', 'text');
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     // Force the compact <details> open so the inner popover is queryable.
@@ -1319,7 +1319,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
       document.querySelector('map-layer[data-testid="lyr-mapij"]')?.remove();
@@ -1382,7 +1382,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'hi' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     // Read what MapLibre thinks the click point's (lng, lat) is,
@@ -1492,7 +1492,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
       document.querySelector('map-layer[data-testid="lyr-mapij"]')?.remove();
@@ -1628,7 +1628,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       if (/q-gcrs\.example\.test/.test(req.url())) gcrsHits.push(1);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -1765,7 +1765,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       // no-op; we just don't want the test to fail on the warning
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -1811,7 +1811,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -1865,7 +1865,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -1931,7 +1931,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
       document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
@@ -2029,7 +2029,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
       document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
@@ -2095,7 +2095,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
       document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
@@ -2185,7 +2185,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       });
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     // Baseline: with both extents `checked`, a click hits both.
@@ -2274,7 +2274,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'x' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);
@@ -2339,7 +2339,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
       document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
@@ -2426,7 +2426,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
       document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
@@ -2504,7 +2504,7 @@ test.describe('<map-link rel="query"> popup keyboard support', () => {
       route.fulfill({ status: 200, contentType: 'application/geo+json', body: '{"type":"FeatureCollection","features":[]}' })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await clickMap(page, 0.5, 0.5);
 
@@ -2708,7 +2708,7 @@ test.describe('<map-link rel="query"> popup keyboard support', () => {
       })
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await clickMap(page, 0.5, 0.5);
 
@@ -2772,7 +2772,7 @@ test.describe('<map-link rel="query"> popup keyboard support', () => {
     // button`; this test pins the *query-response* path.
     await stubQueryHosts(page, '<p>hello html</p>', '');
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
     await clickMap(page, 0.5, 0.5);

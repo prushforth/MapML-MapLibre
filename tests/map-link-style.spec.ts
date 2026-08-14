@@ -103,7 +103,7 @@ test.describe('<map-link rel="style"> — alternate stylesheet radio group', () 
   test('renders a labelled radio group when the fetched doc advertises two styles', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'style-layer');
     await openLayerSettings(page);
@@ -131,7 +131,7 @@ test.describe('<map-link rel="style"> — alternate stylesheet radio group', () 
   test('the "self style" link is the initially-checked radio', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'style-layer');
     await openLayerSettings(page);
@@ -148,7 +148,7 @@ test.describe('<map-link rel="style"> — alternate stylesheet radio group', () 
   test('clicking the alternate radio dispatches changestyle and rewrites src', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'style-layer');
     await openLayerSettings(page);
@@ -227,7 +227,7 @@ test.describe('<map-link rel="style"> — alternate stylesheet radio group', () 
 </mapml->`
       })
     );
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'style-layer');
     await openLayerSettings(page);

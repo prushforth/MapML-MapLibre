@@ -2277,10 +2277,12 @@ ${debugOverlayCss}`;
       attrib.setAttribute('role', 'group');
       attrib.setAttribute('aria-label', 'Map data attribution');
     }
-    // MapLibre opens the compact <details> on initial render; close it
-    // once after the map settles. Subsequent attribution updates leave
-    // the open state alone because the compact classes are already set.
-    map.once('idle', () => {
+    // MapLibre opens the compact <details> on initial render and can
+    // re-open it when a source's attribution lands late (after an early
+    // `idle`). Collapse now if the map is already settled, and on every
+    // `idle` thereafter — the op is idempotent, and once MapLibre's
+    // `maplibregl-compact` class is set the panel no longer re-opens.
+    const collapse = (): void => {
       const a = map
         .getContainer()
         .querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
@@ -2288,7 +2290,9 @@ ${debugOverlayCss}`;
         a.removeAttribute('open');
         a.classList.remove('maplibregl-compact-show');
       }
-    });
+    };
+    if (map.loaded()) collapse();
+    map.on('idle', collapse);
   }
 
   async #installControls(): Promise<void> {

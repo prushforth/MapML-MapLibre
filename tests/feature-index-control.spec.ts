@@ -17,7 +17,7 @@ const FIXTURE = '/demo/feature-index-control.html';
 const PREF_FIXTURE = '/demo/feature-index-preference.html';
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   await page.locator('mapml-viewer .mapml-feature-index-button button').waitFor();
 }
@@ -37,7 +37,7 @@ function boxHidden(page: Page): Promise<boolean | null> {
 
 test.describe('controlslist="featureindex" control', () => {
   test('is not installed without the token', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.evaluate(() => {
       document.querySelector('mapml-viewer')!.setAttribute('controlslist', 'view');
@@ -65,7 +65,7 @@ test.describe('controlslist="featureindex" control', () => {
   });
 
   test('installs in the top-right well below the static control', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.evaluate(() => {
       document
@@ -136,7 +136,7 @@ test.describe('controlslist="featureindex" control', () => {
   test('a user preference forces the overlay on and disables the button', async ({
     page
   }) => {
-    await page.goto(PREF_FIXTURE);
+    await page.goto(PREF_FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.locator('mapml-viewer .mapml-feature-index-button button').waitFor();
     await page.waitForFunction(() => {

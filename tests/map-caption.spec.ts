@@ -32,7 +32,7 @@ async function expectAriaLabel(page: Page, expected: string | null): Promise<voi
 
 test.describe('map-caption', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/demo/map-caption.html');
+    await page.goto('/demo/map-caption.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
   });
 
@@ -81,7 +81,7 @@ test.describe('map-caption', () => {
   test('author-supplied aria-label wins over map-caption', async ({ page }) => {
     // Fixture sets aria-label="author-owns-this" on the viewer BEFORE
     // <map-caption> is parsed. The caption text must not clobber it.
-    await page.goto('/demo/map-caption-author-label.html');
+    await page.goto('/demo/map-caption-author-label.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await expectAriaLabel(page, 'author-owns-this');
   });

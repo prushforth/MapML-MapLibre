@@ -81,7 +81,7 @@ test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
       if (p?.host === 'wmstile-pcrs') pcrsReqs.push(p);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // A raster tile layer fetches multiple tiles per view. Wait for
@@ -146,7 +146,7 @@ test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
       if (p?.host === 'wmstile-gcrs') gcrsReqs.push(p);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => gcrsReqs.length, { timeout: 5000 }).toBeGreaterThanOrEqual(2);
 
@@ -182,7 +182,7 @@ test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => bboxes.length, { timeout: 5000 }).toBeGreaterThan(0);
 
@@ -207,7 +207,7 @@ test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
   test('installs a raster tile layer (not image / geojson)', async ({ page }) => {
     await stubFakeHosts(page);
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBeGreaterThanOrEqual(2);
@@ -227,7 +227,7 @@ test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Inject a bad-axis extent at runtime and wait for the warning

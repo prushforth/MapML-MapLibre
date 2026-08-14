@@ -41,7 +41,7 @@ test.describe('<map-link rel="stylesheet">', () => {
       }
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     const composite = await waitForComposite(page);
 
@@ -108,7 +108,7 @@ test.describe('<map-link rel="stylesheet">', () => {
       }
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     const composite = await waitForComposite(page);
     await page.evaluate(() => document.querySelector('map-style')?.remove());
@@ -173,7 +173,7 @@ test.describe('<map-link rel="stylesheet">', () => {
       }
     );
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     const composite = await waitForComposite(page);
     await page.evaluate(() => document.querySelector('map-style')?.remove());

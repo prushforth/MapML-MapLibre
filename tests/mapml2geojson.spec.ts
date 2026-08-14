@@ -16,7 +16,7 @@ import { expect, test } from '@playwright/test';
 
 test.describe('mapml2geojson', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   });
 

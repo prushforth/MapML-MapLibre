@@ -90,7 +90,7 @@ async function waitForFillExpression(
 }
 
 async function gotoFixture(page: Page): Promise<string> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   await page.evaluate(() => {
     const v = document.querySelector('mapml-viewer') as HTMLElement & {

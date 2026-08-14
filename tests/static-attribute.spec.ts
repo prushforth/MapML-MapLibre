@@ -13,7 +13,7 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = '/demo/static-attribute.html';
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   await page.locator('mapml-viewer .maplibregl-ctrl-zoom-in').waitFor();
 }

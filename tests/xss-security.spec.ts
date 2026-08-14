@@ -51,7 +51,7 @@ test.describe('XSS hardening', () => {
   test('`<map-a href="javascript:">` activation does not execute the URL', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     // Sentinel starts cleared. If `handleFeatureLink`'s scheme guard
@@ -91,7 +91,7 @@ test.describe('XSS hardening', () => {
   test('`<map-link rel="license" href="javascript:">` renders as inert text, not a link', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     const viewer = page.locator('mapml-viewer');
@@ -132,7 +132,7 @@ test.describe('XSS hardening', () => {
     test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
     test('is ignored — no `<map-layer>` is grafted', async ({ page }) => {
-      await page.goto(FIXTURE);
+      await page.goto(FIXTURE, { waitUntil: 'networkidle' });
       const viewer = page.locator('mapml-viewer');
       await viewer.locator('canvas.maplibregl-canvas').waitFor();
 

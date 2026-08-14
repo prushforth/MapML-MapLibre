@@ -24,7 +24,7 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = '/demo/map-extent.html';
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   // Expand the layer control so its checkboxes are hit-testable.
   await page.locator('mapml-viewer .mapml-layer-control').hover();

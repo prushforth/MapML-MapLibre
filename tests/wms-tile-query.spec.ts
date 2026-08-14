@@ -84,7 +84,7 @@ test.describe('<map-link rel="query"> tile-shaped (units="tilematrix")', () => {
       if (p) queries.push(p);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     await clickMapCentre(page);
 
@@ -140,7 +140,7 @@ test.describe('<map-link rel="query"> tile-shaped (units="tilematrix")', () => {
 
   test('the returned feature opens a popup', async ({ page }) => {
     await stubHosts(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     await clickMapCentre(page);
 

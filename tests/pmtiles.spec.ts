@@ -61,7 +61,7 @@ test.describe('pmtiles vector-tile pipeline', () => {
   test('the sibling MapLibre-style JSON stylesheet contributes one MapLibre style layer per entry', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Wait for the pmtiles source + style layers to be installed.
@@ -122,7 +122,7 @@ test.describe('pmtiles vector-tile pipeline', () => {
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Wait for at least one range request against the archive. The
@@ -138,7 +138,7 @@ test.describe('pmtiles vector-tile pipeline', () => {
     page.on('console', (msg) => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     // Give the async apply pipeline (`whenPmtilesStyleReady` + the
     // fetch) time to complete before we check for warnings.
@@ -155,7 +155,7 @@ test.describe('pmtiles vector-tile pipeline', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Clone the missing-stylesheet template into the viewer.
@@ -185,7 +185,7 @@ test.describe('pmtiles vector-tile pipeline', () => {
   test('unchecking the layer hides every pmtiles style layer', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => pmtilesLayers(page).then((l) => l.length)).toBe(8);
 
@@ -231,7 +231,7 @@ test.describe('pmtiles vector-tile pipeline', () => {
     // `<map-link>`'s attributeChangedCallback so the tile link
     // switches without the author having to remove/re-append the
     // element.
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Remove the default lyr-light so only the switching layer is
@@ -301,7 +301,7 @@ test.describe('pmtiles vector-tile pipeline', () => {
     // The generation counter bumped inside `#applyPmtilesStylesheet`
     // is what turns the identity match into a mismatch; verify the
     // sibling actually re-picks up the new `layers[]`.
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Initial fixture: light stylesheet backs the tile link \u2014 8 style

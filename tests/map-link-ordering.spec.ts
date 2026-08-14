@@ -74,7 +74,7 @@ test.describe('<map-link rel="tile"> sibling ordering', () => {
     page
   }) => {
     await stubTileHosts(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Wait until both raster layers are installed.

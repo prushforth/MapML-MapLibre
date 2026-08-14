@@ -30,7 +30,7 @@ async function openSettings(
 
 test.describe('initial opacity attribute', () => {
   test('<map-layer opacity> is reflected on the element', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const opacity = await page.evaluate(() => {
       const l = document.querySelector('map-layer') as unknown as { opacity: number };
       return l.opacity;
@@ -39,7 +39,7 @@ test.describe('initial opacity attribute', () => {
   });
 
   test('<map-extent opacity> is reflected on the element', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const opacity = await page.evaluate(() => {
       const e = document.querySelector('map-extent') as unknown as { opacity: number };
       return e.opacity;
@@ -48,7 +48,7 @@ test.describe('initial opacity attribute', () => {
   });
 
   test('<map-layer opacity> is reflected in its layer-control slider', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openSettings('fieldset.mapml-layer-item', page);
     const slider = page
       .locator('mapml-viewer')
@@ -59,7 +59,7 @@ test.describe('initial opacity attribute', () => {
   });
 
   test('<map-extent opacity> is reflected in its extent-control slider', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openSettings('fieldset.mapml-layer-item', page);
     // Also open the extent's own settings panel.
     const extentFieldset = page
@@ -76,7 +76,7 @@ test.describe('initial opacity attribute', () => {
   });
 
   test('<map-extent opacity> composes multiplicatively with <map-layer opacity> at parse time', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     // Layer + extent opacities compose multiplicatively via the
     // LayerGroup tree cascade (matches MapML.js Leaflet's CSS
     // opacity nesting: `layer._container > extent._container >
@@ -106,7 +106,7 @@ test.describe('initial opacity attribute', () => {
   });
 
   test('setAttribute("opacity", …) after load updates slider and renderer', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openSettings('fieldset.mapml-layer-item', page);
 
     // Change the extent opacity dynamically. Use 0.2 (an exact
@@ -168,7 +168,7 @@ const MULTI_FIXTURE = '/demo/multiple-extents-opacity.html';
 
 test.describe('multiple <map-extent opacity> attributes', () => {
   test('each extent reflects its own parse-time opacity attribute', async ({ page }) => {
-    await page.goto(MULTI_FIXTURE);
+    await page.goto(MULTI_FIXTURE, { waitUntil: 'networkidle' });
     const opacities = await page.evaluate(() => {
       const extents = Array.from(
         document.querySelectorAll('map-extent')
@@ -184,7 +184,7 @@ test.describe('multiple <map-extent opacity> attributes', () => {
   test('grouped-extents fieldset is hidden while every extent is hidden', async ({
     page
   }) => {
-    await page.goto(MULTI_FIXTURE);
+    await page.goto(MULTI_FIXTURE, { waitUntil: 'networkidle' });
     await openSettings('fieldset.mapml-layer-item', page);
     const grouped = page
       .locator('mapml-viewer')
@@ -200,7 +200,7 @@ test.describe('multiple <map-extent opacity> attributes', () => {
   test('un-hiding extents surfaces sliders with per-extent opacity values', async ({
     page
   }) => {
-    await page.goto(MULTI_FIXTURE);
+    await page.goto(MULTI_FIXTURE, { waitUntil: 'networkidle' });
     await openSettings('fieldset.mapml-layer-item', page);
     // Un-hide each `<map-extent>` so the grouped-extents fieldset
     // populates with per-extent fieldsets.

@@ -57,7 +57,7 @@ const OTTAWA_PHOTON = {
 };
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 }
 
@@ -793,7 +793,7 @@ test.describe('MapmlSearchControl — Phase 6 (multi-layer + i18n)', () => {
   test('button title + input placeholder + close-button title come from the viewer\'s locale (en/fr/uk)', async ({
     page
   }) => {
-    await page.goto('/demo/search-i18n.html');
+    await page.goto('/demo/search-i18n.html', { waitUntil: 'networkidle' });
     // Wait for all three viewers to have their canvases mounted.
     await page.locator('[data-testid="en"] canvas.maplibregl-canvas').waitFor();
     await page.locator('[data-testid="fr"] canvas.maplibregl-canvas').waitFor();

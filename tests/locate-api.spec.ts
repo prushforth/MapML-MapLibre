@@ -26,7 +26,7 @@ test.use({
 const FIXTURE = '/demo/locate-api.html';
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 }
 

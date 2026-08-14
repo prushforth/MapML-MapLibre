@@ -32,7 +32,7 @@ async function rightClickCanvas(page: Page): Promise<void> {
 
 test.describe('ContextMenu', () => {
   test('right-click on the canvas opens the menu; Escape closes it', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     const menu = viewer.locator(MENU);
@@ -46,7 +46,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('menu uses MapML locale labels (English: Back / Forward / Reload / View fullscreen / Toggle Controls)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -63,7 +63,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('Back/Forward/Reload items are disabled on a fresh viewer (history ring has one entry)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -76,7 +76,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('Back becomes enabled after a moveend pushes a second history entry; clicking Back rewinds', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -103,7 +103,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('Alt+ArrowLeft / Alt+ArrowRight navigate the history ring (map-wide; menu may be closed)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();
@@ -145,7 +145,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('Single-letter shortcut "T" is inert when the menu is closed (matches MapML.js)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();
@@ -157,7 +157,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('Toggle Controls (via menu) hides every MapLibre corner except the attribution control', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();
@@ -183,7 +183,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('ContextMenu key opens the menu and focuses the first enabled item', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();
@@ -200,7 +200,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('after move + Back to initial: Back+Reload disabled, Forward enabled (MapML.js parity)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();
@@ -224,7 +224,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('Reload empties the ring: Back, Forward, and Reload all disabled afterward', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();
@@ -254,7 +254,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('top-left Reload control disables when historyIndex returns to 0 (back-to-initial and after reload)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     const reloadBtn = viewer.locator('.mapml-reload-button button');
@@ -317,7 +317,7 @@ test.describe('ContextMenu', () => {
         return Promise.resolve();
       };
     });
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();
@@ -348,7 +348,7 @@ test.describe('ContextMenu', () => {
         return Promise.resolve();
       };
     });
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();
@@ -376,7 +376,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('Shift+F10 toggles the menu — second press closes it', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();
@@ -393,7 +393,7 @@ test.describe('ContextMenu', () => {
     // sibling of the main menu; Paste consumes the clipboard. Toggle
     // Debug Mode flips the debug overlay via viewer.toggleDebug().
     // \u2014 its localized label just reserves the slot.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -426,7 +426,7 @@ test.describe('ContextMenu', () => {
   });
 
   test('menu item order matches MapML.js (Back/Forward/Reload/Fullscreen/—/Copy/Paste/—/Toggle Controls/Toggle Debug/View Source)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -473,7 +473,7 @@ test.describe('ContextMenu \u2014 Copy submenu', () => {
   }
 
   test('Copy submenu contains Map / Extent / Location with localized labels', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -489,7 +489,7 @@ test.describe('ContextMenu \u2014 Copy submenu', () => {
   });
 
   test('Copy \u2192 Map writes the viewer\u2019s outerHTML to the clipboard', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -506,7 +506,7 @@ test.describe('ContextMenu \u2014 Copy submenu', () => {
   });
 
   test('Copy \u2192 Extent writes a <map-meta name="extent"> in PCRS (default)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -522,7 +522,7 @@ test.describe('ContextMenu \u2014 Copy submenu', () => {
   });
 
   test('Copy \u2192 Extent honors runtime override of M.options.defaultExtCoor (gcrs)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -541,7 +541,7 @@ test.describe('ContextMenu \u2014 Copy submenu', () => {
   });
 
   test('Copy \u2192 Location writes a <map-feature> in GCRS by default', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -559,7 +559,7 @@ test.describe('ContextMenu \u2014 Copy submenu', () => {
   });
 
   test('C key opens the Copy submenu with focus on the first submenu item', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -575,7 +575,7 @@ test.describe('ContextMenu \u2014 Copy submenu', () => {
   });
 
   test('ArrowLeft closes the submenu and returns focus to the Copy item', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -601,7 +601,7 @@ test.describe('ContextMenu \u2014 Paste', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
   test('P key pastes a <map-layer> snippet as a new layer', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -642,7 +642,7 @@ test.describe('ContextMenu \u2014 Paste', () => {
   });
 
   test('P key wraps a <map-feature> snippet in a Pasted Layer map-layer', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -673,7 +673,7 @@ test.describe('ContextMenu \u2014 Paste', () => {
     // re-tallied things. Fix: map-link#apply() and map-extent
     // #validateDisabled() now cascade up through the owning layer
     // so state settles inside the same connect microtask.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -711,7 +711,7 @@ test.describe('ContextMenu \u2014 Paste', () => {
     // MapML.js `Util._pasteLayer` routes JSON-shaped text to
     // `mapEl.geojson2mapml(JSON.parse(text))`. Our port replaces the
     // previous log-and-noop branch with the same call.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -774,7 +774,7 @@ test.describe('ContextMenu \u2014 Paste', () => {
   });
 
   test('P key pastes a GeoJSON FeatureCollection with one <map-feature> per input feature', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -842,7 +842,7 @@ test.describe('ContextMenu \u2014 Paste', () => {
       })
     );
 
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -892,7 +892,7 @@ test.describe('ContextMenu \u2014 Paste', () => {
       })
     );
 
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -936,7 +936,7 @@ test.describe('ContextMenu \u2014 View Source', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
   test('View Source item is present, enabled, labelled, and carries the V shortcut hint', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -953,7 +953,7 @@ test.describe('ContextMenu \u2014 View Source', () => {
     // `MapmlViewer.viewSource()` (so it opens a popup) and the
     // pretty-printer emits newline-separated indented markup rather
     // than a single long `outerHTML` line.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -979,7 +979,7 @@ test.describe('ContextMenu \u2014 View Source', () => {
     // MapML.js snapshots `outerHTML` in `connectedCallback` so pastes
     // don't drift the "source" away from the author's original
     // markup. We match \u2014 the snapshot lives in `#source`.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -1058,7 +1058,7 @@ test.describe('ContextMenu \u2014 arrow-key navigation', () => {
     // Reload are all disabled. Mouse-opened menu starts with
     // `#activeIndex = 0` (Back, disabled), so the first ArrowDown
     // skips forward to Fullscreen (the first enabled item).
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     await rightClickCanvas(page);
@@ -1104,7 +1104,7 @@ test.describe('ContextMenu \u2014 arrow-key navigation', () => {
     // toggle-debug is enabled too. Full cycle:
     //   back \u2192 forward \u2192 reload \u2192 fullscreen \u2192 copy \u2192 paste \u2192
     //   toggle-controls \u2192 view-source \u2192 wrap to back.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();
@@ -1153,7 +1153,7 @@ test.describe('ContextMenu \u2014 arrow-key navigation', () => {
   test('ArrowRight on Copy opens the submenu with focus on Map; ArrowDown wraps Map \u2192 Extent \u2192 Location \u2192 Map; ArrowLeft closes', async ({
     page
   }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');
     await canvas.waitFor();

@@ -73,7 +73,7 @@ test.describe('<map-layer src="…"> — Slice C (alternate + shadow-hosted tref
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     // Now flip the layer to point at the CBMTILE fixture (which has
@@ -129,7 +129,7 @@ test.describe('<map-layer src="…"> — Slice C (alternate + shadow-hosted tref
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     await page.evaluate(() => {
@@ -194,7 +194,7 @@ test.describe('<map-layer src="…"> — Slice C (alternate + shadow-hosted tref
       return route.fulfill({ status: 200, contentType: 'text/plain', body: 'wrong' });
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     // Point the layer at the nested MapML doc.
@@ -259,7 +259,7 @@ test.describe('<map-layer src="…"> — Slice C (alternate + shadow-hosted tref
       return route.fulfill({ status: 200, contentType: 'image/png', body: ONE_PIXEL_PNG });
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     await page.evaluate(() => {

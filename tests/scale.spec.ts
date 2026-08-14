@@ -28,7 +28,7 @@ async function waitForViewer(page: Page): Promise<void> {
 
 test.describe('MapmlScaleControl', () => {
   test('scale control is present and keyboard-focusable', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
 
@@ -41,7 +41,7 @@ test.describe('MapmlScaleControl', () => {
   });
 
   test('aria-label describes the current scale in words', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
 
@@ -55,7 +55,7 @@ test.describe('MapmlScaleControl', () => {
   });
 
   test('screen-reader live region mirrors the aria-label', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
 
@@ -103,7 +103,7 @@ test.describe('MapmlScaleControl', () => {
   });
 
   test('aria-label refreshes after a zoom change', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
     const scale = viewer.locator('.mapml-control-scale');
@@ -128,7 +128,7 @@ test.describe('MapmlScaleControl', () => {
   });
 
   test('focusing the map canvas re-fires the live region', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
     const canvas = viewer.locator('canvas.maplibregl-canvas');

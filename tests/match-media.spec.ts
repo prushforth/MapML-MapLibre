@@ -27,7 +27,7 @@ import { expect, test, chromium, type Page } from '@playwright/test';
 const FIXTURE = '/demo/match-media.html';
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   // `matchMedia` depends on `viewer.extent` for the bbox features;
   // wait for MapLibre's initial move so the extent is populated.

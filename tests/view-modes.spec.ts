@@ -106,7 +106,7 @@ test.describe('view attributes + toggle control', () => {
   });
 
   test('initial view="perspective" is reflected with authored pitch', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     const viewer = page.locator('mapml-viewer');
     await expect(viewer).toHaveAttribute('view', 'perspective');
@@ -116,7 +116,7 @@ test.describe('view attributes + toggle control', () => {
   });
 
   test('controlslist="view" installs the toggle showing the current view', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     const btn = page.locator('mapml-viewer .mapml-view-button button');
     await expect(btn).toHaveCount(1);
@@ -130,13 +130,13 @@ test.describe('view attributes + toggle control', () => {
   });
 
   test('the toggle is absent without the "view" token', async ({ page }) => {
-    await page.goto(NO_TOGGLE_FIXTURE);
+    await page.goto(NO_TOGGLE_FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect(page.locator('mapml-viewer .mapml-view-button')).toHaveCount(0);
   });
 
   test('clicking the toggle cycles perspective -> map -> globe -> perspective', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     const viewer = page.locator('mapml-viewer');
     const btn = page.locator('mapml-viewer .mapml-view-button button');
@@ -159,7 +159,7 @@ test.describe('view attributes + toggle control', () => {
   });
 
   test('switching to map view flattens the camera and drops bearing / pitch markup', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await settleAfter(page, (v) => v.setView({ view: 'map' }));
     const state = await readState(page);
@@ -171,7 +171,7 @@ test.describe('view attributes + toggle control', () => {
   });
 
   test('view attribute is live: setAttribute and .view = switch the regime', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     const viewer = page.locator('mapml-viewer');
 
@@ -195,7 +195,7 @@ test.describe('view attributes + toggle control', () => {
   });
 
   test('perspective view seeds its 60deg default pitch when none is given', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     // Leave perspective for map, then return without an explicit pitch.
     await settleAfter(page, (v) => v.setView({ view: 'map' }));
@@ -206,7 +206,7 @@ test.describe('view attributes + toggle control', () => {
   });
 
   test('history records each view switch and back / forward restore view + pitch', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
 
     const start = await readState(page);
@@ -259,7 +259,7 @@ test.describe('view attributes + toggle control', () => {
   });
 
   test('deprecated projection="GLOBE" resolves the view to globe', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     // Inject a fresh viewer that uses the legacy alias.
     await page.evaluate(() => {
@@ -278,7 +278,7 @@ test.describe('view attributes + toggle control', () => {
   });
 
   test('globe initial view centers the authored latitude at the viewport center', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     // Fresh globe viewer at a far-northern latitude. The center *pixel*
     // must unproject back to that latitude — guards against the globe

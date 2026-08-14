@@ -24,7 +24,7 @@ const EXTENT_ITEM = (id: string): string => `${EXTENT_MENU} button[data-id="${id
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   // Expand the layer control so its fieldsets are visible / hit-testable.
   await page.locator('mapml-viewer .mapml-layer-control').hover();
@@ -126,7 +126,7 @@ test.describe('layer context menu', () => {
     // from `outerHTML` \u2014 so Copy Layer yields just the host tag with
     // its authoring attributes, matching upstream's
     // `<map-layer src="\u2026" label="\u2026"></map-layer>` result.
-    await page.goto('/demo/remote-layer.html');
+    await page.goto('/demo/remote-layer.html', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     // Wait for the remote fetch + graft to complete so the layer name
     // shows the `<map-title>`-derived label ("Remote OSM tiles (demo)")

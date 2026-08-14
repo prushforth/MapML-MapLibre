@@ -77,7 +77,7 @@ test.describe('raster tile pipeline', () => {
       if (parsed?.host === 'xyz') xyzRequests.push(parsed);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Poll until at least one xyz tile request has fired with valid
@@ -112,7 +112,7 @@ test.describe('raster tile pipeline', () => {
       else if (t.host === 'tms') tms.add(key);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Wait for both hosts to have responded with at least a tile each,
@@ -179,7 +179,7 @@ test.describe('raster tile pipeline', () => {
       else if (t.host === 'tms') tmsZ1.add(key);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Zoom out to a world-covering view so both rows and both columns
@@ -203,7 +203,7 @@ test.describe('raster tile pipeline', () => {
 
   test('each <map-link rel="tile"> installs its own raster source/layer', async ({ page }) => {
     await stubFakeHosts(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Wait until the renderer has installed both layers.
@@ -239,7 +239,7 @@ test.describe('raster tile pipeline', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.waitForFunction(() => {
       const v = document.querySelector('mapml-viewer') as unknown as {
@@ -282,7 +282,7 @@ test.describe('raster tile pipeline', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.waitForFunction(() => {
       const v = document.querySelector('mapml-viewer') as unknown as {
@@ -313,7 +313,7 @@ test.describe('raster tile pipeline', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.waitForFunction(() => {
       const v = document.querySelector('mapml-viewer') as unknown as {
@@ -352,7 +352,7 @@ test.describe('raster tile pipeline', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.waitForFunction(() => {
       const v = document.querySelector('mapml-viewer') as unknown as {
@@ -414,7 +414,7 @@ test.describe('raster tile pipeline', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.waitForFunction(() => {
       const v = document.querySelector('mapml-viewer') as unknown as {

@@ -200,7 +200,7 @@ test.describe('<map-link disabled>', () => {
         body: patched
       });
     });
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     // No tile layer / source should exist for the disabled tile link.
     // The other rel-types' layers ARE registered but they use
@@ -243,7 +243,7 @@ test.describe('<map-link disabled>', () => {
   test('rel="tile": toggling disabled removes and re-installs the raster source', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     const before = await linkSourceIds(page);
     // Tile source is registered.
@@ -293,7 +293,7 @@ test.describe('<map-link disabled>', () => {
   test('rel="image": toggling disabled removes and re-installs the image source', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     // Wait until the image source has actually been added to the
     // map style. The image pipeline registers on `whenReady()` +
@@ -351,7 +351,7 @@ test.describe('<map-link disabled>', () => {
   test('rel="features" remote: toggling disabled wipes/re-fetches the shadow root graft', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Wait for the initial fetch to graft the remote feature. The
@@ -389,7 +389,7 @@ test.describe('<map-link disabled>', () => {
   test('rel="features" inline: toggling disabled drops/re-adds features from the aggregated source', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Drop the remote features layer from the DOM so the aggregated-
@@ -435,7 +435,7 @@ test.describe('<map-link disabled>', () => {
   test('rel="query": toggling disabled removes/re-adds the click-handler registration', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Track query-host requests so we can assert click fires (or
@@ -485,7 +485,7 @@ test.describe('<map-link disabled>', () => {
     // Sanity for the small addition to `MapLink` \u2014 the JS setter
     // must reflect to the attribute so upstream test patterns
     // (`link.disabled = true`) drive `attributeChangedCallback`.
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     const before = await page.evaluate(() => {
       const l = document.querySelector('map-link[data-testid="tile-link"]');

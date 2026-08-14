@@ -173,7 +173,7 @@ test.describe('<map-link rel="features">', () => {
     page
   }) => {
     await stubRemoteHost(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Two feature sources should be installed: one per layer.
@@ -248,7 +248,7 @@ test.describe('<map-link rel="features">', () => {
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     await expect.poll(() => reqs.length).toBeGreaterThan(0);
@@ -287,7 +287,7 @@ test.describe('<map-link rel="features">', () => {
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     await expect.poll(() => bboxes.length).toBeGreaterThan(0);
     const initial = bboxes[0]!;
@@ -311,7 +311,7 @@ test.describe('<map-link rel="features">', () => {
     page
   }) => {
     await stubRemoteHost(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Wait until at least one <map-feature> has landed in the remote
@@ -350,7 +350,7 @@ test.describe('<map-link rel="features">', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // The inline layer's composite must still exist.
@@ -377,7 +377,7 @@ test.describe('<map-link rel="features">', () => {
     page
   }) => {
     await stubRemoteHost(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     await page.waitForFunction(() => {
       const link = document.querySelector(
@@ -503,7 +503,7 @@ test.describe('<map-link rel="features">', () => {
       if (u.includes(featuresHost)) featureReqs.push(u);
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Sanity: our synthetic doc parses as XML in the browser context
@@ -620,7 +620,7 @@ test.describe('<map-link rel="features"> — upstream test parity', () => {
       });
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Wait until the remote graft has landed and produced its three
@@ -671,7 +671,7 @@ test.describe('<map-link rel="features"> — upstream test parity', () => {
     // path ever regressed to `addSource(new-id, …)` per fetch, the
     // set would grow.
     await stubRemoteHost(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Fixture has two layers (remote + inline) → exactly two
@@ -741,7 +741,7 @@ test.describe('<map-link rel="features"> — upstream test parity', () => {
     // bounds. Cloned from a <template> so it doesn't perturb the other
     // tests' source/feature counts.
     await stubRemoteHost(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     await page.evaluate(() => {

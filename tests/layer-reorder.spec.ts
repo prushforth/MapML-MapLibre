@@ -27,7 +27,7 @@ async function waitForViewer(page: Page): Promise<void> {
 
 test.describe('layer drag-to-reorder', () => {
   test('applyLayerReorder swaps <map-layer> DOM order and MapLibre z-order', async ({ page }) => {
-    await page.goto('/demo/layer-reorder.html');
+    await page.goto('/demo/layer-reorder.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     // Initial light-DOM order.
@@ -103,7 +103,7 @@ test.describe('layer drag-to-reorder', () => {
   });
 
   test('applyExtentReorder swaps sibling <map-extent> DOM order within their parent <map-layer>', async ({ page }) => {
-    await page.goto('/demo/layer-reorder.html');
+    await page.goto('/demo/layer-reorder.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     const initialExtentOrder = await page.evaluate(() =>
@@ -137,7 +137,7 @@ test.describe('layer drag-to-reorder', () => {
   });
 
   test('dragging a fieldset by its toggle label re-orders the layers', async ({ page }) => {
-    await page.goto('/demo/layer-reorder.html');
+    await page.goto('/demo/layer-reorder.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     // Expand the layer control by hovering it.
@@ -220,7 +220,7 @@ test.describe('drag.test.js port (layer drag regressions)', () => {
   test('dropping a fieldset outside the layer control leaves DOM order unchanged', async ({
     page
   }) => {
-    await page.goto('/demo/layer-reorder.html');
+    await page.goto('/demo/layer-reorder.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     const viewer = page.locator('mapml-viewer');
@@ -266,7 +266,7 @@ test.describe('drag.test.js port (layer drag regressions)', () => {
   test('single-step drag past the next neighbour swaps just those two', async ({
     page
   }) => {
-    await page.goto('/demo/layer-reorder.html');
+    await page.goto('/demo/layer-reorder.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     const viewer = page.locator('mapml-viewer');
@@ -335,7 +335,7 @@ test.describe('drag.test.js port (layer drag regressions)', () => {
   test('cycling `checked` on a `<map-layer>` after drag preserves the new order', async ({
     page
   }) => {
-    await page.goto('/demo/layer-reorder.html');
+    await page.goto('/demo/layer-reorder.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     // Programmatically move `layer-one` to the top of the stack —
@@ -488,7 +488,7 @@ test.describe('async-loaded layer respects DOM z-order', () => {
   test('a <map-layer> inserted at the bottom of the DOM after load lands at the bottom of the stack', async ({
     page
   }) => {
-    await page.goto('/demo/layer-reorder.html');
+    await page.goto('/demo/layer-reorder.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     // Insert a fourth layer as the FIRST light-DOM child — bottom of
@@ -567,7 +567,7 @@ test.describe('async-loaded layer respects DOM z-order', () => {
   test('a <map-extent> inserted at the top of a layer after load lands at the bottom of that layer\u2019s sub-stack', async ({
     page
   }) => {
-    await page.goto('/demo/layer-reorder.html');
+    await page.goto('/demo/layer-reorder.html', { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     // layer-three already renders extent-a (bottom) + extent-b (top).

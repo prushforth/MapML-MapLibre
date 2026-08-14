@@ -25,7 +25,7 @@ const HALF_C = 20037508.342789244;
 const WM_LAT = 85.05112878;
 
 async function build(page: Page, viewerHtml: string): Promise<void> {
-  await page.goto(START_FIXTURE);
+  await page.goto(START_FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   await page.evaluate((html) => {
     document.querySelector('mapml-viewer')?.remove();

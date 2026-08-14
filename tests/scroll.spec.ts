@@ -68,7 +68,7 @@ test.describe('scroll isolation', () => {
   test('ArrowRight over the focused map does not scroll the document (MapML.js parity)', async ({
     page
   }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     await waitForReady(page);
     await makeDocumentScrollable(page);
     await focusCanvas(page);
@@ -98,7 +98,7 @@ test.describe('scroll isolation', () => {
   });
 
   test('wheel over the map canvas does not scroll the document', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     await waitForReady(page);
     await makeDocumentScrollable(page);
 
@@ -132,7 +132,7 @@ test.describe('scroll isolation', () => {
     // property of the map, not of the test harness. Without this
     // the wheel-over-map assertion could pass simply because the
     // page can't scroll at all.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     await waitForReady(page);
     await makeDocumentScrollable(page);
 

@@ -56,7 +56,7 @@ test.describe('<map-style>', () => {
   test('inline <map-style> feeds paint expressions to the layer\'s sub-layers', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     const composite = await waitForComposite(page);
 
@@ -97,7 +97,7 @@ test.describe('<map-style>', () => {
   test('features bake `classNames` as an array into GeoJSON properties', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     const composite = await waitForComposite(page);
 
@@ -123,7 +123,7 @@ test.describe('<map-style>', () => {
     // Our port reads the class off the geometry child so the same
     // choropleth-style markup (see [demo/wms-live.html](../demo/wms-live.html))
     // paints correctly against a MapLibre canvas.
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     const composite = await waitForComposite(page);
 
@@ -196,7 +196,7 @@ test.describe('<map-style>', () => {
   test('mutating <map-style> textContent re-emits paint expressions', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     const composite = await waitForComposite(page);
 
@@ -237,7 +237,7 @@ test.describe('<map-style>', () => {
   test('removing the <map-style> reverts paint to the baseline defaults', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     const composite = await waitForComposite(page);
 
@@ -271,7 +271,7 @@ test.describe('<map-style>', () => {
   test('mirrored <style> appears in the viewer shadow root (Track A)', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     const mirrored = await page.evaluate(() => {
@@ -290,7 +290,7 @@ test.describe('<map-style>', () => {
   test('adding a <map-style> after load registers with the layer', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     const composite = await waitForComposite(page);
 
@@ -334,7 +334,7 @@ test.describe('<map-style>', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     const composite = await waitForComposite(page);
     await page.waitForFunction(

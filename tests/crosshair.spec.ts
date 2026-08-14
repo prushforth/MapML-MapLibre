@@ -85,7 +85,7 @@ test.describe('crosshair (keyboard-query centre reticle)', () => {
     // container ancestor. That shared ancestor is what the reticle's
     // `position: absolute; top: 50%; left: 50%` centres against.
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
 
     const structure = await page.evaluate(() => {
@@ -122,7 +122,7 @@ test.describe('crosshair (keyboard-query centre reticle)', () => {
 
   test('reticle is hidden by default (no keyboard focus)', async ({ page }) => {
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
 
     expect(await crosshairHidden(page)).toBe(true);
@@ -136,7 +136,7 @@ test.describe('crosshair (keyboard-query centre reticle)', () => {
     // as soon as focus lands \u2014 the user shouldn't have to press
     // an arrow key first before knowing where the map centre is.
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
 
     expect(await crosshairHidden(page)).toBe(true);
@@ -156,7 +156,7 @@ test.describe('crosshair (keyboard-query centre reticle)', () => {
     // suppresses the immediately-following `focus` event's normal
     // reveal, so a mouse-click focus is filtered out.
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
 
     expect(await crosshairHidden(page)).toBe(true);
@@ -180,7 +180,7 @@ test.describe('crosshair (keyboard-query centre reticle)', () => {
     // reticle must remain visible during pan (it's pinned to
     // centre in CSS, not to a fixed geographic point).
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
     await page.keyboard.press('ArrowUp');
@@ -200,7 +200,7 @@ test.describe('crosshair (keyboard-query centre reticle)', () => {
     // where they want). Matches MapML.js's Crosshair which flips
     // `isFocused` false on `mousedown`.
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
     await page.keyboard.press('ArrowUp');
@@ -226,7 +226,7 @@ test.describe('crosshair (keyboard-query centre reticle)', () => {
     // Q.28.4: Tab-out or click-elsewhere blurs the canvas \u2192 no
     // more reticle.
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
     await page.keyboard.press('ArrowUp');
@@ -251,7 +251,7 @@ test.describe('crosshair (keyboard-query centre reticle)', () => {
     // to fire against \u2192 no reticle. Removing the check on both
     // extents makes the fixture non-queryable.
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
     await page.keyboard.press('ArrowUp');
@@ -276,7 +276,7 @@ test.describe('crosshair (keyboard-query centre reticle)', () => {
     // Continuation of the above: re-checking should bring the
     // reticle back (still keyboard-focused throughout).
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
     await page.keyboard.press('ArrowUp');
@@ -305,7 +305,7 @@ test.describe('crosshair (keyboard-query centre reticle)', () => {
     // Q.28.5 (cascade): un-checking the layer disables its extents'
     // `renders`, which disables the reticle.
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
     await page.keyboard.press('ArrowUp');
@@ -382,7 +382,7 @@ test.describe('crosshair \u2014 keyboard-triggered query', () => {
       if (/q-gcrs\.example\.test/.test(req.url())) gcrsRequests.push(req.url());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
     // Any keydown flips into keyboard-focus mode; then Space fires
@@ -432,7 +432,7 @@ test.describe('crosshair \u2014 keyboard-triggered query', () => {
       if (/q-gcrs\.example\.test/.test(req.url())) gcrsRequests.push(req.url());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
     await page.keyboard.press('Enter');
@@ -446,7 +446,7 @@ test.describe('crosshair \u2014 keyboard-triggered query', () => {
     // Q.28.8: guard \u2014 pressing Space without a queryable layer
     // must not fire a random fetch.
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
 
@@ -480,7 +480,7 @@ test.describe('crosshair \u2014 keyboard-triggered query', () => {
     // down when nothing intercepts it). The keyboard handler must
     // call preventDefault before firing the synthetic click.
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     // Add scrollable content below the viewer so a page-scroll
     // would be observable.
     await page.evaluate(() => {
@@ -516,7 +516,7 @@ test.describe('crosshair \u2014 keyboard-triggered query', () => {
       if (/q-mapij\.example\.test/.test(req.url())) mapijRequests.push(req.url());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
     await page.keyboard.press(' ');
@@ -597,7 +597,7 @@ test.describe('keyboard pan bindings (MapML.js parity)', () => {
 
   test('plain ArrowRight pans by the base step', async ({ page }) => {
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
 
@@ -614,7 +614,7 @@ test.describe('keyboard pan bindings (MapML.js parity)', () => {
     page
   }) => {
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
 
@@ -646,7 +646,7 @@ test.describe('keyboard pan bindings (MapML.js parity)', () => {
     page
   }) => {
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
 
@@ -679,7 +679,7 @@ test.describe('keyboard pan bindings (MapML.js parity)', () => {
     // pitch/bearing changes. Our replacement pans instead. Assert
     // pitch stays 0 after Shift+ArrowUp.
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
 
@@ -719,7 +719,7 @@ test.describe('keyboard pan bindings (MapML.js parity)', () => {
     page
   }) => {
     await stubEmpty(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
     await focusCanvas(page);
 

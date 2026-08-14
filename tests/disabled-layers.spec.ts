@@ -39,7 +39,7 @@ async function openControl(page: Page): Promise<void> {
 
 test.describe('map-extent disabled (projection mismatch)', () => {
   test('OSMTILE extent under an OSMTILE viewer is enabled', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     const disabled = await page.evaluate(() => {
       const e = document.querySelector('map-extent[data-testid="ext-enabled"]');
@@ -49,7 +49,7 @@ test.describe('map-extent disabled (projection mismatch)', () => {
   });
 
   test('CBMTILE extent under an OSMTILE viewer is disabled', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     const disabled = await page.evaluate(() => {
       const e = document.querySelector('map-extent[data-testid="ext-cbm-only"]');
@@ -59,7 +59,7 @@ test.describe('map-extent disabled (projection mismatch)', () => {
   });
 
   test('flipping units back to OSMTILE re-enables the extent', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     await page.evaluate(() => {
       const e = document.querySelector('map-extent[data-testid="ext-cbm-only"]');
@@ -75,7 +75,7 @@ test.describe('map-extent disabled (projection mismatch)', () => {
   });
 
   test('author-set disabled attribute is overwritten by validation', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     // Try to force an enabled extent into the disabled state; the
     // next validation pass should remove the attribute again.
@@ -93,7 +93,7 @@ test.describe('map-extent disabled (projection mismatch)', () => {
 
 test.describe('map-layer disabled (all-extents-disabled)', () => {
   test('layer with an all-enabled extent stays enabled', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     const disabled = await page.evaluate(() => {
       const l = document.querySelector('map-layer[data-testid="lyr-enabled"]');
@@ -103,7 +103,7 @@ test.describe('map-layer disabled (all-extents-disabled)', () => {
   });
 
   test('layer with a mix of enabled and disabled extents stays enabled', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     const disabled = await page.evaluate(() => {
       const l = document.querySelector('map-layer[data-testid="lyr-mixed"]');
@@ -113,7 +113,7 @@ test.describe('map-layer disabled (all-extents-disabled)', () => {
   });
 
   test('layer whose only extent is disabled becomes disabled', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     const disabled = await page.evaluate(() => {
       const l = document.querySelector('map-layer[data-testid="lyr-all-cbm"]');
@@ -123,7 +123,7 @@ test.describe('map-layer disabled (all-extents-disabled)', () => {
   });
 
   test('re-enabling the last extent flips the layer back to enabled', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     await page.evaluate(() => {
       const e = document.querySelector('map-extent[data-testid="ext-cbm-only"]');
@@ -140,7 +140,7 @@ test.describe('layer control disabled styling', () => {
   test('disabled layer fieldset gets mapml-layer-item-disabled + italic label', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     const viewer = page.locator('mapml-viewer');
     // Layer entries are rendered in document order; index 2 is the
@@ -156,7 +156,7 @@ test.describe('layer control disabled styling', () => {
   });
 
   test('disabled layer fieldset has a disabled checkbox but enabled buttons', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     const viewer = page.locator('mapml-viewer');
     const fieldset = viewer
@@ -178,7 +178,7 @@ test.describe('layer control disabled styling', () => {
   test('enabled layer fieldset has no disabled marker and normal styling', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     const viewer = page.locator('mapml-viewer');
     const fieldset = viewer
@@ -193,7 +193,7 @@ test.describe('layer control disabled styling', () => {
   test('disabled sub-layer (extent) inside an enabled layer is marked disabled', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await openControl(page);
     const viewer = page.locator('mapml-viewer');
     // Open the mixed layer's settings drawer so the extent fieldsets render.

@@ -70,7 +70,7 @@ test.describe('lat / lon / zoom attribute reflection', () => {
     await page.route('**/tile.openstreetmap.org/**', (route: Route) =>
       route.fulfill({ status: 200, contentType: 'image/png', body: ONE_PIXEL_PNG })
     );
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForReady(page);
   });
 

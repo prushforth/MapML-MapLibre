@@ -56,7 +56,7 @@ async function waitForRasterLayerCount(page: Page, count: number): Promise<void>
 
 test.describe('map-extent', () => {
   test('initial state: all checked extents render regardless of `hidden`', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
 
@@ -69,7 +69,7 @@ test.describe('map-extent', () => {
   });
 
   test('extent.checked = false hides its renderer layer; reverting restores it', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
 
@@ -99,7 +99,7 @@ test.describe('map-extent', () => {
   });
 
   test('extent.hidden = false reveals a previously hidden extent in the control (rendering unaffected)', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
 
@@ -137,7 +137,7 @@ test.describe('map-extent', () => {
   });
 
   test('extent label reflects to the control name span; removing the attribute falls back to locale.dfExtent', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
 
@@ -168,7 +168,7 @@ test.describe('map-extent', () => {
   });
 
   test('programmatic extent.remove() removes its renderer layer', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
 
@@ -180,7 +180,7 @@ test.describe('map-extent', () => {
   });
 
   test('dynamically appended <map-extent> registers a renderer layer', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
 
@@ -202,7 +202,7 @@ test.describe('map-extent', () => {
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(`${err.message}\n${err.stack ?? ''}`));
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
 
@@ -225,7 +225,7 @@ test.describe('map-extent', () => {
       if (m.type() === 'warning') warnings.push(m.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForRasterLayerCount(page, 3);
     const before = (await rasterLayers(page)).length;

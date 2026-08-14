@@ -31,7 +31,7 @@ test.describe('degraded-projection sibling extent selection', () => {
   test('viewer degrades CBMTILE to the effective OSMTILE projection', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await ready(page);
     const effective = await page.evaluate(
       () =>
@@ -43,7 +43,7 @@ test.describe('degraded-projection sibling extent selection', () => {
   });
 
   test('the un-renderable CBMTILE extent is disabled', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await ready(page);
     const disabled = await page.evaluate(() =>
       document
@@ -56,7 +56,7 @@ test.describe('degraded-projection sibling extent selection', () => {
   test('the drawable OSMTILE fallback extent stays enabled', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await ready(page);
     const disabled = await page.evaluate(() =>
       document
@@ -69,7 +69,7 @@ test.describe('degraded-projection sibling extent selection', () => {
   test('the layer stays enabled because a drawable extent remains', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await ready(page);
     const disabled = await page.evaluate(() =>
       document

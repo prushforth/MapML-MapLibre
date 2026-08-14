@@ -33,7 +33,7 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = '/demo/in-shadow-root.html';
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   // Wait for the viewer inside the host's shadow root to mount and
   // MapLibre to render its canvas.
   await page.waitForFunction(() => {

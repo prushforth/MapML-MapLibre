@@ -51,7 +51,7 @@ async function waitForScaleLabel(page: Page): Promise<string> {
  * determinism.
  */
 async function loadAndReadAt(page: Page, zoom: number): Promise<string> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   const viewer = page.locator('mapml-viewer');
   await viewer.locator('canvas.maplibregl-canvas').waitFor();
   await viewer.evaluate((el, z) => {

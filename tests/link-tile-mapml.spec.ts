@@ -198,7 +198,7 @@ test.describe('<map-link rel="tile" type="text/mapml">', () => {
     page
   }) => {
     await stubTiles(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     const sourceId = await page.evaluate(async () => {
@@ -249,7 +249,7 @@ test.describe('<map-link rel="tile" type="text/mapml">', () => {
     page
   }) => {
     await stubTiles(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     await expect
@@ -269,7 +269,7 @@ test.describe('<map-link rel="tile" type="text/mapml">', () => {
     page
   }) => {
     await stubTiles(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     await expect
@@ -298,7 +298,7 @@ test.describe('<map-link rel="tile" type="text/mapml">', () => {
     page
   }) => {
     await stubTiles(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     const sourceId = await page.evaluate(async () => {
@@ -448,7 +448,7 @@ test.describe('<map-link rel="tile" type="text/mapml">', () => {
       route.fulfill({ status: 200, contentType: 'text/mapml', body: queryBody });
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     const box = await page.evaluate(() => {

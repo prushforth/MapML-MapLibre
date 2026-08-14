@@ -86,7 +86,7 @@ test.describe('XYZ MVT vector-tile pipeline', () => {
   test('the source spec uses MapLibre-native {z}/{x}/{y} in its tiles URL and no pmtiles:// prefix', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Wait for the vector source to land in the style. The default
@@ -122,7 +122,7 @@ test.describe('XYZ MVT vector-tile pipeline', () => {
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Wait for at least one tile request. The fixture is centred on
@@ -146,7 +146,7 @@ test.describe('XYZ MVT vector-tile pipeline', () => {
   test('author-named <map-input> variables get rewritten to {z}/{x}/{y}', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => mvtLayers(page).then((l) => l.length)).toBe(8);
 
@@ -203,7 +203,7 @@ test.describe('XYZ MVT vector-tile pipeline', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => mvtLayers(page).then((l) => l.length)).toBe(8);
 
@@ -241,7 +241,7 @@ test.describe('XYZ MVT vector-tile pipeline', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => mvtLayers(page).then((l) => l.length)).toBe(8);
 
@@ -276,7 +276,7 @@ test.describe('XYZ MVT vector-tile pipeline', () => {
   test('<map-input> min/max propagate to MapLibre `bounds`/`minzoom`/`maxzoom`, with the zoom input\'s `value=` interpreting tilematrix axes', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await expect.poll(() => mvtLayers(page).then((l) => l.length)).toBe(8);
 
@@ -372,7 +372,7 @@ test.describe('XYZ MVT vector-tile pipeline', () => {
     // MapLibre's source `bounds` also drives `MapLayer.extent`, so
     // zoom-to-layer resolves to the Spearfish bbox instead of the
     // world extent fallback (center 0/0 at zoom 0).
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.waitForFunction(() => {
       const v = document.querySelector('mapml-viewer') as unknown as {

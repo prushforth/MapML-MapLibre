@@ -27,7 +27,7 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = '/demo/layer-reorder.html';
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   // Wait for the renderer to install both extents' raster layers.
   await page.locator('mapml-viewer').evaluate(async (host) => {

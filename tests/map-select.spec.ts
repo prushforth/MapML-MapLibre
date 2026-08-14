@@ -133,7 +133,7 @@ test.describe('<map-select>', () => {
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     await expect.poll(() => cuisines.length).toBeGreaterThan(0);
     expect(cuisines[0]).toBe('all');
@@ -146,7 +146,7 @@ test.describe('<map-select>', () => {
     page
   }) => {
     await stubHost(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // The layer control lives in the viewer's shadow root; walk it.
@@ -199,7 +199,7 @@ test.describe('<map-select>', () => {
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     await waitForCaption(page, 'all');
 
@@ -245,7 +245,7 @@ test.describe('<map-select>', () => {
       }
     });
 
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     await waitForCaption(page, 'all');
 
@@ -267,7 +267,7 @@ test.describe('<map-select>', () => {
     page
   }) => {
     await stubHost(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     const inputs = await page.evaluate(() => {
@@ -283,7 +283,7 @@ test.describe('<map-select>', () => {
     page
   }) => {
     await stubHost(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     await waitForCaption(page, 'all');
 
@@ -375,7 +375,7 @@ test.describe('<map-select>', () => {
     // is preserved and that `selected` continues to reflect on the
     // first option (fixture marks "All cuisines" as `selected`).
     await stubHost(page);
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Reveal the settings drawer so the `<select>` is in the DOM.

@@ -13,7 +13,7 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = '/demo/static-control.html';
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   await page.locator('mapml-viewer .mapml-static-button button').waitFor();
 }
@@ -39,7 +39,7 @@ async function dragPanEnabled(page: Page): Promise<boolean> {
 
 test.describe('controlslist="static" control', () => {
   test('is not installed without the token', async ({ page }) => {
-    await page.goto('/demo/static-control.html');
+    await page.goto('/demo/static-control.html', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.evaluate(() => {
       document
@@ -88,7 +88,7 @@ test.describe('controlslist="static" control', () => {
   });
 
   test('installs in the top-right well below the view control', async ({ page }) => {
-    await page.goto('/demo/static-control.html');
+    await page.goto('/demo/static-control.html', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.evaluate(() => {
       document

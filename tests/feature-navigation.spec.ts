@@ -154,7 +154,7 @@ test.describe('feature navigation (parity with MapML.js featureNavigation.test.j
     // assert is the same: **fetched features are keyboard-reachable
     // exactly like inline ones**.
     await stubRemoteHost(page);
-    await page.goto(LINK_FIXTURE);
+    await page.goto(LINK_FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
 
     // Wait until both remote features (3) AND inline features (2)
@@ -215,7 +215,7 @@ test.describe('feature navigation (parity with MapML.js featureNavigation.test.j
     // whenever focus leaves the container fully; the next
     // browser-driven Tab-in then lands on `sorted[0]` (nearest to
     // the map centre) rather than the arrow-navigated proxy.
-    await page.goto(INLINE_FIXTURE);
+    await page.goto(INLINE_FIXTURE, { waitUntil: 'networkidle' });
     await waitForMapReady(page);
     // Let the focus-index microtask publish its proxies (same
     // pattern as map-feature.spec.ts's arrow-nav tests).

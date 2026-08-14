@@ -108,7 +108,7 @@ test.describe('<map-extent> — JS-API parity', () => {
   });
 
   test('zoomTo() re-centres the viewer on this extent', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     const before = await readViewerExtent(page);
@@ -152,7 +152,7 @@ test.describe('<map-extent> — JS-API parity', () => {
   test('getMapEl() returns the ancestor <mapml-viewer> (inline layer)', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     const result = await page.evaluate(() => {
@@ -168,7 +168,7 @@ test.describe('<map-extent> — JS-API parity', () => {
   test('getMapEl() crosses the shadow-root boundary for <map-layer src>', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     await page.evaluate(() => {
@@ -197,7 +197,7 @@ test.describe('<map-extent> — JS-API parity', () => {
   test('getLayerEl() returns the ancestor <map-layer> (inline layer)', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     const result = await page.evaluate(() => {
@@ -213,7 +213,7 @@ test.describe('<map-extent> — JS-API parity', () => {
   test('getLayerEl() resolves the owning layer for a shadow-root-hosted extent', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     await page.evaluate(() => {
@@ -241,7 +241,7 @@ test.describe('<map-extent> — JS-API parity', () => {
   test('getMeta("zoom") walks extent-direct → layer-direct in DOM order', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     // Precondition: the fixture layers metas at three depths but
@@ -301,7 +301,7 @@ test.describe('<map-extent> — JS-API parity', () => {
   test('getMeta() ignores unknown axes and metas nested below the extent/layer level', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     const shape = await page.evaluate(() => {
@@ -326,7 +326,7 @@ test.describe('<map-extent> — JS-API parity', () => {
   test('getMeta("zoom") on a shadow-hosted extent reads from the layer\'s shadow root', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
 
     await page.evaluate(() => {

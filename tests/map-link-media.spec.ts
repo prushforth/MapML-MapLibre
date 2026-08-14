@@ -26,7 +26,7 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = '/demo/map-link-media.html';
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
   // Wait for the initial `matchMedia` registration to settle. It
   // awaits `viewer.whenReady()` internally; giving MapLibre a paint

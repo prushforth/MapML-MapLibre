@@ -78,7 +78,7 @@ test.describe('<map-link rel="legend"> — layer control title anchor', () => {
   test('remote MapML doc: fetched <map-link rel="legend"> wraps the title in an anchor', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await whenLayerReady(page, 'remote-legend-layer');
     await openLayerControl(page);
@@ -105,7 +105,7 @@ test.describe('<map-link rel="legend"> — layer control title anchor', () => {
   test('inline authoring: direct-child <map-link rel="legend"> wraps the title in an anchor', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await openLayerControl(page);
 
@@ -125,7 +125,7 @@ test.describe('<map-link rel="legend"> — layer control title anchor', () => {
   test('layer with no <map-link rel="legend"> renders plain text (no anchor)', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await openLayerControl(page);
 
@@ -137,7 +137,7 @@ test.describe('<map-link rel="legend"> — layer control title anchor', () => {
   test('unsafe href (javascript:) is sanitized: no anchor, plain-text fallback', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForViewer(page);
     await openLayerControl(page);
 

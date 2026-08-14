@@ -23,7 +23,7 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = '/demo/controls-list.html';
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 }
 

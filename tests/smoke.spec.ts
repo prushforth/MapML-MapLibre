@@ -8,7 +8,7 @@ import { expect, test } from '@playwright/test';
 
 test.describe('demo page', () => {
   test('mapml-viewer renders a MapLibre canvas inside its shadow root', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer').locator('canvas.maplibregl-canvas');
     await expect(canvas).toBeVisible();
   });
@@ -17,7 +17,7 @@ test.describe('demo page', () => {
     const tileRequest = page.waitForRequest((req) =>
       /tile\.openstreetmap\.org\/.+\.png$/.test(req.url())
     );
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const req = await tileRequest;
     expect(req.url()).toMatch(/tile\.openstreetmap\.org/);
   });
@@ -27,7 +27,7 @@ test.describe('demo page', () => {
     page.on('console', (msg) => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     // Allow time for <map-link> processing to finish.
     await page.locator('mapml-viewer').locator('canvas.maplibregl-canvas').waitFor();
     const mapmlWarnings = warnings.filter((w) => /<map-/.test(w));
@@ -37,7 +37,7 @@ test.describe('demo page', () => {
 
 test.describe('controls', () => {
   test('LayerControl is collapsed by default and expands on hover', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const control = viewer.locator('.mapml-layer-control');
     await expect(control).toBeVisible();
@@ -53,7 +53,7 @@ test.describe('controls', () => {
   });
 
   test('LayerControl renders a MapML.js-shaped fieldset per <map-layer>', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const control = viewer.locator('.mapml-layer-control');
     await control.hover();
@@ -74,7 +74,7 @@ test.describe('controls', () => {
   });
 
   test('Settings button expands the settings panel and shows opacity slider', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const control = viewer.locator('.mapml-layer-control');
     await control.hover();
@@ -98,7 +98,7 @@ test.describe('controls', () => {
   });
 
   test('Sublayer (map-extent) fieldset is present inside the layer settings', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     const control = viewer.locator('.mapml-layer-control');
     await control.hover();
@@ -120,7 +120,7 @@ test.describe('controls', () => {
   });
 
   test('Clicking the layer checkbox hides and re-shows the raster layer', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
 
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
@@ -169,7 +169,7 @@ test.describe('controls', () => {
     // `mapml:layerschanged`, which rebuilt the entire layer control DOM
     // and re-hid the settings panel the user had just opened — making
     // it impossible to click the extent checkbox a second time.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -202,7 +202,7 @@ test.describe('controls', () => {
     // returns `null` once the element is already detached — so removing the
     // <map-layer> left it registered with the viewer and its raster layer
     // installed in MapLibre. The "X" button looked inoperable.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -233,7 +233,7 @@ test.describe('controls', () => {
   });
 
   test('Extent remove (X) button removes the <map-extent> from the settings panel', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -258,7 +258,7 @@ test.describe('controls', () => {
   });
 
   test('AttributionControl starts collapsed (no `open` attribute)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const attrib = page.locator('mapml-viewer').locator('.maplibregl-ctrl-attrib');
     await expect(attrib).toBeVisible();
     // Wait for the renderer to settle and our close-once handler to run.
@@ -266,7 +266,7 @@ test.describe('controls', () => {
   });
 
   test('All expected control positions are populated when `controls` is set', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     // top-left: zoom (navigation), reload, fullscreen
     await expect(viewer.locator('.maplibregl-ctrl-top-left .maplibregl-ctrl-zoom-in')).toBeVisible();
@@ -296,7 +296,7 @@ test.describe('controls', () => {
     // layer from the layer control (but rendering follows `checked`
     // only). Our `LayerControl.#rebuild` sets `hidden` on the container
     // when there are no non-`hidden` layers and clears it otherwise.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     const container = viewer.locator('.mapml-layer-control');
@@ -330,7 +330,7 @@ test.describe('controls', () => {
     // back to unset on the next microtask via
     // `attributeChangedCallback` → `validateDisabled`.
     // (See tests/disabled-layers.spec.ts for the extent-level analogue.)
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
     const layer = viewer.locator('map-layer').first();
@@ -342,7 +342,7 @@ test.describe('controls', () => {
 
 test.describe('history + reload', () => {
   test('ReloadButton starts disabled and becomes enabled once history has more than one entry', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -367,7 +367,7 @@ test.describe('history + reload', () => {
   });
 
   test('Clicking ReloadButton rewinds the viewer to the initial center/zoom and re-disables itself', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -419,7 +419,7 @@ test.describe('history + reload', () => {
   });
 
   test('back() and forward() navigate through the history ring', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -488,7 +488,7 @@ test.describe('history + reload', () => {
     // Regression target: MapLibre fires `moveend` even when a programmatic
     // jump is a no-op (e.g. clamped at min zoom). Without dedup, every
     // such no-op would enable the reload button spuriously.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -530,7 +530,7 @@ test.describe('history + reload', () => {
 test.describe('element API', () => {
   test('Unnamed <map-layer> defaults its label to "Layer" and renders that in the control', async ({ page }) => {
     // Source: MapML.js test/e2e/layers/layerLabel.test.js
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -556,7 +556,7 @@ test.describe('element API', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -577,7 +577,7 @@ test.describe('element API', () => {
       if (msg.type() === 'warning') warnings.push(msg.text());
     });
 
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -608,7 +608,7 @@ test.describe('element API', () => {
 
   test('width and height attributes resize the host element', async ({ page }) => {
     // Source: MapML.js test/e2e/mapml-viewer/mapml-viewerHeightAndWidthAttributes.test.js
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -630,7 +630,7 @@ test.describe('element API', () => {
   });
 
   test('width/height setters reflect to the attribute', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -646,7 +646,7 @@ test.describe('element API', () => {
 
   test('viewer.zoomTo(lat, lon, zoom) pans and zooms the underlying map', async ({ page }) => {
     // Source: behavioural equivalent of MapML.js mapml-viewer.zoomTo().
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const viewer = page.locator('mapml-viewer');
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
@@ -679,7 +679,7 @@ test.describe('element API', () => {
   test('AttributionControl exposes ARIA group role and label', async ({ page }) => {
     // Source: MapML.js test/e2e/core/mapElement.test.js
     //   "Ensure attribution control has role='group' aria-label='Map data attribution'"
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     const attrib = page.locator('mapml-viewer').locator('.maplibregl-ctrl-attrib');
     await expect(attrib).toHaveAttribute('role', 'group');
     await expect(attrib).toHaveAttribute('aria-label', 'Map data attribution');
@@ -691,7 +691,7 @@ test.describe('<map-meta>', () => {
     // Source: MapML.js test/e2e/core/mapElement.test.js
     //   "Initial map element extent" (GCRS variant — see TODO.md for the
     //   PCRS variant which needs proj4 + the CRS axis tables).
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Swap in a viewer that declares its initial view via <map-meta>
@@ -752,7 +752,7 @@ test.describe('<map-meta>', () => {
   });
 
   test('explicit lat/lon/zoom attributes win over <map-meta name="extent">', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     await page.evaluate(() => {
@@ -809,7 +809,7 @@ test.describe('<map-meta>', () => {
     // first `top-left-<axis>` key and accepts GCRS / PCRS / TCRS /
     // TILEMATRIX uniformly. This test asserts that PCRS-flavoured
     // content is fit-to-bounds rather than warned-and-ignored.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     await page.evaluate(() => {
@@ -866,7 +866,7 @@ test.describe('<map-meta>', () => {
     // out-of-range zoom requests are clamped to the author-declared
     // range. Cross-check: an explicit `zoom="0"` attribute below the
     // declared `min=3` should be lifted to 3 by MapLibre's clamping.
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     await page.evaluate(() => {
@@ -919,7 +919,7 @@ test.describe('<map-meta>', () => {
 
 test.describe('layer-level <map-meta>', () => {
   test('layer.extent reports envelope shape from <map-meta> (MapML.js parity)', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     await page.evaluate(() => {
@@ -990,7 +990,7 @@ test.describe('layer-level <map-meta>', () => {
   });
 
   test('layer-level <map-meta name="zoom"> forwards minzoom/maxzoom to the raster tile source', async ({ page }) => {
-    await page.goto('/demo/');
+    await page.goto('/demo/', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // Build a viewer whose only <map-layer> carries a zoom-meta range.

@@ -99,7 +99,7 @@ test.describe('<map-feature>', () => {
   test('inline features register a per-layer GeoJSON source + fill/line/circle sub-layers', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
 
@@ -121,7 +121,7 @@ test.describe('<map-feature>', () => {
   test('markup-only descendants (coordinates, properties, caption, geometry) are not rendered post-upgrade', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 
     // MapmlViewer creates a shadow root without a `<slot>`, so light-DOM
@@ -194,7 +194,7 @@ test.describe('<map-feature>', () => {
   test('unchecking the feature layer flips all three sub-layers to visibility: none', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
 
@@ -214,7 +214,7 @@ test.describe('<map-feature>', () => {
   });
 
   test('removing a <map-feature> shrinks the aggregated FeatureCollection', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
 
@@ -233,7 +233,7 @@ test.describe('<map-feature>', () => {
   });
 
   test('removing all <map-feature>s tears down the composite layer', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
 
@@ -249,7 +249,7 @@ test.describe('<map-feature>', () => {
   test('<map-feature>.extent exposes the multi-CRS envelope for its geometry', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
 
@@ -281,7 +281,7 @@ test.describe('<map-feature>', () => {
   });
 
   test('<map-layer>.extent unions in child feature bounds', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
 
@@ -304,7 +304,7 @@ test.describe('<map-feature>', () => {
   });
 
   test('mutating <map-coordinates> text re-uploads the FeatureCollection', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
 
@@ -364,7 +364,7 @@ test.describe('<map-feature>', () => {
   });
 
   test('per-feature min/max gate rendering via a data-driven zoom filter', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
 
@@ -502,7 +502,7 @@ test.describe('<map-feature>', () => {
   test('hovering a <map-feature> shows its <map-featurecaption> as a tooltip', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -546,7 +546,7 @@ test.describe('<map-feature>', () => {
   test('hovering a feature without a <map-featurecaption> shows no tooltip', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -614,7 +614,7 @@ test.describe('<map-feature>', () => {
   test('clicking a feature with <map-properties> opens a content popup with the caption + properties + zoom-to link', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -704,7 +704,7 @@ test.describe('<map-feature>', () => {
     // `<map-layer>` is unchecked, not linger over a layer that is no
     // longer rendered (matches MapML.js, where the popup is bound to
     // the feature's layer).
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -739,7 +739,7 @@ test.describe('<map-feature>', () => {
   test('removing the feature layer closes its open content popup', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -772,7 +772,7 @@ test.describe('<map-feature>', () => {
   test('hover-caption tooltip is suppressed while the content popup is open', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -816,7 +816,7 @@ test.describe('<map-feature>', () => {
   test('clicking a feature without <map-properties> does not open a content popup', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -850,7 +850,7 @@ test.describe('<map-feature>', () => {
   test('clicking the "Zoom to here" link pans + zooms the map and dismisses the popup', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -911,7 +911,7 @@ test.describe('<map-feature>', () => {
   test('feature with no <map-featurecaption> falls back to the localized `dfFeatureCaption` heading', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -980,7 +980,7 @@ test.describe('<map-feature>', () => {
   test('popup renders a nav bar with |< < 1/1 > >| for a static feature (MapML.js parity)', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -1054,7 +1054,7 @@ test.describe('<map-feature>', () => {
   test('|< button closes the popup and focuses the map canvas', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -1096,7 +1096,7 @@ test.describe('<map-feature>', () => {
   test('>| button closes the popup and focuses the first control button', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);
@@ -1155,7 +1155,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('one focus proxy is emitted per <map-feature>, only the nearest carries tabindex="0"', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
 
@@ -1199,7 +1199,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('the tabindex="0" focus proxy is the first tab stop after the map canvas', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     // Let the focus-index microtask publish its proxies.
@@ -1232,7 +1232,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('ArrowDown / ArrowRight moves focus to the next feature; ArrowUp / ArrowLeft to the previous', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1277,7 +1277,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('arrow-key navigation wraps at both ends of the focus list', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1321,7 +1321,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('Enter on a proxy opens the content popup for its feature', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1348,7 +1348,7 @@ test.describe('<map-feature> keyboard focus', () => {
   });
 
   test('Space on a proxy also opens the content popup', async ({ page }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1375,7 +1375,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('Enter on a proxy for a feature with no <map-properties> is a no-op', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1408,7 +1408,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('Escape on a proxy returns focus to the map canvas', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1435,7 +1435,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('unchecking the parent <map-layer> removes its focus proxies from the tab order', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1466,7 +1466,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('focusing a proxy reveals a visible focus-ring outline sized to the feature bbox', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1517,7 +1517,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('focus ring hides when focus leaves the feature layer', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1546,7 +1546,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('focusing a proxy shows the <map-featurecaption> tooltip at the feature centroid (MapML.js parity)', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1574,7 +1574,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('arrow-key navigation updates the caption tooltip to the newly focused feature', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1615,7 +1615,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('focus tooltip retracts on Escape (container loses focus)', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1645,7 +1645,7 @@ test.describe('<map-feature> keyboard focus', () => {
   test('focus tooltip is suppressed while the content popup is open', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1685,7 +1685,7 @@ test.describe('<map-feature> keyboard focus', () => {
  */
 test.describe('<map-feature> popup keyboard', () => {
   async function openPopupViaKeyboard(page: Page): Promise<void> {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await waitForFeatureLayerCount(page, 3);
     await page.evaluate(
@@ -1787,7 +1787,7 @@ test.describe('<map-feature> popup keyboard', () => {
   test('mouse-opened popup: Escape returns focus to the map canvas (not to a proxy)', async ({
     page
   }) => {
-    await page.goto(FIXTURE);
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
     await canvas.waitFor();
     await waitForFeatureLayerCount(page, 3);

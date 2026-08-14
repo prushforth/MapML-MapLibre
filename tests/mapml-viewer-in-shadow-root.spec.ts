@@ -88,7 +88,7 @@ async function installFullscreenMock(page: Page): Promise<void> {
 }
 
 async function gotoFixture(page: Page): Promise<void> {
-  await page.goto(FIXTURE);
+  await page.goto(FIXTURE, { waitUntil: 'networkidle' });
   // Wait for all three viewers (two shadow-hosted, one light-DOM) to
   // have rendered a MapLibre canvas.
   await page.waitForFunction(() => {
