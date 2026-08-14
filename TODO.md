@@ -954,6 +954,11 @@ starting" \u2192 "further out".
   gets this from Leaflet's default touch handlers; the LayerControl
   today only responds to mouse click / hover. Upstream:
   [../MapML.js/test/e2e/core/touchDevice.test.js](../MapML.js/test/e2e/core/touchDevice.test.js).
+  *(Related: long-press → **map** context menu now ships — see
+  `#bindToCanvas` in [src/controls/ContextMenu.ts](src/controls/ContextMenu.ts)
+  and the `ContextMenu long-press (touch)` tests in
+  [tests/context-menu.spec.ts](tests/context-menu.spec.ts). This item is
+  only the layer-control tap-to-expand affordance.)*
 - **`queryableMapExtent` combination smoke test** — combination
   coverage: a `<map-layer src="…">` whose fetched doc contains a
   `<map-extent>` with a `<map-link rel="query">`. Each piece is

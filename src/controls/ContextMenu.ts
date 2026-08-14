@@ -117,6 +117,25 @@ export class ContextMenu {
         lngLat: { lng: number; lat: number };
       }) => void)
     | undefined;
+  /**
+   * Long-press (touch) support for the map canvas. MapLibre only fires
+   * its own `contextmenu` map event from a native DOM `contextmenu`
+   * event, which the browser suppresses on the canvas during touch
+   * gestures — so a long-press never reaches the menu the way a
+   * mouse right-click does. We detect the long-press ourselves and
+   * open the menu at the touch point, mirroring Leaflet's `TapHold`
+   * handler (which MapML.js gets for free). See `#bindToCanvas`.
+   */
+  #canvasContainer: HTMLElement | undefined;
+  #onCanvasTouchStart: ((e: TouchEvent) => void) | undefined;
+  #onCanvasTouchMove: ((e: TouchEvent) => void) | undefined;
+  #onCanvasTouchEnd: ((e: TouchEvent) => void) | undefined;
+  #longPressTimer: ReturnType<typeof setTimeout> | undefined;
+  #longPressStart: { x: number; y: number } | undefined;
+  /** Set when a long-press just opened the menu, so touchend can
+   * suppress the browser's compatibility mouse events (which would
+   * otherwise immediately close the menu via `#onDocumentMouseDown`). */
+  #longPressFired = false;
 
   constructor(viewer: MapmlViewer, mountInto: ShadowRoot, locale: Locale) {
     this.#viewer = viewer;
@@ -181,6 +200,22 @@ export class ContextMenu {
       }
     }
 
+    if (this.#longPressTimer !== undefined) {
+      clearTimeout(this.#longPressTimer);
+      this.#longPressTimer = undefined;
+    }
+    const container = this.#canvasContainer;
+    if (container) {
+      if (this.#onCanvasTouchStart)
+        container.removeEventListener('touchstart', this.#onCanvasTouchStart);
+      if (this.#onCanvasTouchMove)
+        container.removeEventListener('touchmove', this.#onCanvasTouchMove);
+      if (this.#onCanvasTouchEnd) {
+        container.removeEventListener('touchend', this.#onCanvasTouchEnd);
+        container.removeEventListener('touchcancel', this.#onCanvasTouchEnd);
+      }
+    }
+
     this.#menu.remove();
     this.#copySubmenu.remove();
   }
@@ -198,6 +233,86 @@ export class ContextMenu {
       this.#openAtPoint(e.point.x, e.point.y, false);
     };
     map.on('contextmenu', this.#mapContextHandler);
+
+    // Long-press → context menu on touch devices. A single-finger
+    // press held for `LONG_PRESS_MS` without moving beyond
+    // `MOVE_TOLERANCE` px opens the menu at the touch point. Movement
+    // (a pan) or a second finger (pinch/rotate) cancels it.
+    const LONG_PRESS_MS = 600;
+    const MOVE_TOLERANCE = 10;
+    const container = map.getCanvasContainer();
+    this.#canvasContainer = container;
+
+    const cancel = (): void => {
+      if (this.#longPressTimer !== undefined) {
+        clearTimeout(this.#longPressTimer);
+        this.#longPressTimer = undefined;
+      }
+      this.#longPressStart = undefined;
+    };
+
+    this.#onCanvasTouchStart = (e: TouchEvent): void => {
+      if (e.touches.length !== 1) {
+        cancel();
+        return;
+      }
+      const t = e.touches[0];
+      if (!t) return;
+      this.#longPressStart = { x: t.clientX, y: t.clientY };
+      this.#longPressTimer = setTimeout(() => {
+        this.#longPressTimer = undefined;
+        const start = this.#longPressStart;
+        this.#longPressStart = undefined;
+        if (!start) return;
+        const rect = container.getBoundingClientRect();
+        const px = start.x - rect.left;
+        const py = start.y - rect.top;
+        const lngLat = map.unproject([px, py]);
+        this.#lastClick = {
+          lng: lngLat.lng,
+          lat: lngLat.lat,
+          containerPoint: { x: px, y: py }
+        };
+        this.#longPressFired = true;
+        this.#openAtPoint(px, py, false);
+      }, LONG_PRESS_MS);
+    };
+
+    this.#onCanvasTouchMove = (e: TouchEvent): void => {
+      const start = this.#longPressStart;
+      if (!start) return;
+      const t = e.touches[0];
+      if (!t) {
+        cancel();
+        return;
+      }
+      if (
+        Math.abs(t.clientX - start.x) > MOVE_TOLERANCE ||
+        Math.abs(t.clientY - start.y) > MOVE_TOLERANCE
+      ) {
+        cancel();
+      }
+    };
+
+    this.#onCanvasTouchEnd = (e: TouchEvent): void => {
+      cancel();
+      // Suppress the compatibility mouse events the browser would
+      // otherwise synthesise after this touch — they'd fire a
+      // document mousedown that closes the just-opened menu.
+      if (this.#longPressFired) {
+        e.preventDefault();
+        this.#longPressFired = false;
+      }
+    };
+
+    container.addEventListener('touchstart', this.#onCanvasTouchStart, {
+      passive: true
+    });
+    container.addEventListener('touchmove', this.#onCanvasTouchMove, {
+      passive: true
+    });
+    container.addEventListener('touchend', this.#onCanvasTouchEnd);
+    container.addEventListener('touchcancel', this.#onCanvasTouchEnd);
   }
 
   #buildItems(): void {
@@ -239,8 +354,14 @@ export class ContextMenu {
       });
       // Mouseover on a main-menu item auto-opens or closes the Copy
       // submenu depending on which item is under the cursor, matching
-      // MapML.js's `_onItemMouseOver` / `_onItemMouseOut` pair.
-      btn.addEventListener('mouseenter', () => {
+      // MapML.js's `_onItemMouseOver` / `_onItemMouseOut` pair. This is
+      // a mouse-only affordance: on touch the synthesized hover fires
+      // *before* the tap's click, so opening the submenu here would
+      // reposition `copy-map` under the finger and the click would land
+      // on it — copying to the clipboard instead of opening the submenu.
+      // Touch relies on the click handler above to open the submenu.
+      btn.addEventListener('pointerenter', (e) => {
+        if (e.pointerType !== 'mouse') return;
         if (btn.disabled) return;
         if (def.openSubmenu) {
           this.#openCopySubmenu(false);
