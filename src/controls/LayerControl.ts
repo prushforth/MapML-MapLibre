@@ -29,6 +29,7 @@ export class LayerControl implements IControl {
   #map: MapLibreMap | undefined;
   #layersChangedListener: ((event: Event) => void) | undefined;
   #movestartListener: (() => void) | undefined;
+  #outsideTouchListener: ((e: TouchEvent) => void) | undefined;
 
   constructor(viewer: MapmlViewer) {
     this.#viewer = viewer;
@@ -82,8 +83,34 @@ export class LayerControl implements IControl {
     };
 
     toggle.addEventListener('click', expand);
+    // On touch devices the synthetic mouseenter fires before the
+    // synthetic click.  expand() hides the toggle (display:none via
+    // CSS), so the browser retargets the click to whatever element now
+    // occupies those coordinates — typically the settings gear button,
+    // which inadvertently toggles layer-settings state.  Handling
+    // touchend with preventDefault() suppresses ALL synthetic mouse
+    // events for that touch, avoiding the ghost click.
+    toggle.addEventListener(
+      'touchend',
+      (e) => {
+        e.preventDefault();
+        expand();
+      },
+      { passive: false }
+    );
     container.addEventListener('mouseenter', expand);
     container.addEventListener('mouseleave', collapse);
+
+    // Collapse on any touch outside the control (tap-to-dismiss).
+    // movestart alone is flaky on touch because a plain tap doesn't pan.
+    this.#outsideTouchListener = (e: TouchEvent): void => {
+      if (e.target instanceof Node && !container.contains(e.target)) {
+        collapse();
+      }
+    };
+    map.getContainer().addEventListener('touchstart', this.#outsideTouchListener, {
+      passive: true
+    });
 
     // Auto-collapse on movestart, matching MapML.js.
     this.#movestartListener = collapse;
@@ -103,6 +130,10 @@ export class LayerControl implements IControl {
   onRemove(): void {
     if (this.#movestartListener && this.#map) {
       this.#map.off('movestart', this.#movestartListener);
+    }
+    if (this.#outsideTouchListener && this.#map) {
+      this.#map.getContainer().removeEventListener('touchstart', this.#outsideTouchListener);
+      this.#outsideTouchListener = undefined;
     }
     if (this.#layersChangedListener) {
       this.#viewer.removeEventListener('mapml:layerschanged', this.#layersChangedListener);
