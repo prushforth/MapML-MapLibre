@@ -76,7 +76,7 @@
  *   `MutationObserver` in `src/map-style.js`.
  */
 
-import { shadowCrossingClosestByTag } from '../core/shadow';
+import { shadowCrossingClosestByTag, shadowCrossingClosestViewer } from '../core/shadow';
 import { MapLayer } from './map-layer';
 import type { MapmlViewer } from './mapml-viewer';
 
@@ -147,10 +147,7 @@ export class MapStyle extends HTMLElement {
       this,
       'map-layer'
     ) as MapLayer | null;
-    this.#owningViewer = shadowCrossingClosestByTag(
-      this,
-      'mapml-viewer'
-    ) as MapmlViewer | null;
+    this.#owningViewer = shadowCrossingClosestViewer(this) as MapmlViewer | null;
 
     if (this.#owningLayer) {
       this.#owningLayer.registerStyle(this);

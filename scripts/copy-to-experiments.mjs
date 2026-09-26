@@ -2,7 +2,7 @@
 // project at `../experiments/dist/MapML-MapLibre/dist`, so demos there load
 // the freshly built polyfill.
 //
-// Run via `npm run build:experiments` (which builds first). Only the runtime
+// Run via `npm run experiments` (which builds first). Only the runtime
 // files experiments consumes are copied: the main ESM bundle, its sourcemap,
 // and the hashed MapLibre worker chunk under `assets/`. TypeScript
 // declaration output (`*.d.ts`, `controls/`, `core/`, etc.) is intentionally

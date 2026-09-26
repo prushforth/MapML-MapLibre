@@ -1,6 +1,8 @@
 import { setWorkerUrl } from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { MapmlViewer } from './elements/mapml-viewer';
+import { WebMap } from './elements/web-map';
+import { MapArea } from './elements/map-area';
 import { MapLayer } from './elements/map-layer';
 import { MapExtent } from './elements/map-extent';
 import { MapFeature } from './elements/map-feature';
@@ -16,6 +18,8 @@ import { MapTile } from './elements/map-tile';
 
 export {
   MapmlViewer,
+  WebMap,
+  MapArea,
   MapLayer,
   MapExtent,
   MapFeature,
@@ -30,6 +34,7 @@ export {
   MapTile
 };
 export type { LayerExtent } from './elements/map-layer';
+export type { MapmlViewerElement } from './elements/mapml-viewer';
 export type {
   MapmlCoord,
   EnvelopeCorner,
@@ -123,6 +128,22 @@ if (typeof customElements !== 'undefined') {
   // (and read siblings) while those siblings are still plain
   // HTMLElements — breaking `instanceof MapSelect` gates.
   define('mapml-viewer', MapmlViewer);
+  // `<map is="web-map">` — the customized built-in viewer. Defined with
+  // `<mapml-viewer>` (before the MapML child elements) so a `<map-layer>`
+  // connecting during upgrade finds an already-upgraded host to call
+  // `registerLayer` on. Guarded because customized built-ins are
+  // unsupported in WebKit, where `define()` with `extends` throws.
+  if (!customElements.get('web-map')) {
+    try {
+      customElements.define('web-map', WebMap, { extends: 'map' });
+      customElements.define('map-area', MapArea, { extends: 'area' });
+    } catch {
+      console.warn(
+        'This browser does not support customized built-in elements; ' +
+          '<map is="web-map"> is unavailable. Use <mapml-viewer> instead.'
+      );
+    }
+  }
   define('map-layer', MapLayer);
   define('map-extent', MapExtent);
   define('map-feature', MapFeature);

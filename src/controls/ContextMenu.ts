@@ -875,7 +875,7 @@ export class ContextMenu {
    * check is a couple of `closest()` calls against the shadow root.
    */
   #isFocusInLayerFieldset(): boolean {
-    const shadow = this.#viewer.shadowRoot;
+    const shadow = this.#viewer.renderRoot;
     if (!shadow) return false;
     let active: Element | null = shadow.activeElement;
     if (!active) return false;
@@ -893,7 +893,7 @@ export class ContextMenu {
    * LayerControl uses when deciding whether to auto-collapse.
    */
   #isLayerContextMenuOpen(): boolean {
-    const shadow = this.#viewer.shadowRoot;
+    const shadow = this.#viewer.renderRoot;
     if (!shadow) return false;
     const menus = shadow.querySelectorAll<HTMLElement>(
       '.mapml-contextmenu.mapml-layer-menu, .mapml-contextmenu.mapml-extent-menu'

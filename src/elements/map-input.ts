@@ -1,7 +1,7 @@
 import type { MapInputDef } from '../core/template';
 import type { MapLayer } from './map-layer';
 import type { MapmlViewer } from './mapml-viewer';
-import { shadowCrossingClosestByTag } from '../core/shadow';
+import { shadowCrossingClosestByTag, shadowCrossingClosestViewer } from '../core/shadow';
 
 /**
  * `<map-input>` — declarative variable referenced by a sibling `<map-link>`'s `tref`.
@@ -63,7 +63,7 @@ export class MapInput extends HTMLElement {
    * shadow root — still resolves the enclosing viewer.
    */
   getMapEl(): MapmlViewer | null {
-    return shadowCrossingClosestByTag(this, 'mapml-viewer') as MapmlViewer | null;
+    return shadowCrossingClosestViewer(this) as MapmlViewer | null;
   }
 
   /**

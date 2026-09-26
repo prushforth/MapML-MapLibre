@@ -74,6 +74,41 @@ export function shadowCrossingClosestByTag(
 }
 
 /**
+ * Selector matching either viewer host element: the autonomous
+ * `<mapml-viewer>` or the customized built-in `<map is="web-map">`.
+ *
+ * MapML ships two viewer elements (MapML.js `src/mapml-viewer.js` +
+ * `src/web-map.js`); they share one implementation here via
+ * `MapmlViewerMixin`. Every site that resolves a child's owning viewer
+ * must match *both*, so the selector lives in one place. Attribute
+ * matching (rather than `instanceof`) keeps it dependable before the
+ * custom element upgrades.
+ */
+export const VIEWER_SELECTOR = 'mapml-viewer,map[is="web-map"]';
+
+/**
+ * Like {@link shadowCrossingClosestByTag} but matches a CSS selector,
+ * so a single walk can accept more than one host element name. Used
+ * with {@link VIEWER_SELECTOR} by every "find my viewer" site.
+ */
+export function shadowCrossingClosestBySelector(
+  start: Element,
+  selector: string
+): Element | null {
+  let current: Element | null = start;
+  while (current !== null) {
+    if (current.matches(selector)) return current;
+    current = shadowCrossingParentElement(current);
+  }
+  return null;
+}
+
+/** Resolve the owning viewer of `start`, crossing shadow boundaries. */
+export function shadowCrossingClosestViewer(start: Element): Element | null {
+  return shadowCrossingClosestBySelector(start, VIEWER_SELECTOR);
+}
+
+/**
  * The MapML content root for an element that can carry children in
  * either its light DOM or its shadow DOM. `<map-layer>` returns its
  * shadow root once one is attached (from Slice B onwards); every

@@ -19,6 +19,7 @@ import { parseExtentMeta, parseZoomMeta, type ExtentMeta, type ZoomMeta } from '
 import { prettyPrintMapml } from '../core/prettyPrintMapml';
 import { isMapmlProjection, isUnsupportedMapmlProjection, type MapmlProjection } from '../core/projection';
 import { isMapmlView, viewProfile, type MapmlView } from '../core/view';
+import { VIEWER_SELECTOR } from '../core/shadow';
 import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
 import type { RendererInitOptions } from '../renderer/MapRenderer';
 import { LayerControl } from '../controls/LayerControl';
@@ -124,8 +125,25 @@ const MAPS4HTML_ATTRIBUTION_HTML =
  * has more than one entry, and clicking it calls {@link MapmlViewer.reload}
  * to rewind to the initial entry. Structural changes to the ring are
  * broadcast via `mapml:historychanged`.
+ *
+ * ## Why a mixin
+ *
+ * MapML ships two viewer elements: the autonomous `<mapml-viewer>` and
+ * the customized built-in `<map is="web-map">`. The latter must extend
+ * `HTMLMapElement`, so it cannot extend {@link MapmlViewer} — MapML.js
+ * solves this by duplicating its whole 1600-line `mapml-viewer.js` as
+ * `web-map.js`. We instead put the implementation in this class-factory
+ * mixin and let `web-map.ts` override only the handful of seams that
+ * genuinely differ (see `_attachShadowRoot`, `_teardownRenderRoot`).
+ *
+ * The class body deliberately keeps its original two-space indentation
+ * (the `class` keyword sits at column 0) so wrapping it in the factory
+ * didn't re-indent ~2700 lines.
  */
-export class MapmlViewer extends HTMLElement {
+type ViewerBase = new (...args: any[]) => HTMLElement;
+
+export const MapmlViewerMixin = <T extends ViewerBase>(Base: T) =>
+class extends Base {
   static readonly observedAttributes = [
     'lat',
     'lon',
@@ -145,7 +163,15 @@ export class MapmlViewer extends HTMLElement {
   static readonly HISTORY_LIMIT = 64;
 
   #renderer = new MapLibreRenderer();
-  #container: HTMLDivElement;
+  /**
+   * The shadow root hosting the map chrome, and the div MapLibre draws
+   * into. Both are built at connect time rather than in the constructor
+   * because `<map is="web-map">` can't be a shadow host (and a
+   * customized built-in's constructor may not add children) — see
+   * {@link _attachShadowRoot}.
+   */
+  #renderRoot: ShadowRoot | null = null;
+  #container: HTMLDivElement | null = null;
   #connected = false;
   #layers: MapLayer[] = [];
   #controls: ControlsBag = {};
@@ -364,9 +390,31 @@ export class MapmlViewer extends HTMLElement {
   /** Re-entrancy guard while the setter mirrors to the attribute. */
   #reflectingFeatureIndex = false;
 
-  constructor() {
-    super();
-    const root = this.attachShadow({ mode: 'open' });
+  /**
+   * Attach (or reuse) the shadow root that hosts the map chrome.
+   *
+   * Overridden by `<map is="web-map">`, which can't host a shadow root
+   * itself and puts one on a child div instead.
+   */
+  _attachShadowRoot(): ShadowRoot {
+    return this.shadowRoot ?? this.attachShadow({ mode: 'open' });
+  }
+
+  /**
+   * Build the shadow chrome: the joined stylesheet plus the div the
+   * renderer draws into. Idempotent — a disconnect/reconnect cycle
+   * reuses the existing root unless {@link _teardownRenderRoot} threw
+   * it away.
+   *
+   * The `:host` rule serves both viewers: it gives the shadow host a
+   * block box, which is what establishes the containing block for the
+   * absolutely positioned `.container`. (`<map is="web-map">`'s host is
+   * an inner div stretched to fill the `<map>`.)
+   */
+  _initShadowRoot(): void {
+    if (this.#renderRoot !== null) return;
+    const root = this._attachShadowRoot();
+    this.#renderRoot = root;
 
     const style = document.createElement('style');
     style.textContent = `${maplibreCss}
@@ -394,6 +442,26 @@ ${debugOverlayCss}`;
     root.appendChild(this.#container);
   }
 
+  /**
+   * Discard the shadow root + container so the next connect rebuilds
+   * them. Only `<map is="web-map">` needs this (it removes the child
+   * div that hosts the shadow root on disconnect).
+   */
+  _teardownRenderRoot(): void {
+    this.#renderRoot = null;
+    this.#container = null;
+  }
+
+  /**
+   * The root the map chrome lives in: this element's own shadow root
+   * for `<mapml-viewer>`, the inner div's for `<map is="web-map">`.
+   * Consumers must read this rather than `.shadowRoot`, which is null
+   * on a customized built-in `<map>`.
+   */
+  get renderRoot(): ShadowRoot | null {
+    return this.#renderRoot;
+  }
+
   connectedCallback(): void {
     if (this.#connected) return;
     this.#connected = true;
@@ -402,8 +470,12 @@ ${debugOverlayCss}`;
     // or observers that could mutate light-DOM. `viewSource()` serves
     // this back verbatim (pretty-printed) so the "View Source"
     // context-menu item always shows the original, not the post-run
-    // DOM. Matches MapML.js.
+    // DOM. Matches MapML.js. Snapshot before `_initShadowRoot`, which
+    // on `<map is="web-map">` appends light-DOM scaffolding we don't
+    // want in the authored source.
     this.#source = this.outerHTML;
+
+    this._initShadowRoot();
 
     // Initialise the token list before we install controls, since the
     // install logic reads `contains('geolocation')` etc. Reflect the
@@ -432,7 +504,7 @@ ${debugOverlayCss}`;
     const initialBearing = bearingAttr !== null ? Number(bearingAttr) : 0;
 
     const initOptions: RendererInitOptions = {
-      container: this.#container,
+      container: this.#container!,
       projection,
       view,
       center: [
@@ -1126,7 +1198,7 @@ ${debugOverlayCss}`;
       // to walk the live viewer (which has been mutated by observers /
       // upgrades). Falls back to raw text on any parser hiccup.
       const doc = new DOMParser().parseFromString(raw, 'text/html');
-      const root = doc.querySelector('mapml-viewer');
+      const root = doc.querySelector(VIEWER_SELECTOR);
       body = root !== null ? prettyPrintMapml(root) : raw;
     } catch {
       body = raw;
@@ -2349,7 +2421,7 @@ ${debugOverlayCss}`;
       // positioning is unconstrained by MapLibre's control wells.
       this.#controls.layerContextMenu = new LayerContextMenu(
         this,
-        this.shadowRoot!,
+        this.renderRoot!,
         this.locale
       );
     }
@@ -2421,7 +2493,7 @@ ${debugOverlayCss}`;
    */
   #installContextMenu(): void {
     if (this.#contextMenu) return;
-    this.#contextMenu = new ContextMenu(this, this.shadowRoot!, this.locale);
+    this.#contextMenu = new ContextMenu(this, this.renderRoot!, this.locale);
   }
 
   /**
@@ -2498,7 +2570,8 @@ ${debugOverlayCss}`;
     // Prepend so this `<output>` sits ahead of the scale control's
     // own `<output>` (which lives inside `#container`), keeping
     // `shadowRoot.querySelector('output')` pointing at this one.
-    this.shadowRoot!.insertBefore(output, this.shadowRoot!.firstChild);
+    const root = this.renderRoot!;
+    root.insertBefore(output, root.firstChild);
     this.#announceMovementOutput = output;
   }
 
@@ -2785,7 +2858,7 @@ ${debugOverlayCss}`;
     }
     // The `nozoom` controlslist token / `controls` attribute may have
     // suppressed the nav control entirely; guard with `?.`.
-    const zoomButtons = this.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+    const zoomButtons = this.renderRoot?.querySelectorAll<HTMLButtonElement>(
       '.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out'
     );
     zoomButtons?.forEach((btn) => {
@@ -2795,9 +2868,23 @@ ${debugOverlayCss}`;
     // pressed state to the new attribute value.
     this.dispatchEvent(new CustomEvent('mapml:staticchanged'));
   }
-}
+};
 
-interface ControlsBag {
+/** `<mapml-viewer>` — the autonomous custom element viewer. */
+export class MapmlViewer extends MapmlViewerMixin(HTMLElement) {}
+
+/**
+ * Structural type of any MapML viewer host element. `<map is="web-map">`
+ * is a different mixin instantiation, so it is not a `MapmlViewer`
+ * subclass — but it is structurally identical (TypeScript treats the
+ * mixin's `#private` brand as shared across instantiations), which is
+ * why every consumer can keep typing its viewer as {@link MapmlViewer}.
+ */
+export type MapmlViewerElement = InstanceType<typeof MapmlViewer>;
+
+// Exported because the mixin's inferred instance type names them, and
+// `web-map.ts` (a different module) has to emit that type in its `.d.ts`.
+export interface ControlsBag {
   nav?: maplibregl.NavigationControl;
   reload?: ReloadButton;
   fullscreen?: maplibregl.FullscreenControl;
@@ -2812,7 +2899,7 @@ interface ControlsBag {
   search?: MapmlSearchControl;
 }
 
-interface HistoryEntry {
+export interface HistoryEntry {
   center: [number, number];
   zoom: number;
   bearing: number;

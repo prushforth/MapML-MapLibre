@@ -58,6 +58,7 @@ import {
   type FeatureCS
 } from './feature';
 import { parseExtentMeta } from './mapMeta';
+import { VIEWER_SELECTOR } from './shadow';
 
 /** Options accepted by every `mapml2geojson` entry point. */
 export interface Mapml2GeojsonOptions {
@@ -433,7 +434,7 @@ function parentLayerCs(layer: Element): FeatureCS | null {
 
 /** Best-effort viewer projection lookup — walks up to the closest `<mapml-viewer>`. */
 function viewerProjection(el: Element): MapmlProjection {
-  const viewer = el.closest('mapml-viewer');
+  const viewer = el.closest(VIEWER_SELECTOR);
   const attr = viewer?.getAttribute('projection');
   if (attr === 'OSMTILE' || attr === 'WGS84' || attr === 'CBMTILE' || attr === 'APSTILE') {
     return attr as MapmlProjection;

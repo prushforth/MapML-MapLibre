@@ -23,7 +23,12 @@ import {
   type ViewSnapshot
 } from '../core/template';
 import { parseQueryResponse, type QueryFeatureProperties } from '../core/queryResponse';
-import { contentRootOf, shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
+import {
+  contentRootOf,
+  shadowCrossingClosest,
+  shadowCrossingClosestByTag,
+  shadowCrossingClosestViewer
+} from '../core/shadow';
 import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 import { MapExtent } from './map-extent';
 import { MapLayer } from './map-layer';
@@ -491,7 +496,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
   get viewer(): MapmlViewer | null {
     return (
       this.#owningViewer ??
-      (shadowCrossingClosestByTag(this, 'mapml-viewer') as MapmlViewer | null)
+      (shadowCrossingClosestViewer(this) as MapmlViewer | null)
     );
   }
 
@@ -769,10 +774,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // Shadow-crossing lookups: remote-hosted links (Slice B) sit
     // inside `<map-layer>`'s shadow root, so `Element.closest` alone
     // would stop at the shadow boundary and return null.
-    this.#owningViewer = shadowCrossingClosestByTag(
-      this,
-      'mapml-viewer'
-    ) as MapmlViewer | null;
+    this.#owningViewer = shadowCrossingClosestViewer(this) as MapmlViewer | null;
     this.#owningExtent = shadowCrossingClosestByTag(
       this,
       'map-extent'

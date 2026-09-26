@@ -13,7 +13,11 @@ import {
   type ZoomMeta
 } from '../core/mapMeta';
 import { isMapmlProjection, type MapmlProjection } from '../core/projection';
-import { shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
+import {
+  shadowCrossingClosest,
+  shadowCrossingClosestByTag,
+  shadowCrossingClosestViewer
+} from '../core/shadow';
 import { MapInput } from './map-input';
 import { MapLayer, type LayerExtent } from './map-layer';
 import { MapLink } from './map-link';
@@ -117,7 +121,7 @@ export class MapExtent extends HTMLElement {
     // not cross shadow boundaries.
     return (
       this.#owningViewer ??
-      (shadowCrossingClosestByTag(this, 'mapml-viewer') as MapmlViewer | null)
+      (shadowCrossingClosestViewer(this) as MapmlViewer | null)
     );
   }
 
@@ -570,10 +574,7 @@ export class MapExtent extends HTMLElement {
     // Shadow-crossing lookups: remote-hosted extents (Slice B) sit
     // inside `<map-layer>`'s shadow root, so `Element.closest` alone
     // would stop at the shadow boundary and return null.
-    this.#owningViewer = shadowCrossingClosestByTag(
-      this,
-      'mapml-viewer'
-    ) as MapmlViewer | null;
+    this.#owningViewer = shadowCrossingClosestViewer(this) as MapmlViewer | null;
     this.#owningLayer = shadowCrossingClosestByTag(
       this,
       'map-layer'

@@ -1,4 +1,4 @@
-import { shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
+import { shadowCrossingClosest, shadowCrossingClosestViewer } from '../core/shadow';
 import { MapFeature } from './map-feature';
 import { MapLayer } from './map-layer';
 import type { MapmlViewer } from './mapml-viewer';
@@ -90,7 +90,7 @@ export class MapA extends HTMLElement {
    * the enclosing viewer.
    */
   getMapEl(): MapmlViewer | null {
-    return shadowCrossingClosestByTag(this, 'mapml-viewer') as MapmlViewer | null;
+    return shadowCrossingClosestViewer(this) as MapmlViewer | null;
   }
 
   /** MapML.js JS-API parity: ancestor `<map-layer>`, shadow-crossing. */

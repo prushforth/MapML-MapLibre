@@ -20,8 +20,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && tsc -p tsconfig.build.json",
-    "build:experiments": "npm run build && node scripts/copy-to-experiments.mjs",
+    "experiments": "npm run build && node scripts/copy-to-experiments.mjs",
+    "build:experiments": "npm run experiments",
     "prebuild": "npm run sync:locales",
+
     "typecheck": "npm run sync:locales && tsc --noEmit",
     "preview": "vite preview",
     "postinstall": "npm run sync:locales",

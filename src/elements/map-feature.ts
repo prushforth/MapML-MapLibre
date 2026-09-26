@@ -22,7 +22,12 @@ import {
   type Mapml2GeojsonOptions
 } from '../core/mapml2geojson';
 import { parseZoomMeta } from '../core/mapMeta';
-import { findAncestorMeta, shadowCrossingClosest, shadowCrossingClosestByTag } from '../core/shadow';
+import {
+  findAncestorMeta,
+  shadowCrossingClosest,
+  shadowCrossingClosestByTag,
+  shadowCrossingClosestViewer
+} from '../core/shadow';
 import { MapLayer } from './map-layer';
 import type { MapmlViewer } from './mapml-viewer';
 
@@ -72,7 +77,7 @@ export class MapFeature extends HTMLElement {
   get viewer(): MapmlViewer | null {
     return (
       this.#owningViewer ??
-      (shadowCrossingClosestByTag(this, 'mapml-viewer') as MapmlViewer | null)
+      (shadowCrossingClosestViewer(this) as MapmlViewer | null)
     );
   }
 
@@ -479,10 +484,7 @@ export class MapFeature extends HTMLElement {
     // Shadow-crossing lookups: remote-hosted features (Slice B) sit
     // inside `<map-layer>`'s shadow root, so `Element.closest` alone
     // would stop at the shadow boundary and return null.
-    this.#owningViewer = shadowCrossingClosestByTag(
-      this,
-      'mapml-viewer'
-    ) as MapmlViewer | null;
+    this.#owningViewer = shadowCrossingClosestViewer(this) as MapmlViewer | null;
     this.#owningLayer = shadowCrossingClosestByTag(
       this,
       'map-layer'

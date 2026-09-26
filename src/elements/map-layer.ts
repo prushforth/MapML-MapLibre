@@ -17,7 +17,12 @@ import {
   type Mapml2GeojsonFeatureCollection,
   type Mapml2GeojsonOptions
 } from '../core/mapml2geojson';
-import { shadowCrossingClosestByTag, type ContentRoot } from '../core/shadow';
+import {
+  shadowCrossingClosestByTag,
+  shadowCrossingClosestViewer,
+  VIEWER_SELECTOR,
+  type ContentRoot
+} from '../core/shadow';
 import { MapExtent } from './map-extent';
 import { MapFeature } from './map-feature';
 import { MapLink } from './map-link';
@@ -275,7 +280,7 @@ export class MapLayer extends HTMLElement {
   get viewer(): MapmlViewer | null {
     return (
       this.#owningViewer ??
-      (shadowCrossingClosestByTag(this, 'mapml-viewer') as MapmlViewer | null)
+      (shadowCrossingClosestViewer(this) as MapmlViewer | null)
     );
   }
 
@@ -1072,7 +1077,7 @@ export class MapLayer extends HTMLElement {
     // renderer layers stay attached across the DOM move — matches the
     // MapML.js `data-moving` contract in `src/layer.js`.
     if (this.hasAttribute('data-moving')) return;
-    this.#owningViewer = this.closest('mapml-viewer') as MapmlViewer | null;
+    this.#owningViewer = this.closest(VIEWER_SELECTOR) as MapmlViewer | null;
     this.#owningViewer?.registerLayer(this);
     // Listen for `changestyle` events bubbled up from a descendant
     // `<map-link rel="style">`'s layer-control radio. See
