@@ -5,7 +5,8 @@ import {
   parseGeometryCS,
   shapesFromGeometry,
   shapesToGeoJson,
-  shapesToPcrsBounds
+  shapesToPcrsBounds,
+  pointBoundsToTileBounds
 } from './feature';
 
 /**
@@ -369,6 +370,28 @@ describe('shapesFromGeometry — <map-multipoint>', () => {
       'OSMTILE'
     );
     expect(b).toEqual({ min: [-5, 0], max: [40, 30] });
+  });
+});
+
+// Ported from MapML.js map-feature.js `_memoizeExtent`: a lone <map-point>
+// has no area, so its extent defaults to a tile-sized box around the point.
+describe('pointBoundsToTileBounds', () => {
+  it('grows a point into a tile-sized box centred on it', () => {
+    const zoom = 2;
+    const tile = (2 * 20037508.342789244) / Math.pow(2, zoom);
+    const b = pointBoundsToTileBounds({ min: [0, 0], max: [0, 0] }, zoom);
+    expect(b.max[0] - b.min[0]).toBeCloseTo(tile, 3);
+    expect(b.max[1] - b.min[1]).toBeCloseTo(tile, 3);
+    expect((b.min[0] + b.max[0]) / 2).toBeCloseTo(0, 6);
+    expect((b.min[1] + b.max[1]) / 2).toBeCloseTo(0, 6);
+  });
+
+  it('halves the box with each zoom level', () => {
+    const at = (zoom: number): number => {
+      const b = pointBoundsToTileBounds({ min: [100, 200], max: [100, 200] }, zoom);
+      return b.max[0] - b.min[0];
+    };
+    expect(at(11)).toBeCloseTo(at(10) / 2, 6);
   });
 });
 

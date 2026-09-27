@@ -23,6 +23,9 @@
 import {
   osmtileGcrsToPcrs,
   osmtilePcrsToGcrs,
+  osmtilePcrsToTcrs,
+  osmtileTcrsToPcrs,
+  OSMTILE_TILE_SIZE,
   type PcrsBounds
 } from './crs';
 import type { MapmlProjection } from './projection';
@@ -517,5 +520,35 @@ export function shapesToPcrsBounds(
     }
   }
   if (!Number.isFinite(minX)) return null;
+  return { min: [minX, minY], max: [maxX, maxY] };
+}
+
+/**
+ * Grow a lone point's (empty) PCRS box to a tile-sized box centred on
+ * the point, at `zoom`.
+ *
+ * Ported from MapML.js `map-feature.js` `_memoizeExtent`, which offsets
+ * the point by half a tile in TCRS before converting back, so a point
+ * feature's `.extent` — and the layer bounds the debug overlay draws
+ * from it — is a tile rather than a degenerate rectangle.
+ */
+export function pointBoundsToTileBounds(
+  bounds: PcrsBounds,
+  zoom: number
+): PcrsBounds {
+  const [x, y] = bounds.min;
+  const tcrs = osmtilePcrsToTcrs(x, y, zoom);
+  const half = OSMTILE_TILE_SIZE / 2;
+  // TCRS y grows southward, so subtracting it gives the northern edge.
+  const [minX, maxY] = osmtileTcrsToPcrs(
+    tcrs.horizontal - half,
+    tcrs.vertical - half,
+    zoom
+  );
+  const [maxX, minY] = osmtileTcrsToPcrs(
+    tcrs.horizontal + half,
+    tcrs.vertical + half,
+    zoom
+  );
   return { min: [minX, minY], max: [maxX, maxY] };
 }

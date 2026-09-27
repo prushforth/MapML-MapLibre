@@ -257,6 +257,7 @@ test.describe('<map-feature>', () => {
       const point = document.querySelector(
         'map-layer:nth-of-type(2) > map-feature:nth-of-type(1)'
       ) as HTMLElement & {
+        zoom: number;
         extent: {
           topLeft: { pcrs: { horizontal: number; vertical: number }; gcrs: { horizontal: number; vertical: number } };
           bottomRight: { pcrs: { horizontal: number; vertical: number }; gcrs: { horizontal: number; vertical: number } };
@@ -264,20 +265,27 @@ test.describe('<map-feature>', () => {
           projection: string;
         } | null;
       };
-      return point.extent;
+      return { extent: point.extent, renderZoom: point.zoom };
     });
 
-    expect(envelope).not.toBeNull();
-    expect(envelope!.projection).toBe('OSMTILE');
-    // Point feature: topLeft === bottomRight in GCRS (both are the single vertex).
-    expect(envelope!.topLeft.gcrs.horizontal).toBeCloseTo(-75.7, 4);
-    expect(envelope!.topLeft.gcrs.vertical).toBeCloseTo(45.4, 4);
-    expect(envelope!.bottomRight.gcrs.horizontal).toBeCloseTo(-75.7, 4);
-    expect(envelope!.bottomRight.gcrs.vertical).toBeCloseTo(45.4, 4);
+    expect(envelope.extent).not.toBeNull();
+    const e = envelope.extent!;
+    expect(e.projection).toBe('OSMTILE');
+    // A lone <map-point> has no area, so MapML.js gives its extent a
+    // tile-sized box centred on the point at the feature's render zoom
+    // (map-feature.js `_memoizeExtent`).
+    const tile = (2 * 20037508.342789244) / Math.pow(2, envelope.renderZoom);
+    expect(e.bottomRight.pcrs.horizontal - e.topLeft.pcrs.horizontal).toBeCloseTo(tile, 3);
+    expect(e.topLeft.pcrs.vertical - e.bottomRight.pcrs.vertical).toBeCloseTo(tile, 3);
+    // Centred on the declared vertex: longitude is linear in PCRS x, and
+    // PCRS y is the Web Mercator northing of 45.4°.
+    expect((e.topLeft.gcrs.horizontal + e.bottomRight.gcrs.horizontal) / 2).toBeCloseTo(-75.7, 4);
+    const northing = Math.log(Math.tan(((90 + 45.4) * Math.PI) / 360)) * 6378137;
+    expect((e.topLeft.pcrs.vertical + e.bottomRight.pcrs.vertical) / 2).toBeCloseTo(northing, 3);
     // Default zoom cascade: no explicit min/max on feature or layer meta,
     // so projection defaults apply (0..24 for OSMTILE).
-    expect(envelope!.zoom.minZoom).toBe(0);
-    expect(envelope!.zoom.maxZoom).toBe(24);
+    expect(e.zoom.minZoom).toBe(0);
+    expect(e.zoom.maxZoom).toBe(24);
   });
 
   test('<map-layer>.extent unions in child feature bounds', async ({ page }) => {
@@ -296,11 +304,13 @@ test.describe('<map-feature>', () => {
     });
 
     expect(layerExtent).not.toBeNull();
-    // GCRS layer covers Toronto (-79.4, 43.7) through Montreal (-73.6, 45.5).
-    expect(layerExtent!.topLeft.gcrs.horizontal).toBeCloseTo(-79.4, 4);
-    expect(layerExtent!.topLeft.gcrs.vertical).toBeCloseTo(45.5, 4);
-    expect(layerExtent!.bottomRight.gcrs.horizontal).toBeCloseTo(-73.6, 4);
-    expect(layerExtent!.bottomRight.gcrs.vertical).toBeCloseTo(43.7, 4);
+    // GCRS layer covers Toronto (-79.4, 43.7) through Montreal (-73.6, 45.5),
+    // plus the tile-sized extent of its lone <map-point>, so the union is at
+    // least the vertices' envelope.
+    expect(layerExtent!.topLeft.gcrs.horizontal).toBeLessThanOrEqual(-79.4);
+    expect(layerExtent!.topLeft.gcrs.vertical).toBeGreaterThanOrEqual(45.5);
+    expect(layerExtent!.bottomRight.gcrs.horizontal).toBeGreaterThanOrEqual(-73.6);
+    expect(layerExtent!.bottomRight.gcrs.vertical).toBeLessThanOrEqual(43.7);
   });
 
   test('mutating <map-coordinates> text re-uploads the FeatureCollection', async ({ page }) => {

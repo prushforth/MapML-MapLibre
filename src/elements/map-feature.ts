@@ -11,6 +11,7 @@ import {
   shapesFromGeometryWithSource,
   shapesToGeoJson,
   shapesToPcrsBounds,
+  pointBoundsToTileBounds,
   boundarySegmentsFromElement,
   elementHasCoordinateSpans,
   type FeatureCS,
@@ -387,7 +388,14 @@ export class MapFeature extends HTMLElement {
     const shapes = this.shapes;
     if (shapes.length === 0) return null;
     const projection = this.viewer?.projection ?? 'OSMTILE';
-    return shapesToPcrsBounds(shapes, this.cs, projection);
+    const bounds = shapesToPcrsBounds(shapes, this.cs, projection);
+    if (bounds === null) return null;
+    // MapML.js gives a lone <map-point> a tile-sized box centred on the
+    // point rather than the empty one its coordinates describe; `|| max`
+    // mirrors upstream's fallback when no render zoom is declared.
+    return shapes.length === 1 && shapes[0]?.kind === 'Point'
+      ? pointBoundsToTileBounds(bounds, this.zoom || this.max)
+      : bounds;
   }
 
   /**
@@ -445,10 +453,15 @@ export class MapFeature extends HTMLElement {
     const north = ext.topLeft.gcrs.vertical;
     const east = ext.bottomRight.gcrs.horizontal;
     const south = ext.bottomRight.gcrs.vertical;
-    if (west === east && north === south) {
+    const shapes = this.shapes;
+    const isPoint = shapes.length === 1 && shapes[0]?.kind === 'Point';
+    if (isPoint || (west === east && north === south)) {
       // Point (or any zero-area geometry) — jumpTo lands us at a
-      // useful zoom rather than fitBounds collapsing to level 0.
-      map.jumpTo({ center: [west, north], zoom: this.zoom });
+      // useful zoom rather than fitting the point's tile-sized extent.
+      map.jumpTo({
+        center: [(west + east) / 2, (north + south) / 2],
+        zoom: this.zoom
+      });
       return;
     }
     map.fitBounds(
