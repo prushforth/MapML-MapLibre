@@ -135,6 +135,28 @@ export function contentRootOf(host: HTMLElement): ContentRoot {
 }
 
 /**
+ * First *direct-child* `<map-meta>` of `root` whose `name` attribute
+ * matches (case-insensitively), or `null`.
+ *
+ * Always use this instead of `root.querySelector(':scope > map-meta…')`:
+ * `:scope` never matches on a `ShadowRoot` (it isn't an element), so
+ * the selector form silently finds nothing for a remote-content
+ * `<map-layer src="…">` whose `<map-head>` metas are grafted into its
+ * shadow root. Iterating `.children` behaves identically on an
+ * `Element` and a `ShadowRoot`.
+ */
+export function directChildMeta(root: ContentRoot, name: string): Element | null {
+  const lowerName = name.toLowerCase();
+  for (const child of root.children) {
+    if (child.tagName.toLowerCase() !== 'map-meta') continue;
+    if ((child.getAttribute('name') ?? '').toLowerCase() === lowerName) {
+      return child;
+    }
+  }
+  return null;
+}
+
+/**
  * Walk up from `start`, crossing shadow-root boundaries, looking at
  * each ancestor container's *direct* children for a `<map-meta>`
  * whose `name` attribute matches `name` (case-insensitive). Returns

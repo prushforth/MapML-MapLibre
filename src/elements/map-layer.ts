@@ -18,6 +18,7 @@ import {
   type Mapml2GeojsonOptions
 } from '../core/mapml2geojson';
 import {
+  directChildMeta,
   shadowCrossingClosestByTag,
   shadowCrossingClosestViewer,
   VIEWER_SELECTOR,
@@ -500,9 +501,7 @@ export class MapLayer extends HTMLElement {
    * safe `OSMTILE` default.
    */
   get extentMeta(): ExtentMeta | null {
-    const m = this.contentRoot.querySelector(
-      ':scope > map-meta[name="extent"]'
-    ) as MapMeta | null;
+    const m = directChildMeta(this.contentRoot, 'extent') as MapMeta | null;
     if (m === null) return null;
     return parseExtentMeta(m.content, this.viewer?.projection ?? 'OSMTILE');
   }
@@ -513,9 +512,7 @@ export class MapLayer extends HTMLElement {
    * to constrain the renderer source's `minzoom` / `maxzoom`.
    */
   get zoomMeta(): ZoomMeta | null {
-    const m = this.contentRoot.querySelector(
-      ':scope > map-meta[name="zoom"]'
-    ) as MapMeta | null;
+    const m = directChildMeta(this.contentRoot, 'zoom') as MapMeta | null;
     if (m === null) return null;
     return parseZoomMeta(m.content);
   }

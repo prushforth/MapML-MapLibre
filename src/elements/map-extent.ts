@@ -14,6 +14,7 @@ import {
 } from '../core/mapMeta';
 import { isMapmlProjection, type MapmlProjection } from '../core/projection';
 import {
+  directChildMeta,
   shadowCrossingClosest,
   shadowCrossingClosestByTag,
   shadowCrossingClosestViewer
@@ -542,26 +543,11 @@ export class MapExtent extends HTMLElement {
   getMeta(name: string): MapMeta | null {
     const key = name.toLowerCase();
     if (key !== 'zoom' && key !== 'extent' && key !== 'cs') return null;
-    // Walk direct children rather than `querySelector(':scope > …')`:
-    // `:scope` isn't universally honoured by `ShadowRoot.querySelector`
-    // (Chromium returns null for `shadowRoot.querySelector(':scope > x')`
-    // even when `x` is a direct child). Same rationale as the `label`
-    // getter in `<map-layer>`. Iterating `.children` is safe on both
-    // `Element` and `ShadowRoot`.
-    const findDirect = (root: Element | ShadowRoot): MapMeta | null => {
-      for (const el of root.children) {
-        if (el.tagName.toLowerCase() !== 'map-meta') continue;
-        if (el.getAttribute('name')?.toLowerCase() === key) {
-          return el as MapMeta;
-        }
-      }
-      return null;
-    };
-    const own = findDirect(this);
+    const own = directChildMeta(this, key) as MapMeta | null;
     if (own !== null) return own;
     const parent = this.parentLayer;
     if (parent === null) return null;
-    return findDirect(parent.contentRoot);
+    return directChildMeta(parent.contentRoot, key) as MapMeta | null;
   }
 
   connectedCallback(): void {

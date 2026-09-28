@@ -256,6 +256,77 @@ test.describe('<map-layer src="…"> — remote content (Slice B)', () => {
     expect(extentShape!.maxZoom).toBe(18);
   });
 
+  test('Rm.7b layer.extent bounds + zoom come from the remote doc\u2019s <map-meta>', async ({
+    page
+  }) => {
+    // Regression: the `<map-meta>` getters used
+    // `contentRoot.querySelector(':scope > map-meta[name=…]')`, and
+    // `:scope` never matches on a ShadowRoot — so a remote layer's
+    // grafted `<map-head>` metas were invisible and `layer.extent`
+    // fell back to the whole projection. Zoom To Layer then fit the
+    // entire world instead of the declared box.
+    //
+    // The doc declares `zoom` min/max that deliberately DIFFER from
+    // its `<map-input type="zoom">` range, so a fallback through the
+    // input (which yields the same 0..18 as Rm.7's fixture) can't
+    // mask a regression.
+    const DOC = `<mapml- xmlns="http://www.w3.org/1999/xhtml">
+      <map-head>
+        <map-title>Remote doc with a declared extent</map-title>
+        <map-meta name="projection" content="OSMTILE"></map-meta>
+        <map-meta name="zoom" content="min=3,max=9"></map-meta>
+        <map-meta name="extent" content="top-left-longitude=-11, top-left-latitude=61, bottom-right-longitude=3, bottom-right-latitude=49"></map-meta>
+      </map-head>
+      <map-body>
+        <map-extent units="OSMTILE" checked="checked">
+          <map-input name="z" type="zoom" min="0" max="18"></map-input>
+          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
+          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
+          <map-link rel="tile" type="image/png" tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"></map-link>
+        </map-extent>
+      </map-body>
+    </mapml->`;
+    await page.route('**/remote-with-extent.mapml', (route: Route) =>
+      route.fulfill({ status: 200, contentType: 'text/mapml', body: DOC })
+    );
+
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
+    await waitForViewer(page);
+    await whenLayerReady(page, 'remote-osm');
+
+    await page.evaluate(async () => {
+      const viewer = document.querySelector('mapml-viewer')!;
+      const layer = document.createElement('map-layer');
+      layer.setAttribute('src', './remote-with-extent.mapml');
+      layer.setAttribute('checked', '');
+      layer.setAttribute('data-testid', 'remote-extent');
+      viewer.appendChild(layer);
+    });
+    await whenLayerReady(page, 'remote-extent');
+
+    const envelope = await page.evaluate(() => {
+      const layer = document.querySelector(
+        '[data-testid="remote-extent"]'
+      ) as HTMLElement & {
+        extent: {
+          topLeft: { gcrs: { horizontal: number; vertical: number } };
+          bottomRight: { gcrs: { horizontal: number; vertical: number } };
+          zoom: { minZoom: number; maxZoom: number };
+        } | null;
+      };
+      return layer.extent;
+    });
+    expect(envelope).not.toBeNull();
+    // The declared UK box, not the whole OSMTILE projection
+    // (\u00b1180 lon / \u00b185.05 lat).
+    expect(envelope!.topLeft.gcrs.horizontal).toBeCloseTo(-11, 5);
+    expect(envelope!.topLeft.gcrs.vertical).toBeCloseTo(61, 5);
+    expect(envelope!.bottomRight.gcrs.horizontal).toBeCloseTo(3, 5);
+    expect(envelope!.bottomRight.gcrs.vertical).toBeCloseTo(49, 5);
+    expect(envelope!.zoom.minZoom).toBe(3);
+    expect(envelope!.zoom.maxZoom).toBe(9);
+  });
+
   test('Rm.8 fetch failure dispatches an error event and leaves the map rendering other layers', async ({
     page
   }) => {

@@ -234,51 +234,32 @@ export class LayerContextMenu {
 
   /**
    * Locate the `<map-layer>` whose `getLayerControlHTML()` produced the
-   * given fieldset. The control panel is rebuilt on every layers-changed
-   * event, so we walk the registered layers in index order and pick the
-   * Nth that owns a non-empty fieldset position. Since the renderer
-   * order matches the registered layer order this is robust against
-   * label changes and dynamic add/remove.
+   * given fieldset, via the `_mapLayer` back-reference the builder
+   * stamps on it (the same one drag-to-reorder reads).
+   *
+   * Do NOT index-match the fieldset against `viewer.layers`: a
+   * `hidden` `<map-layer>` contributes no fieldset, so the two lists
+   * drift and the menu acts on the wrong layer. Equivalent to
+   * MapML.js's `_layerClicked.layer._layerEl`.
    */
   #findMapLayerFor(fieldsetEl: Element): MapLayer | undefined {
-    const fieldsets = this.#shadow.querySelectorAll('fieldset.mapml-layer-item');
-    const idx = Array.prototype.indexOf.call(fieldsets, fieldsetEl);
-    if (idx < 0) return undefined;
-    return this.#viewer.layers[idx];
+    const layer = (fieldsetEl as HTMLFieldSetElement & { _mapLayer?: MapLayer })
+      ._mapLayer;
+    return layer instanceof MapLayer ? layer : undefined;
   }
 
   /**
    * Locate the `<map-extent>` whose `getLayerControlHTML()` produced
-   * the given fieldset. Each layer's `getLayerControlHTML()` iterates
-   * its non-hidden extents in document order, so we map by:
-   *   1. the position of the owning layer fieldset (\u2192 owning `<map-layer>`)
-   *   2. the position of this extent fieldset within that layer's
-   *      grouped-extents fieldset (\u2192 Nth non-hidden `<map-extent>` child)
+   * the given fieldset, via its `_mapExtent` back-reference. Same
+   * rationale as {@link #findMapLayerFor}: a `hidden` `<map-extent>`
+   * is skipped by the control, so positional matching misidentifies
+   * the subject.
    */
   #findMapExtentFor(extentFieldsetEl: Element): MapExtent | undefined {
-    const layerFieldsetEl = extentFieldsetEl.closest('fieldset.mapml-layer-item');
-    if (!layerFieldsetEl) return undefined;
-    const owningLayer = this.#findMapLayerFor(layerFieldsetEl);
-    if (!owningLayer) return undefined;
-    const grouped = layerFieldsetEl.querySelector('fieldset.mapml-layer-grouped-extents');
-    const extFieldsets = grouped
-      ? grouped.querySelectorAll(':scope > fieldset.mapml-layer-extent')
-      : null;
-    if (!extFieldsets) return undefined;
-    const idx = Array.prototype.indexOf.call(extFieldsets, extentFieldsetEl);
-    if (idx < 0) return undefined;
-    let i = 0;
-    // Iterate `owningLayer.contentRoot.children` so remote-content
-    // layers (`<map-layer src="…">`) walk the shadow root, keeping
-    // the fieldset-to-extent mapping in sync with the layer control's
-    // own DOM order.
-    for (const child of owningLayer.contentRoot.children) {
-      if (!(child instanceof MapExtent)) continue;
-      if (child.hasAttribute('hidden')) continue;
-      if (i === idx) return child;
-      i++;
-    }
-    return undefined;
+    const extent = (
+      extentFieldsetEl as HTMLFieldSetElement & { _mapExtent?: MapExtent }
+    )._mapExtent;
+    return extent instanceof MapExtent ? extent : undefined;
   }
 
   #openMenu(

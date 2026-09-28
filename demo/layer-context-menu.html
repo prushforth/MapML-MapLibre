@@ -19,8 +19,9 @@
   </head>
   <body>
     <!--
-      Two layers with declared GCRS extents so the layer/extent context
-      menu's "Zoom To" item is verifiable end-to-end.
+      A hidden whole-world basemap plus two layers with declared GCRS
+      extents, so the layer/extent context menu's "Zoom To" item is
+      verifiable end-to-end.
 
       The viewer starts centred on the equator at lon 60 zoom 2 so that
       *both* layers' bounding boxes are within the current view *and*
@@ -32,6 +33,26 @@
       viewport sizes), which is what the tests assert.
     -->
     <mapml-viewer projection="OSMTILE" lat="0" lon="60" zoom="2" controls>
+      <!--
+        A `hidden` whole-world basemap, listed FIRST. `hidden` keeps it
+        out of the layer control, so the control's fieldset list is
+        shorter than `viewer.layers` — the drift that used to make the
+        layer/extent context menu act on the wrong element. Its extent
+        is the whole projection, so a misdirected Zoom To Layer is
+        unmistakable in the assertions below.
+      -->
+      <map-layer data-testid="lyr-basemap" label="OpenStreetMap" checked hidden>
+        <map-extent units="OSMTILE" checked hidden>
+          <map-input name="z" type="zoom" value="18" min="0" max="18"></map-input>
+          <map-input name="x" type="location" units="tilematrix" axis="column" min="0" max="262144"></map-input>
+          <map-input name="y" type="location" units="tilematrix" axis="row" min="0" max="262144"></map-input>
+          <map-link
+            rel="tile"
+            tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            type="image/png"
+          ></map-link>
+        </map-extent>
+      </map-layer>
       <map-layer data-testid="lyr-uk" label="UK">
         <!--
           Roughly the British Isles. top-left (lon, lat) = (-11, 61);

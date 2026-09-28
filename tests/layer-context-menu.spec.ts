@@ -98,6 +98,46 @@ test.describe('layer context menu', () => {
     expect(after.center.lat).toBeLessThan(-15);
   });
 
+  test('Z acts on the right-clicked layer when a <map-layer hidden> precedes it in the DOM', async ({
+    page
+  }) => {
+    // Regression: the menu used to resolve a fieldset back to a layer
+    // by position in `viewer.layers`, but a `hidden` layer contributes
+    // no fieldset, so the lists drift by one and the menu acted on the
+    // hidden whole-world basemap — Zoom To Layer fit the entire
+    // projection instead of the layer the user right-clicked.
+    await gotoFixture(page);
+    const viewer = page.locator('mapml-viewer');
+
+    // Only the two non-hidden layers are listed, while the viewer
+    // knows about three — the drift the back-reference has to survive.
+    await expect(viewer.locator('fieldset.mapml-layer-item')).toHaveCount(2);
+    const layerCount = await viewer.evaluate(
+      (el) => (el as unknown as { layers: unknown[] }).layers.length
+    );
+    expect(layerCount).toBe(3);
+
+    await viewer.locator('.mapml-layer-item-name', { hasText: 'UK' }).click({ button: 'right' });
+    await expect(viewer.locator(LAYER_MENU)).toBeVisible();
+    await page.keyboard.press('z');
+    await expect(viewer.locator(LAYER_MENU)).toBeHidden();
+
+    const after = await viewer.evaluate((el) => {
+      const map = (el as unknown as {
+        renderer: { map: { getZoom(): number; getCenter(): { lng: number; lat: number } } };
+      }).renderer.map;
+      return { zoom: map.getZoom(), center: map.getCenter() };
+    });
+    // The UK bbox, not the world: a whole-projection fit would land at
+    // zoom ~0-1 centred near (0, 0).
+    expect(after.zoom).toBeGreaterThan(2);
+    expect(after.zoom).toBeLessThanOrEqual(6);
+    expect(after.center.lng).toBeGreaterThan(-11);
+    expect(after.center.lng).toBeLessThan(3);
+    expect(after.center.lat).toBeGreaterThan(49);
+    expect(after.center.lat).toBeLessThan(61);
+  });
+
   test('L shortcut copies the right-clicked layer\u2019s outerHTML to the clipboard', async ({ page }) => {
     await gotoFixture(page);
     const viewer = page.locator('mapml-viewer');
