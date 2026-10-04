@@ -261,6 +261,20 @@ export class MapLayer extends HTMLElement {
   static readonly #MAX_ALT_REDIRECTS = 3;
 
   /**
+   * Pending re-arm of the inline negotiation pass (see
+   * {@link #scheduleProjectionNegotiation}), or `null` when none is
+   * scheduled.
+   */
+  #negotiationTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * `true` once the inline negotiation pass has run with content to
+   * judge, so later `validateDisabled` calls (every map move makes
+   * some) stop re-arming it. Reset on disconnect.
+   */
+  #negotiationDone = false;
+
+  /**
    * Attach the shadow root lazily on the first `src` load rather
    * than eagerly in the constructor. `<map-layer>` without `src`
    * keeps its light-DOM authoring model unchanged — no shadow root
@@ -1111,6 +1125,10 @@ export class MapLayer extends HTMLElement {
     // Handling it here (post-connect) covers both paths.
     if (this.hasAttribute('src')) {
       void this.#loadRemote();
+    } else {
+      // Inline content negotiates its projection too; the pass is
+      // deferred because this layer's children have not connected yet.
+      this.#scheduleProjectionNegotiation();
     }
     // Register the `media` gate after the initial setup. If the
     // query doesn't match, `#registerMediaQuery` will call
@@ -1138,6 +1156,11 @@ export class MapLayer extends HTMLElement {
     // Bump the in-flight token so any pending remote fetch aborts
     // its graft when it resolves.
     this.#remoteLoadToken++;
+    if (this.#negotiationTimer !== null) {
+      clearTimeout(this.#negotiationTimer);
+      this.#negotiationTimer = null;
+    }
+    this.#negotiationDone = false;
     // Clear the shadow root so a subsequent reconnect starts from
     // a clean slate. Matches MapML.js's `_onRemove` at
     // `src/layer.js:225` which likewise clears the shadowRoot.
@@ -1275,6 +1298,11 @@ export class MapLayer extends HTMLElement {
    * extents lands in a defined state.
    */
   validateDisabled(): boolean {
+    // Every `<map-extent>` calls this as it connects, which makes it
+    // the point at which inline content is known to have grown a new
+    // child; re-arm the negotiation pass so it runs once, after the
+    // last of them.
+    if (!this.hasAttribute('src')) this.#scheduleProjectionNegotiation();
     // Media-forced disabled overrides the extent tally. The
     // `disabled` attribute has already been written by
     // {@link #deactivateForMedia}; short-circuit so a subsequent
@@ -1954,19 +1982,21 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
-   * Read the remote MapML doc's declared projection from its
-   * `<map-head>` \u2014 grafted into the shadow root by this point.
+   * Read the layer's declared projection from its content.
    * Precedence mirrors MapML.js:
-   *   1. `<map-meta name="projection" content="\u2026">` in the shadow root
-   *      (equivalent to the fetched doc's `<map-head>`).
-   *   2. Fallback: the first `<map-extent units="\u2026">` in the shadow.
+   *   1. `<map-meta name="projection" content="...">`.
+   *   2. Fallback: the first `<map-extent units="...">` in DOM order.
    *
-   * Returns `null` when neither exists \u2014 no projection declared,
+   * Reads through {@link contentRoot}, so a fetched document is read
+   * from the shadow root and inline authoring from the light DOM -
+   * the `this.src ? this.shadowRoot : this` idiom upstream
+   * negotiation uses.
+   *
+   * Returns `null` when neither exists - no projection declared,
    * no mismatch to detect, negotiation is skipped.
    */
-  #getRemoteProjection(): string | null {
-    const root = this.shadowRoot;
-    if (!root) return null;
+  #getContentProjection(): string | null {
+    const root = this.contentRoot;
     for (const child of root.children) {
       if (
         child.tagName.toLowerCase() === 'map-meta' &&
@@ -1987,15 +2017,42 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
+   * Re-arm the inline projection-negotiation pass.
+   *
+   * Inline children connect *after* their `<map-layer>`, so the check
+   * cannot run in `connectedCallback` the way the fetched case runs
+   * at the end of `#loadRemote`. Every `<map-extent>` connect re-arms
+   * the timer, so the pass lands once, after the subtree has settled
+   * - the analog of MapML.js awaiting its children's `whenReady()`
+   * before calling `selectAlternateOrChangeProjection()`.
+   */
+  #scheduleProjectionNegotiation(): void {
+    if (this.#negotiationDone) return;
+    if (this.#negotiationTimer !== null) clearTimeout(this.#negotiationTimer);
+    this.#negotiationTimer = setTimeout(() => {
+      this.#negotiationTimer = null;
+      if (!this.isConnected || this.hasAttribute('src')) return;
+      // Nothing declares a projection yet, so there is nothing to
+      // judge: stay un-run and let the next child re-arm the pass.
+      if (this.#getContentProjection() === null) return;
+      this.#negotiationDone = true;
+      this.#selectAlternate(null);
+    }, 0);
+  }
+
+  /**
    * Projection negotiation. Called by {@link #loadRemote} after the
-   * initial graft. If the remote doc's declared projection differs
-   * from the viewer's projection AND the shadow content declares a
+   * initial graft, and by {@link #scheduleProjectionNegotiation} once
+   * inline content has settled. If the layer's declared projection
+   * differs from the viewer's projection AND its content declares a
    * `<map-link rel="alternate" projection="\u2026" href="\u2026">` matching
    * the viewer's projection, this:
    *
    *   1. Resolves the alternate's `href` against `currentSrc` (the
    *      URL that was just fetched \u2014 matches MapML.js: alternates
-   *      are relative to the current remote doc, not the host page).
+   *      are relative to the current remote doc, not the host page),
+   *      or against the host page for inline content, which has no
+   *      document URL of its own.
    *   2. Bumps `#altRedirects`; aborts with a warn when the count
    *      exceeds `#MAX_ALT_REDIRECTS` (guards against a chain of
    *      alternates each mismatched with no viable target).
@@ -2004,45 +2061,52 @@ export class MapLayer extends HTMLElement {
    *      `#loadRemote()` pass.
    *
    * Returns `true` when a re-fetch was kicked off (caller bails);
-   * `false` when the doc's projection matches, or no matching
-   * alternate exists (caller finalises the current load with a
-   * console warn \u2014 v1 renders in the native projection, which for
+   * `false` when the projection matches, or no matching alternate
+   * exists (a fetched doc then finalises its load with a console
+   * warn \u2014 v1 renders in the native projection, which for
    * OSMTILE-only support means visibly-wrong tiles). Matches
    * MapML.js's `selectAlternateOrChangeProjection` at
    * `src/layer.js:409-433`.
+   *
+   * @param currentSrc URL the content was fetched from, or `null`
+   *   when the content is written in the host page.
    */
-  #selectAlternate(currentSrc: string): boolean {
+  #selectAlternate(currentSrc: string | null): boolean {
     const mapProj = this.viewer?.projection;
-    const layerProj = this.#getRemoteProjection();
+    const layerProj = this.#getContentProjection();
     if (!mapProj || !layerProj || layerProj === mapProj) {
       return false;
     }
-    // Look for a matching alternate directly under the shadow root
-    // \u2014 matches the fetched doc's `<map-head>` shape.
+    // Look for a matching alternate directly under the content root
+    // \u2014 the fetched doc's `<map-head>` shape, or the
+    // `<map-layer>`'s own children when it is authored inline.
     let alternate: HTMLElement | null = null;
-    const root = this.shadowRoot;
-    if (root) {
-      for (const child of root.children) {
-        if (child.tagName.toLowerCase() !== 'map-link') continue;
-        const rel = (child.getAttribute('rel') ?? '').toLowerCase();
-        // MapML uses space-separated rel token lists; upstream's
-        // selector is `[rel~="alternate"]`.
-        if (!rel.split(/\s+/).includes('alternate')) continue;
-        if (child.getAttribute('projection') !== mapProj) continue;
-        const href = child.getAttribute('href');
-        if (href) {
-          alternate = child as HTMLElement;
-          break;
-        }
+    const root = this.contentRoot;
+    for (const child of root.children) {
+      if (child.tagName.toLowerCase() !== 'map-link') continue;
+      const rel = (child.getAttribute('rel') ?? '').toLowerCase();
+      // MapML uses space-separated rel token lists; upstream's
+      // selector is `[rel~="alternate"]`.
+      if (!rel.split(/\s+/).includes('alternate')) continue;
+      if (child.getAttribute('projection') !== mapProj) continue;
+      const href = child.getAttribute('href');
+      if (href) {
+        alternate = child as HTMLElement;
+        break;
       }
     }
     if (alternate === null) {
-      console.warn(
-        `<map-layer src>: projection mismatch ` +
-          `(map=${mapProj}, layer=${layerProj}) with no matching ` +
-          `<map-link rel="alternate" projection="${mapProj}">; ` +
-          `rendering in the native projection may produce garbage`
-      );
+      // Only a fetched doc warns: it asked for a resource that turned
+      // out to be unusable. Inline content stays put and is left
+      // disabled by the usual extent tally.
+      if (currentSrc !== null) {
+        console.warn(
+          `<map-layer src>: projection mismatch ` +
+            `(map=${mapProj}, layer=${layerProj}) with no matching ` +
+            `<map-link rel="alternate" projection="${mapProj}">; ` +
+            `rendering in the native projection may produce garbage`
+        );
+      }
       return false;
     }
     this.#altRedirects += 1;
@@ -2058,8 +2122,11 @@ export class MapLayer extends HTMLElement {
     // `currentSrc` may be relative (matches whatever the author put
     // in the `src` attribute); `new URL(rel, rel)` throws, so
     // absolutize against `this.baseURI` first.
-    const currentAbsolute = new URL(currentSrc, this.baseURI).href;
-    const absoluteUrl = new URL(href, currentAbsolute).href;
+    const base =
+      currentSrc === null
+        ? this.baseURI
+        : new URL(currentSrc, this.baseURI).href;
+    const absoluteUrl = new URL(href, base).href;
     // Setting the attribute triggers `attributeChangedCallback`,
     // which calls `#loadRemote()` for the alternate URL. Do this
     // *after* incrementing the counter so a same-projection loop

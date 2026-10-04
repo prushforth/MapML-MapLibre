@@ -1897,12 +1897,21 @@ doc's URL, not the host page).
   serve two fixtures where one is the "wrong" projection and the
   other is a matching alternate).
 
+**Scope note**: negotiation is **not** limited to `<map-layer src>`.
+Upstream calls `selectAlternateOrChangeProjection()` in both branches
+of `src/layer.js`, reading `this.src ? this.shadowRoot : this`, so a
+layer whose children are written in the host page negotiates too. The
+Slice C implementation hung the check off the fetch pipeline and so
+missed that half; it now reads through `contentRoot` and runs for
+inline content as well.
+
 **Status**:
 | Implementation | Coverage | Notes |
 |---|---|---|
 | MapML.js         | covered | zoomChangeProjection.test.js |
-| MapML-MapLibre   | **covered — Slice C shipped** | [tests/remote-alternate.spec.ts](../tests/remote-alternate.spec.ts) *"Rm.10 projection mismatch triggers alternate re-fetch to a compatible doc"* + *"Rm.10 alternate loop aborts after MAX_ALT_REDIRECTS with a console.warn"*. Implementation: `#selectAlternate` in [src/elements/map-layer.ts](../src/elements/map-layer.ts) walks the shadow root for `<map-link rel~="alternate" projection="…" href>`, absolutises `href` against `this.baseURI` → `currentSrc` → alternate URL, then `setAttribute('src', absoluteUrl)` re-fires the fetch. Loop guard: `#altRedirects` counter with `#MAX_ALT_REDIRECTS = 3` warns + aborts. Reset to 0 on any successful non-alternate load. |
-| OpenLayers-port  | pending | |
+| MapML-MapLibre   | **covered — Slice C shipped** | [tests/remote-alternate.spec.ts](../tests/remote-alternate.spec.ts) *"Rm.10 projection mismatch triggers alternate re-fetch to a compatible doc"* + *"Rm.10 alternate loop aborts after MAX_ALT_REDIRECTS with a console.warn"*. Implementation: `#selectAlternate` in [src/elements/map-layer.ts](../src/elements/map-layer.ts) walks `contentRoot` for `<map-link rel~="alternate" projection="…" href>`, absolutises `href` against `this.baseURI` → `currentSrc` → alternate URL, then `setAttribute('src', absoluteUrl)` re-fires the fetch. Loop guard: `#altRedirects` counter with `#MAX_ALT_REDIRECTS = 3` warns + aborts. Reset to 0 on any successful non-alternate load. |
+| MapML-MapLibre (inline content) | **covered** | [tests/inline-alternate.spec.ts](../tests/inline-alternate.spec.ts) *"inline projection mismatch follows the alternate and fetches the compatible doc"* + the no-alternate control. Inline children connect *after* their `<map-layer>`, so the pass cannot run in `connectedCallback` the way the fetched one runs at the end of `#loadRemote`: `#scheduleProjectionNegotiation()` arms a zero-delay timer, re-armed by `connectedCallback` and by `validateDisabled()` (which every `<map-extent>` calls as it connects) until there is a declared projection to judge, then runs once. The "no matching alternate" warning stays gated to the fetched case. |
+| OpenLayers-port  | covered | `selectAlternateOrChangeProjection` in `src/map-layer.js`, reading `contentRoot(this)` — both inline and remote. |
 
 ---
 
