@@ -905,19 +905,52 @@ starting" \u2192 "further out".
       baseline; deferred alongside the broader visual-regression
       story.
 
-- **`<map-tile>` element** — upstream ships `<map-tile>` as a
-  first-class element for author-supplied static tile placements and
-  as the shape of `text/mapml` tile responses returned by GeoServer's
-  MapML output format. Not implemented in MapML-MapLibre. **Blocks**
-  `templatedMapMLTileLayer` (below) since a `text/mapml` tile
-  response's body IS a `<map-tile>` payload; without the element
-  port we can't materialise the fetched content. Upstream tests:
-  [../MapML.js/test/e2e/elements/map-tile/map-tile.test.js](../MapML.js/test/e2e/elements/map-tile/map-tile.test.js)
-  + `map-tile-row-col-zoom-immutable.test.js`.
+- **`<map-tile>` element** — *partially done*. Upstream ships
+  `<map-tile>` as a first-class element for author-supplied static
+  tile placements and as the shape of `text/mapml` tile responses
+  returned by GeoServer's MapML output format. The element itself IS
+  ported ([src/elements/map-tile.ts](src/elements/map-tile.ts)): it
+  snapshots `row`/`col`/`zoom` as immutable post-connect, and walks the
+  shadow boundary to register with its nearest `MapTileRunOwner`. What
+  is missing is an owner for **inline authored tiles**: `MapLink`
+  implements `MapTileRunOwner` (grafted
+  `rel="features"` runs — see
+  [tests/link-features-tiles.spec.ts](tests/link-features-tiles.spec.ts)),
+  but `MapLayer` does not, so `<map-tile>` written as a direct child of
+  `<map-layer>` upgrades, finds no owner, installs no source and
+  renders nothing — silently, with no error.
+  - **Tier 1 (small)** — `MapLayer` implements the three
+    `MapTileRunOwner` methods and folds all its `<map-tile>` children
+    into ONE raster source beneath its aggregated feature source,
+    mirroring `MapLink.#rebuildTiles` almost verbatim. Unblocks
+    script-generated tile content. Limitation: tiles always paint below
+    features; no DOM-order interleaving. OSMTILE-only, as `<map-tile>`
+    already is.
+  - **Tier 2 (parity)** — partition a layer's children into contiguous
+    runs by DOM order so paint order follows document order, the way
+    MapML.js and the OL port do. Requires replacing `MapLayer`'s flat
+    `#features` Set (one aggregated GeoJSON source for the whole layer)
+    with position-keyed runs. Compare the OL port's interleaving
+    fixture, `test/fixtures/static-tiles.html`
+    (`tile,tile | feature,feature | extent | tile`).
+  - Worked example + rationale:
+    `experiments/api/geotiff/` in the `experiments` repo, which renders
+    an inline GeoTIFF as `<map-tile>` children of a `<map-layer>` in
+    all three implementations side by side. Its `README.md` documents
+    both tiers and points back at this entry. MapML.js and the OL port
+    render the GeoTIFF; in the MapLibre frame only the basemap appears,
+    for the reason above.
+  - **Blocks** `templatedMapMLTileLayer` (below) only for the fetch
+    plumbing, not the element: a `text/mapml` tile response's body IS a
+    `<map-tile>` payload, and the element now exists to materialise it.
+  - Upstream tests:
+    [../MapML.js/test/e2e/elements/map-tile/map-tile.test.js](../MapML.js/test/e2e/elements/map-tile/map-tile.test.js)
+    + `map-tile-row-col-zoom-immutable.test.js`.
 - **`<map-link rel="tile" type="text/mapml">` (`templatedMapMLTileLayer`)**
   — tiles whose response body is MapML markup (not raster imagery),
-  common in GeoServer's MapML output. Depends on the `<map-tile>`
-  element port above. Upstream:
+  common in GeoServer's MapML output. The `<map-tile>` element it needs
+  is ported (above); what remains is the templated-link fetch +
+  materialise path. Upstream:
   [../MapML.js/src/mapml/layers/TemplatedMapMLTileLayer.js](../MapML.js/src/mapml/layers/TemplatedMapMLTileLayer.js).
 - **LayerControl: `<map-link rel="legend">` support** — *done*.
   When a layer's MapML doc contains `<map-link rel="legend" href="…">`,
