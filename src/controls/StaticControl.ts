@@ -38,6 +38,7 @@ export class StaticControl implements IControl {
 
   onAdd(_map: MapLibreMap): HTMLDivElement {
     const container = document.createElement('div');
+    container.dataset.testid = 'static-control';
     container.className = 'maplibregl-ctrl maplibregl-ctrl-group mapml-static-button';
 
     const button = document.createElement('button');

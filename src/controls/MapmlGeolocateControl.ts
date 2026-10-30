@@ -49,6 +49,7 @@ export class MapmlGeolocateControl extends maplibregl.GeolocateControl {
   override onAdd(map: maplibregl.Map): HTMLElement {
     this.#map = map;
     const container = super.onAdd(map);
+    container.dataset.testid = 'locate-control';
     this.#container = container;
 
     // MapLibre's _finishSetupUI runs asynchronously (permission

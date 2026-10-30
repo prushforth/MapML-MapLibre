@@ -163,6 +163,7 @@ export class MapmlSearchControl implements IControl {
     // Container matches the MapLibre control-group markup so it
     // stacks visually with zoom / reload / fullscreen.
     const container = document.createElement('div');
+    container.dataset.testid = 'search-control';
     container.className =
       'maplibregl-ctrl maplibregl-ctrl-group mapml-search-control';
 

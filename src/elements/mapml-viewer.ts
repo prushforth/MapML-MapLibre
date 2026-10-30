@@ -2385,6 +2385,9 @@ ${debugOverlayCss}`;
     if (!this.#controls.nav && !has('nozoom')) {
       this.#controls.nav = new maplibregl.NavigationControl({ showCompass: false });
       this.#renderer.addControl(this.#controls.nav, 'top-left');
+      this.#controls.nav._container.dataset.testid = 'zoom-control';
+      this.#controls.nav._zoomInButton.dataset.testid = 'zoom-in-button';
+      this.#controls.nav._zoomOutButton.dataset.testid = 'zoom-out-button';
     }
     if (!this.#controls.search && has('search')) {
       // Matches MapML.js's `_createControls`: search is the 2nd
@@ -2406,6 +2409,7 @@ ${debugOverlayCss}`;
       // remains rendered in fullscreen mode.
       this.#controls.fullscreen = new maplibregl.FullscreenControl({ container: this });
       this.#renderer.addControl(this.#controls.fullscreen, 'top-left');
+      this.#controls.fullscreen._container.dataset.testid = 'fullscreen-control';
     }
 
     // top-right: layer control (and its right-click menu piggybacks on the

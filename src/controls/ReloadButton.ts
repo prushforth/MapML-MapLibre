@@ -29,6 +29,7 @@ export class ReloadButton implements IControl {
 
   onAdd(_map: MapLibreMap): HTMLDivElement {
     const container = document.createElement('div');
+    container.dataset.testid = 'reload-control';
     container.className = 'maplibregl-ctrl maplibregl-ctrl-group mapml-reload-button';
 
     const button = document.createElement('button');

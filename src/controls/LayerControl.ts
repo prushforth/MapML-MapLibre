@@ -42,6 +42,7 @@ export class LayerControl implements IControl {
   onAdd(map: MapLibreMap): HTMLDivElement {
     this.#map = map;
     const container = document.createElement('div');
+    container.dataset.testid = 'layer-control';
     container.className =
       'maplibregl-ctrl maplibregl-ctrl-group mapml-layer-control leaflet-control-layers';
     container.setAttribute('aria-haspopup', 'true');

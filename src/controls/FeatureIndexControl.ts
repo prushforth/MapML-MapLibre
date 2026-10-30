@@ -41,6 +41,7 @@ export class FeatureIndexControl implements IControl {
 
   onAdd(_map: MapLibreMap): HTMLDivElement {
     const container = document.createElement('div');
+    container.dataset.testid = 'feature-index-control';
     container.className =
       'maplibregl-ctrl maplibregl-ctrl-group mapml-feature-index-button';
 

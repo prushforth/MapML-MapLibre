@@ -32,6 +32,7 @@ export class MapmlScaleControl extends maplibregl.ScaleControl {
 
   override onAdd(map: MapLibreMap): HTMLElement {
     const container = super.onAdd(map);
+    container.dataset.testid = 'scale-control';
     this.#mapForCleanup = map;
 
     container.classList.add('mapml-control-scale');
