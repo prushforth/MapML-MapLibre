@@ -252,6 +252,12 @@ export class MapLayer extends HTMLElement {
   #fetchError = false;
 
   /**
+   * `true` once the current `src` document has been fetched and grafted
+   * (after any projection-alternate redirect). Read by {@link whenReady}.
+   */
+  #remoteLoaded = false;
+
+  /**
    * Counter for consecutive projection-alternate re-fetches during
    * one `#loadRemote` chain. Reset on any successful non-alternate
    * load. Bumped by {@link #selectAlternate}; aborts with a
@@ -1034,6 +1040,42 @@ export class MapLayer extends HTMLElement {
    * MapML.js's `<map-layer>.zoomTo` \u2192 `Util.getMaxZoom(bounds, map,
    * minZoom, maxZoom)` behaviour.
    */
+  /**
+   * Resolves once the layer is attached to a viewer and, for a remote
+   * (`src`) layer, its document has been fetched and grafted. Rejects if
+   * that fetch fails, or after 5 seconds. Ported from MapML.js
+   * `<map-layer>.whenReady()` (`src/layer.js`), polling included.
+   */
+  whenReady(): Promise<void> {
+    const ready = (): boolean =>
+      this.isConnected &&
+      this.viewer !== null &&
+      (!this.hasAttribute('src') || this.#remoteLoaded);
+    return new Promise((resolve, reject) => {
+      if (ready()) {
+        resolve();
+        return;
+      }
+      const done = (): void => {
+        clearInterval(interval);
+        clearTimeout(timer);
+      };
+      const interval = setInterval(() => {
+        if (ready()) {
+          done();
+          resolve();
+        } else if (this.#fetchError) {
+          done();
+          reject(new Error('Error fetching layer content'));
+        }
+      }, 200);
+      const timer = setTimeout(() => {
+        done();
+        reject(new Error('Timeout reached waiting for layer to be ready'));
+      }, 5000);
+    });
+  }
+
   zoomTo(): void {
     const map = this.viewer?.renderer.map;
     if (!map) return;
@@ -1621,6 +1663,7 @@ export class MapLayer extends HTMLElement {
    * behaviour being wrong rather than a diagnostic here.
    */
   async #loadRemote(): Promise<void> {
+    this.#remoteLoaded = false;
     const url = this.getAttribute('src');
     if (!url) {
       this.#teardownRemote();
@@ -1730,6 +1773,7 @@ export class MapLayer extends HTMLElement {
     // Successful non-alternate load: reset the redirect counter so a
     // *subsequent* author-driven `src` change starts from zero.
     this.#altRedirects = 0;
+    this.#remoteLoaded = true;
   }
 
   /**
