@@ -2409,7 +2409,7 @@ ${debugOverlayCss}`;
       // remains rendered in fullscreen mode.
       this.#controls.fullscreen = new maplibregl.FullscreenControl({ container: this });
       this.#renderer.addControl(this.#controls.fullscreen, 'top-left');
-      this.#controls.fullscreen._container.dataset.testid = 'fullscreen-control';
+      this.#controls.fullscreen._controlContainer.dataset.testid = 'fullscreen-control';
     }
 
     // top-right: layer control (and its right-click menu piggybacks on the
