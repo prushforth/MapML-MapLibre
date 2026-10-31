@@ -39,6 +39,15 @@ export const layerControlCss = /* css */ `
   box-shadow: rgb(0 0 0 / 30%) 0px 1px 4px -1px;
 }
 
+/* The viewer hides a control by setting hidden on it and on its children
+   (MapML.js _setControlsVisibility). Adding a layer clears hidden on this
+   container alone, even while controls are off, leaving it with no visible
+   children. MapML.js's layer control is then a 0x0 box; this one has a border
+   and shadow, so it would show as a dot. Take it out of the layout instead. */
+.mapml-layer-control:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
 .mapml-layer-control:not(.leaflet-control-layers-expanded)
   .leaflet-control-layers-list {
   display: none;

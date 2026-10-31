@@ -42,13 +42,18 @@ async function stubQueryHosts(
 }
 
 async function clickMap(page: Page, xFrac: number, yFrac: number): Promise<{ x: number; y: number }> {
-  // Click at (xFrac, yFrac) of the viewer's client rect. Returns the
-  // (i, j) CSS-pixel coordinates the query template should have
-  // received for the click.
+  // Click at (xFrac, yFrac) of the map, i.e. the viewer's content box
+  // (inside its default 2px border). Returns the (i, j) CSS-pixel
+  // coordinates the query template should have received for the click.
   const box = await page.evaluate(() => {
     const v = document.querySelector('mapml-viewer') as HTMLElement;
     const r = v.getBoundingClientRect();
-    return { left: r.left, top: r.top, w: r.width, h: r.height };
+    return {
+      left: r.left + v.clientLeft,
+      top: r.top + v.clientTop,
+      w: v.clientWidth,
+      h: v.clientHeight
+    };
   });
   const px = Math.round(box.w * xFrac);
   const py = Math.round(box.h * yFrac);

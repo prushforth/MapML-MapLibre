@@ -280,10 +280,10 @@ test.describe('controls', () => {
     await expect(viewer.locator('.maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale')).toBeVisible();
 
     // bottom-right: attribution (geolocate is opt-in via
-    // `controlslist="geolocation"` — see tests/controls-list.spec.ts —
-    // and must NOT be present by default).
+    // `controlslist="geolocation"`, see mapml-test
+    // test/e2e/api/domApi-mapml-viewer.test.js, and is hidden by default).
     await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib')).toBeVisible();
-    await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-geolocate')).toHaveCount(0);
+    await expect(viewer.locator('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-geolocate')).toBeHidden();
   });
 
   test('Layer control container gets `hidden` when every <map-layer> is hidden, and unhidden when one comes back', async ({

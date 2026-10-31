@@ -97,6 +97,9 @@ export class ContextMenu {
   readonly #menu: HTMLDivElement;
   readonly #copySubmenu: HTMLDivElement;
   #items: ContextMenuItem[] = [];
+
+  /** Item ids disabled from outside, by {@link toggleContextMenuItem}. */
+  readonly #disabledIds = new Set<string>();
   #copyItems: CopySubmenuItem[] = [];
   #copyItemIndex = 0;
   /** True while the copy submenu is showing next to the main menu. */
@@ -180,6 +183,17 @@ export class ContextMenu {
     document.addEventListener('fullscreenchange', this.#onFullscreenChange);
 
     void this.#bindToCanvas();
+    this.#updateEnabledState();
+  }
+
+  /**
+   * Disable or re-enable a menu item from outside the menu. Ported from
+   * MapML.js `ContextMenu.toggleContextMenuItem`, which the viewer calls from
+   * `_toggleControls` to disable Toggle Controls while `controls` is off.
+   */
+  toggleContextMenuItem(id: string, state: 'enabled' | 'disabled'): void {
+    if (state === 'disabled') this.#disabledIds.add(id);
+    else this.#disabledIds.delete(id);
     this.#updateEnabledState();
   }
 
@@ -572,7 +586,7 @@ export class ContextMenu {
   #updateEnabledState(): void {
     for (const item of this.#items) {
       if (item.kind !== 'item') continue;
-      const enabled = item.isEnabled();
+      const enabled = item.isEnabled() && !this.#disabledIds.has(item.id);
       item.el.disabled = !enabled;
       item.el.setAttribute('aria-disabled', enabled ? 'false' : 'true');
     }

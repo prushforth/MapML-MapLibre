@@ -36,6 +36,21 @@ export class CompassControl implements IControl {
     return 'top-right';
   }
 
+  /**
+
+   * The control's element while it is on a map. The viewer shows and hides
+
+   * it (MapML.js `_setControlsVisibility`); see `MapmlViewer#controlElement`.
+
+   */
+
+  get container(): HTMLElement | undefined {
+
+    return this.#container;
+
+  }
+
+
   onAdd(map: MapLibreMap): HTMLDivElement {
     this.#map = map;
 

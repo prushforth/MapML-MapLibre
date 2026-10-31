@@ -27,6 +27,21 @@ export class ReloadButton implements IControl {
     return 'top-left';
   }
 
+  /**
+
+   * The control's element while it is on a map. The viewer shows and hides
+
+   * it (MapML.js `_setControlsVisibility`); see `MapmlViewer#controlElement`.
+
+   */
+
+  get container(): HTMLElement | undefined {
+
+    return this.#container;
+
+  }
+
+
   onAdd(_map: MapLibreMap): HTMLDivElement {
     const container = document.createElement('div');
     container.dataset.testid = 'reload-control';

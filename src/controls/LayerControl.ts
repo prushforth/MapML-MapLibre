@@ -39,6 +39,38 @@ export class LayerControl implements IControl {
     return 'top-right';
   }
 
+  /**
+
+   * The control's element while it is on a map. The viewer shows and hides
+
+   * it (MapML.js `_setControlsVisibility`); see `MapmlViewer#controlElement`.
+
+   */
+
+  /**
+
+   * True while there is no layer to list (`<map-layer hidden>` is not listed).
+
+   * An empty layer control stays hidden even when `controls` is on, as in
+
+   * MapML.js `_showControls`.
+
+   */
+
+  isEmpty(): boolean {
+
+    return !this.#viewer.layers.some((l) => !l.hasAttribute('hidden'));
+
+  }
+
+
+  get container(): HTMLElement | undefined {
+
+    return this.#container;
+
+  }
+
+
   onAdd(map: MapLibreMap): HTMLDivElement {
     this.#map = map;
     const container = document.createElement('div');
@@ -174,7 +206,7 @@ export class LayerControl implements IControl {
     // only). Extents apply the same rule via their own
     // `getLayerControlHTML` in `map-layer.ts`.
     const visibleLayers = layers.filter((l) => !l.hasAttribute('hidden'));
-    if (visibleLayers.length === 0) {
+    if (this.isEmpty()) {
       container.setAttribute('hidden', '');
       return;
     }

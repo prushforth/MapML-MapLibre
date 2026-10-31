@@ -31,10 +31,10 @@ test.describe('sacred attribution', () => {
     await waitForViewer(page);
     const viewer = page.locator('mapml-viewer');
 
-    // No optional controls should be present (proves controls really is off).
-    await expect(viewer.locator('.maplibregl-ctrl-zoom-in')).toHaveCount(0);
-    await expect(viewer.locator('.mapml-reload-button')).toHaveCount(0);
-    await expect(viewer.locator('.mapml-layer-control')).toHaveCount(0);
+    // No optional control is shown (proves controls really is off).
+    await expect(viewer.locator('.maplibregl-ctrl-zoom-in')).toBeHidden();
+    await expect(viewer.locator('.mapml-reload-button')).toBeHidden();
+    await expect(viewer.locator('.mapml-layer-control')).toBeHidden();
 
     // Attribution IS present.
     const attrib = viewer.locator('.maplibregl-ctrl-attrib');
@@ -123,15 +123,14 @@ test.describe('sacred attribution', () => {
     await expect(viewer.locator('.maplibregl-ctrl-attrib')).toHaveCount(1);
     await expect(viewer.locator('.maplibregl-ctrl-zoom-in')).toHaveCount(1);
 
-    // Toggle controls off. Other controls disappear; attribution stays.
+    // Toggle controls off. Other controls are hidden; attribution stays.
     await page.evaluate(() =>
       document.querySelector('mapml-viewer')!.removeAttribute('controls')
     );
-    await page.waitForTimeout(50);
-    await expect(viewer.locator('.maplibregl-ctrl-zoom-in')).toHaveCount(0);
-    await expect(viewer.locator('.mapml-reload-button')).toHaveCount(0);
-    await expect(viewer.locator('.mapml-layer-control')).toHaveCount(0);
-    await expect(viewer.locator('.maplibregl-ctrl-attrib')).toHaveCount(1);
+    await expect(viewer.locator('.maplibregl-ctrl-zoom-in')).toBeHidden();
+    await expect(viewer.locator('.mapml-reload-button')).toBeHidden();
+    await expect(viewer.locator('.mapml-layer-control')).toBeHidden();
+    await expect(viewer.locator('.maplibregl-ctrl-attrib')).toBeVisible();
   });
 
   test('is not affected by any controlslist token', async ({ page }) => {
