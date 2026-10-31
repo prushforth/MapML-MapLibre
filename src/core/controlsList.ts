@@ -54,11 +54,13 @@ export class ControlsTokenList<Token extends string = string> {
 
   set value(val: string | null) {
     if (val === null) {
+      // The attribute is being removed: don't put it back. Ported from
+      // MapML.js `src/mapml/utils/DOMTokenList.js`.
       this.#inner.value = '';
     } else {
       this.#inner.value = val.toLowerCase();
+      this.#reflect();
     }
-    this.#reflect();
   }
 
   item(index: number): string | null {
