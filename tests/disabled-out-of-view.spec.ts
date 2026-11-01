@@ -133,7 +133,31 @@ test.describe('disabled-when-out-of-view', () => {
 
   test('zooming outside the declared zoom range disables every layer', async ({ page }) => {
     await gotoFixture(page);
-    // Each layer declares `<map-meta name="zoom" content="min=2,max=8">`.
+    // Each layer declares `<map-meta name="zoom" content="min=2,max=8">`,
+    // and the map's zoom range is its layers' (as MapML.js), so add a layer
+    // that reaches lower first, as upstream's fixtures do ("Static MapML
+    // with tiles"), or the map can't be zoomed below 2 at all.
+    await page.locator('mapml-viewer').evaluate(async (el) => {
+      const layer = document.createElement('map-layer');
+      layer.setAttribute('label', 'Static MapML with tiles');
+      layer.setAttribute('checked', '');
+      layer.innerHTML = `
+        <map-meta name="zoom" content="min=0,max=8"></map-meta>
+        <map-meta name="projection" content="OSMTILE"></map-meta>
+        <map-tile zoom="0" row="0" col="0"
+          src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="></map-tile>`;
+      el.appendChild(layer);
+    });
+    await expect
+      .poll(() =>
+        page
+          .locator('mapml-viewer')
+          .evaluate(
+            (el) =>
+              (el as unknown as { renderer: { map: { getMinZoom(): number } } }).renderer.map.getMinZoom()
+          )
+      )
+      .toBe(0);
     // Zoom 0 sits below the min: every extent's tref-links are out of
     // zoom range \u2192 every layer disabled.
     await moveTo(page, 0, 20, 0);

@@ -218,6 +218,12 @@ class extends Base {
   #renderRoot: ShadowRoot | null = null;
   #container: HTMLDivElement | null = null;
   #connected = false;
+  /**
+   * Set once {@link #initialView} has applied the layers' zoom range; from
+   * then on {@link registerLayer} / {@link unregisterLayer} re-apply it
+   * (MapML.js only binds its `layeradd`/`layerremove` handler at that point).
+   */
+  #zoomRangeFromLayers = false;
   #layers: MapLayer[] = [];
   #controls: ControlsBag = {};
   /** Set once {@link #createControls} has run for the current map. */
@@ -715,6 +721,7 @@ ${debugOverlayCss}`;
     this.#historyIndex = -1;
     this.#traversalCall = 0;
     this.#view = 'map';
+    this.#zoomRangeFromLayers = false;
     this.#connected = false;
   }
 
@@ -953,6 +960,45 @@ ${debugOverlayCss}`;
   }
 
   /**
+   * Resolves once every `<map-layer>` has settled (fulfilled or
+   * rejected). Ports MapML.js's `whenLayersReady()`.
+   */
+  whenLayersReady(): Promise<PromiseSettledResult<void>[]> {
+    return Promise.allSettled(this.layers.map((layer) => layer.whenReady()));
+  }
+
+  /**
+   * Limit the map's zoom range to its layers' combined range
+   * (`extent.zoom`). Ports the body of MapML.js's `setMapMinAndMaxZoom`
+   * (`src/mapml-viewer.js`), which runs once the layers are ready and
+   * again on every `<map-layer>` add/remove. MapLibre's `setMaxZoom` /
+   * `setMinZoom` move the camera into the new range, as Leaflet's do,
+   * but refuse a max below the current min (or a min above the current
+   * max), so the order depends on which way the range moves; MapML.js
+   * always sets max first.
+   */
+  #setMapMinAndMaxZoom(): void {
+    const map = this.#renderer.map;
+    const zoom = this.extent?.zoom;
+    if (!map || !zoom) return;
+    if (zoom.maxZoom < map.getMinZoom()) {
+      map.setMinZoom(zoom.minZoom);
+      map.setMaxZoom(zoom.maxZoom);
+    } else {
+      map.setMaxZoom(zoom.maxZoom);
+      map.setMinZoom(zoom.minZoom);
+    }
+  }
+
+  /** {@link #setMapMinAndMaxZoom} once the layers are ready. */
+  #updateZoomRangeFromLayers(): void {
+    if (!this.#zoomRangeFromLayers) return;
+    void this.whenLayersReady().then(() => {
+      if (this.#connected) this.#setMapMinAndMaxZoom();
+    });
+  }
+
+  /**
    * Active locale for UI strings (context menu, control labels).
    *
    * Resolution mirrors MapML.js's `_setLocale`
@@ -1185,9 +1231,9 @@ ${debugOverlayCss}`;
    *   - `enableHighAccuracy` / `timeout` / `maximumAge` — forwarded to
    *     `getCurrentPosition`.
    *
-   * Unlike MapML.js we don't stop an in-progress geolocate-control watch
-   * first: the one-shot fix recentres on the same coordinates the watch
-   * would, so there's nothing to fight.
+   * As MapML.js does, an active geolocate control is stopped first, so
+   * the button goes back to "tracking off" and its watch stops following
+   * the user.
    */
   locate(options?: {
     setView?: boolean;
@@ -1197,6 +1243,7 @@ ${debugOverlayCss}`;
     timeout?: number;
     maximumAge?: number;
   }): void {
+    this.#controls.geolocate?.stop();
     const geo = navigator.geolocation;
     if (!geo) {
       this.dispatchEvent(
@@ -1459,6 +1506,7 @@ ${debugOverlayCss}`;
       return 0;
     });
     this.notifyLayersChanged();
+    this.#updateZoomRangeFromLayers();
   }
 
   unregisterLayer(layer: MapLayer): void {
@@ -1466,6 +1514,7 @@ ${debugOverlayCss}`;
     if (i >= 0) {
       this.#layers.splice(i, 1);
       this.notifyLayersChanged();
+      this.#updateZoomRangeFromLayers();
     }
   }
 
@@ -2193,6 +2242,14 @@ ${debugOverlayCss}`;
     // out-of-view layers as disabled.
     this.#revalidateDisabled();
     this.#dispatchHistoryChanged();
+    // As MapML.js: once the layers are ready, limit the zoom range to
+    // theirs, and from then on re-apply it whenever a layer is added
+    // or removed.
+    void this.whenLayersReady().then(() => {
+      if (!this.#connected) return;
+      this.#setMapMinAndMaxZoom();
+      this.#zoomRangeFromLayers = true;
+    });
   }
 
   /**
