@@ -5,17 +5,11 @@ import { expect, test, chromium, type Page } from '@playwright/test';
  *
  * Ports MapML.js's `test/e2e/api/matchMedia/` suite (specifically:
  * `prefers-color-scheme.test.js`, `prefers-lang.test.js`,
- * `map-zoom.test.js`; the `combined-matchMedia.test.js` compound query
- * and the `map-bounding-box.test.js` bbox-overlap query moved to the
- * cross-port suite, mapml-test test/e2e/api/matchMedia/).
- * The `map-projection`
- * suites are deferred: MapML-MapLibre dispatches
- * `map-projectionchange` on `projection` attribute mutations (so the
- * matcher wire-up is exercised via `map-projectionchange` change
- * events in the unit tests) but does not re-render on a live
- * projection swap, so the DOM-level "layer visible / not visible"
- * assertions upstream ships aren't meaningful yet — see
- * [TODO.md](../TODO.md) for the tracking issue.
+ * `map-zoom.test.js`; the `combined-matchMedia.test.js` compound query,
+ * the `map-bounding-box.test.js` bbox-overlap query and the
+ * `map-projection.test.js` projection switch moved to the cross-port
+ * suite, mapml-test test/e2e/api/matchMedia/, which skips the projection
+ * switch here because MapML-MapLibre draws only OSMTILE).
  *
  * All specs drive the API directly through
  * `viewer.matchMedia(query).matches` in `page.evaluate`, rather than
