@@ -439,6 +439,17 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
+   * Ports MapML.js's `set label(val)` (`src/layer.js`): reflects to the
+   * `label` attribute, which names the layer unless a `<map-title>`
+   * does (see the getter). Empty values are ignored, as upstream.
+   */
+  set label(val: string) {
+    if (val) {
+      this.setAttribute('label', val);
+    }
+  }
+
+  /**
    * Absolute URL of a legend document advertised by a `<map-link
    * rel="legend">` inside this layer's {@link contentRoot}, or
    * `null` when none is present (or the declared href fails
