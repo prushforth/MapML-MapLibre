@@ -5,8 +5,10 @@ import { expect, test, chromium, type Page } from '@playwright/test';
  *
  * Ports MapML.js's `test/e2e/api/matchMedia/` suite (specifically:
  * `prefers-color-scheme.test.js`, `prefers-lang.test.js`,
- * `map-zoom.test.js`, `map-bounding-box.test.js`, and the mapml-viewer
- * subset of `combined-matchMedia.test.js`). The `map-projection`
+ * `map-zoom.test.js` and `map-bounding-box.test.js`; the
+ * `combined-matchMedia.test.js` compound query moved to the cross-port
+ * suite, mapml-test test/e2e/api/matchMedia/combined-matchMedia.test.js).
+ * The `map-projection`
  * suites are deferred: MapML-MapLibre dispatches
  * `map-projectionchange` on `projection` attribute mutations (so the
  * matcher wire-up is exercised via `map-projectionchange` change
@@ -273,35 +275,5 @@ test.describe('viewer.matchMedia — bounding-box features', () => {
       () => (window as unknown as { __bboxState?: { matches: boolean } })
         .__bboxState?.matches === true
     );
-  });
-});
-
-test.describe('viewer.matchMedia — compound queries', () => {
-  test('composes projection + zoom + bbox in one query', async ({ page }) => {
-    await page.emulateMedia({ colorScheme: 'light' });
-    await gotoFixture(page);
-    const initial = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement & {
-        matchMedia(q: string): MediaQueryList;
-        extent: {
-          topLeft: { pcrs: { horizontal: number; vertical: number } };
-          bottomRight: { pcrs: { horizontal: number; vertical: number } };
-        } | null;
-      };
-      const e = v.extent!;
-      const tlE = Math.trunc(e.topLeft.pcrs.horizontal);
-      const tlN = Math.trunc(e.topLeft.pcrs.vertical);
-      const brE = Math.trunc(e.bottomRight.pcrs.horizontal);
-      const brN = Math.trunc(e.bottomRight.pcrs.vertical);
-      const query =
-        `(not (prefers-color-scheme: dark)) and ` +
-        `(map-projection: osmtile) and (map-zoom < 15) and ` +
-        `(map-top-left-easting < ${brE}) and ` +
-        `(map-bottom-right-easting > ${tlE}) and ` +
-        `(map-bottom-right-northing < ${tlN}) and ` +
-        `(map-top-left-northing > ${brN})`;
-      return v.matchMedia(query).matches;
-    });
-    expect(initial).toBe(true);
   });
 });
