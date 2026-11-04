@@ -4,12 +4,13 @@ import { expect, test, chromium, type Page } from '@playwright/test';
  * End-to-end tests for `viewer.matchMedia(query)`.
  *
  * Ports MapML.js's `test/e2e/api/matchMedia/` suite (specifically:
- * `prefers-color-scheme.test.js`, `prefers-lang.test.js`,
- * `map-zoom.test.js`; the `combined-matchMedia.test.js` compound query,
- * the `map-bounding-box.test.js` bbox-overlap query and the
- * `map-projection.test.js` projection switch moved to the cross-port
- * suite, mapml-test test/e2e/api/matchMedia/, which skips the projection
- * switch here because MapML-MapLibre draws only OSMTILE).
+ * `prefers-color-scheme.test.js`, `prefers-lang.test.js`; the
+ * `combined-matchMedia.test.js` compound query, the
+ * `map-bounding-box.test.js` bbox-overlap query, the
+ * `map-projection.test.js` projection switch and the `map-zoom.test.js`
+ * zoom queries moved to the cross-port suite, mapml-test
+ * test/e2e/api/matchMedia/, which skips the projection switch here
+ * because MapML-MapLibre draws only OSMTILE).
  *
  * All specs drive the API directly through
  * `viewer.matchMedia(query).matches` in `page.evaluate`, rather than
@@ -135,67 +136,5 @@ test.describe('viewer.matchMedia — prefers-lang', () => {
     expect(result).toEqual({ en: false, fr: true });
     await context.close();
     await browser.close();
-  });
-});
-
-test.describe('viewer.matchMedia — map-zoom', () => {
-  test('exposes the current integer zoom via (map-zoom: N)', async ({ page }) => {
-    await gotoFixture(page);
-    // Fixture ships zoom=14, so `(map-zoom: 14)` must match.
-    const result = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement & {
-        matchMedia(q: string): MediaQueryList;
-      };
-      return {
-        at14: v.matchMedia('(map-zoom: 14)').matches,
-        at13: v.matchMedia('(map-zoom: 13)').matches,
-        lessThan15: v.matchMedia('(map-zoom < 15)').matches,
-        greaterThan10: v.matchMedia('(map-zoom > 10)').matches
-      };
-    });
-    expect(result).toEqual({
-      at14: true,
-      at13: false,
-      lessThan15: true,
-      greaterThan10: true
-    });
-  });
-
-  test('re-evaluates on programmatic zoomTo and fires change', async ({ page }) => {
-    await gotoFixture(page);
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement & {
-        matchMedia(q: string): MediaQueryList;
-      };
-      const mql = v.matchMedia('(map-zoom < 15)');
-      const state = { count: 0, matches: mql.matches };
-      mql.addEventListener('change', () => {
-        state.count += 1;
-        state.matches = mql.matches;
-      });
-      (window as unknown as { __zoomState: typeof state }).__zoomState = state;
-    });
-    // Push zoom past the query bracket.
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement & {
-        zoomTo(lat: number, lon: number, zoom: number): void;
-      };
-      v.zoomTo(45.406314, -75.6883335, 18);
-    });
-    await page.waitForFunction(
-      () => (window as unknown as { __zoomState?: { matches: boolean } })
-        .__zoomState?.matches === false
-    );
-    const state = await page.evaluate(
-      () =>
-        (window as unknown as { __zoomState: { count: number; matches: boolean } })
-          .__zoomState
-    );
-    // Zoom moved past the boundary — verdict flipped once, so the
-    // listener fired at least once (MapLibre may fire multiple
-    // `moveend`s during a `jumpTo`; the listener re-runs only when
-    // the boolean flips).
-    expect(state.matches).toBe(false);
-    expect(state.count).toBeGreaterThanOrEqual(1);
   });
 });

@@ -2232,6 +2232,7 @@ ${debugOverlayCss}`;
     this.#history = [this.#captureCurrentView()];
     this.#historyIndex = 0;
     map.on('moveend', this.#onMoveEnd);
+    map.on('zoomend', this.#onZoomEnd);
     // Re-tally per-view disabled state whenever the map view changes.
     // Extents flip disabled/enabled as their bounds move in/out of the
     // viewport (and as the current zoom leaves each link's zoom
@@ -2334,6 +2335,17 @@ ${debugOverlayCss}`;
       this.removeAttribute('pitch');
     }
   }
+
+  // The documented `zoomend` viewer event, as MapML.js re-dispatches
+  // Leaflet's. MapLibre fires `zoomend` before `moveend`, so reflect the
+  // view first (MapML.js calls `_updateMapCenter()` here too): listeners
+  // read `zoom` / `matchMedia('(map-zoom: …)')`, which use the attribute.
+  #onZoomEnd = (): void => {
+    this.#updateViewAttrs();
+    this.dispatchEvent(
+      new CustomEvent('zoomend', { detail: { target: this } })
+    );
+  };
 
   #onMoveEnd = (): void => {
     // Reflect the new centre / zoom back to `lat` / `lon` / `zoom`
