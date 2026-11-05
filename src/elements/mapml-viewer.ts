@@ -2366,6 +2366,18 @@ ${debugOverlayCss}`;
     );
     if (this.#traversalCall > 0) {
       this.#traversalCall--;
+      // MapML.js dispatches `map-moveend` (which AnnounceMovement
+      // listens for) after `_addToHistory()` has decremented its
+      // traversal count, so the last moveend of a back / forward /
+      // reload is still announced: after a bounce back into bounds
+      // the live region reads "zoom level N" again, not the bound
+      // message. Never bounce a traversal, though. Deferred because
+      // jumpTo's moveend is synchronous: a bounce writes its bound
+      // message after back() returns, and this must follow it (in
+      // MapML.js the bounce animates, so it does).
+      if (this.#traversalCall === 0 && this.#announceMovementOutput) {
+        setTimeout(() => this.#announceMovement(true), 0);
+      }
       return;
     }
     const entry = this.#captureCurrentView();
