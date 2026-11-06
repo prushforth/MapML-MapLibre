@@ -26,7 +26,6 @@
     "experiments": "npm run build && node scripts/copy-to-experiments.mjs",
     "build:experiments": "npm run experiments",
     "prebuild": "npm run sync:locales",
-
     "typecheck": "npm run sync:locales && tsc --noEmit",
     "preview": "vite preview",
     "postinstall": "npm run sync:locales",
@@ -37,7 +36,7 @@
   },
   "dependencies": {
     "css-tree": "^3.2.1",
-    "maplibre-gl": "^6.2.0",
+    "maplibre-gl": "^6.16.0",
     "media-query-parser": "file:vendor/media-query-parser",
     "media-query-solver": "file:vendor/media-query-solver",
     "pmtiles": "^3.0.0"
