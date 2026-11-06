@@ -941,14 +941,16 @@ export function featureSubLayerIds(
  * reference `["zoom"]` at every integer zoom crossing.
  */
 function featureZoomFilter(
-  geomFilter: maplibregl.ExpressionSpecification
+  geomFilter: maplibregl.ExpressionSpecification,
+  toNativeZoom: (zoom: unknown[]) => unknown[] = (zoom) => zoom
 ): maplibregl.ExpressionSpecification {
+  // `min` / `max` are MapML zooms; `["zoom"]` is MapLibre's.
   return [
     'all',
     geomFilter,
-    ['>=', ['zoom'], ['get', 'min']],
-    ['<=', ['zoom'], ['get', 'max']]
-  ];
+    ['>=', ['zoom'], toNativeZoom(['get', 'min'])],
+    ['<=', ['zoom'], toNativeZoom(['get', 'max'])]
+  ] as unknown as maplibregl.ExpressionSpecification;
 }
 
 const EMPTY_OVERRIDES: PaintOverrides = { fill: {}, line: {}, circle: {} };
@@ -960,6 +962,12 @@ const EMPTY_OVERRIDES: PaintOverrides = { fill: {}, line: {}, circle: {} };
  * the owning renderer without importing it.
  */
 export interface FeatureHandleEnvironment {
+  /**
+   * Turn an expression yielding a MapML zoom into one yielding the
+   * MapLibre zoom that shows it (see `core/zoomScale.ts`). Optional so
+   * unit tests can treat the two scales as one.
+   */
+  toNativeZoomExpression?: (zoom: unknown[]) => unknown[];
   onFeatureEnter: (e: maplibregl.MapLayerMouseEvent) => void;
   onFeatureMove: (e: maplibregl.MapLayerMouseEvent) => void;
   onFeatureLeave: (e: maplibregl.MapLayerMouseEvent) => void;
@@ -1055,7 +1063,7 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
         'in',
         ['geometry-type'],
         ['literal', ['Polygon', 'MultiPolygon']]
-      ]),
+      ], env.toNativeZoomExpression),
       paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.2 },
       layout: visLayout
     });
@@ -1076,7 +1084,7 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
           ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]],
           ['!', ['coalesce', ['get', 'boundaryEmitted'], false]]
         ]
-      ]),
+      ], env.toNativeZoomExpression),
       paint: { 'line-color': '#3388ff', 'line-width': 3, 'line-opacity': 1 },
       layout: { ...visLayout, 'line-join': 'round', 'line-cap': 'round' }
     });
@@ -1088,7 +1096,7 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
         'in',
         ['geometry-type'],
         ['literal', ['Point', 'MultiPoint']]
-      ]),
+      ], env.toNativeZoomExpression),
       paint: {
         'circle-color': '#3388ff',
         'circle-radius': 5,

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './hermetic-test';
 
 /**
  * `<map-link rel="stylesheet" href="…">` — external CSS document

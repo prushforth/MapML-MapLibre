@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request, type Route } from '@playwright/test';
+import { expect, test, type Page, type Request, type Route } from './hermetic-test';
 
 /**
  * Tile-shaped WMS `<map-link rel="query">` pipeline test.
@@ -109,9 +109,9 @@ test.describe('<map-link rel="query"> tile-shaped (units="tilematrix")', () => {
     // (worldSpan / 2^zoom) — proving it's tile-scoped, not viewport.
     const zoom = await page.evaluate(() => {
       const v = document.querySelector('mapml-viewer') as unknown as {
-        renderer: { map: { getZoom(): number } };
+        renderer: { getZoom(): number };
       };
-      return Math.round(v.renderer.map.getZoom());
+      return Math.round(v.renderer.getZoom());
     });
     const expectedTileSpan = (2 * HALF_C) / Math.pow(2, zoom);
     expect(Math.abs(spanX - expectedTileSpan) / expectedTileSpan).toBeLessThan(1e-6);

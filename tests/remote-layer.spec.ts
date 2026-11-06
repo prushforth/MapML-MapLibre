@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from './hermetic-test';
 
 /**
  * Remote-content `<map-layer src="…">` tests — Slice B of the

@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from './hermetic-test';
 
 /**
  * `<map-link rel="tile" type="text/mapml">` pipeline tests — the
@@ -485,9 +485,9 @@ test.describe('<map-link rel="tile" type="text/mapml">', () => {
     // Zoom matches the viewer's integer zoom (fixture starts at 12).
     const mapZoom = await page.evaluate(() => {
       const v = document.querySelector('mapml-viewer') as unknown as {
-        renderer: { map: { getZoom(): number } };
+        renderer: { getZoom(): number };
       };
-      return Math.round(v.renderer.map.getZoom());
+      return Math.round(v.renderer.getZoom());
     });
     expect(zoom).toBe(mapZoom);
 

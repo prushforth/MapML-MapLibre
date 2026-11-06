@@ -41,7 +41,7 @@ const BOX_COLORS = ['#FF5733', '#8DFF33', '#3397FF', '#E433FF', '#F3FF33'];
  *   2. **Tile grid**: a self-drawn OSMTILE (256 px) grid — one
  *      positioned `<div>` per visible tile, labelled `col,row,zoom` —
  *      computed at the OSMTILE zoom MapLibre is actually rendering
- *      (`round(mapZoom) + 1`; see {@link DebugOverlay.osmtileZoom}).
+ *      (the rounded MapML zoom; see {@link DebugOverlay.osmtileZoom}).
  *      MapLibre's built-in `showTileBoundaries` is deliberately
  *      avoided: it walks MapLibre's 512 px base-tile pyramid and
  *      labels tiles in that scheme, so it never agrees with the MapML
@@ -342,17 +342,18 @@ export class DebugOverlay {
   }
 
   /**
-   * Integer OSMTILE (256 px) zoom level whose native resolution best
-   * matches the current display — i.e. the tile level MapLibre is
-   * actually rendering. MapLibre's zoom is defined against 512 px base
-   * tiles, so a 256 px OSMTILE source renders one level finer:
-   * `z_osmtile = round(mapZoom) + 1`. (Empirically: mapZoom 2 → OSM
-   * z3, 4 → z5, 5 → z6.) Both the grid and the coordinate panel use
-   * this so their `col,row,zoom` always agree with each other and with
-   * the tiles on screen.
+   * Integer OSMTILE (256 px) zoom level on screen: the viewer's MapML
+   * zoom, rounded, which is also the tile level MapLibre requests (it
+   * covers its zoom `m` with 256 px tiles of zoom `m + 1`, and the
+   * renderer's MapML zoom is `m + 1`; see `core/zoomScale.ts`). Both the
+   * grid and the coordinate panel use this so their `col,row,zoom`
+   * always agree with each other and with the tiles on screen.
    */
   #osmtileZoom(map: MapLibreMap): number {
-    return Math.max(0, Math.round(map.getZoom()) + 1);
+    return Math.max(
+      0,
+      Math.round(this.#viewer.renderer.toMapmlZoom(map.getZoom()))
+    );
   }
 
   /**

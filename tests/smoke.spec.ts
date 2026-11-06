@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './hermetic-test';
 
 /**
  * Smoke tests: load the demo, assert the fundamental MapLibre + MapML wiring
@@ -658,14 +658,14 @@ test.describe('element API', () => {
             renderer: {
               map: {
                 getCenter(): { lng: number; lat: number };
-                getZoom(): number;
                 once(name: string, cb: () => void): void;
               };
+              getZoom(): number;
             };
           };
           v.renderer.map.once('moveend', () => {
             const c = v.renderer.map.getCenter();
-            resolve({ lng: c.lng, lat: c.lat, zoom: v.renderer.map.getZoom() });
+            resolve({ lng: c.lng, lat: c.lat, zoom: v.renderer.getZoom() });
           });
           v.zoomTo(45, -75, 4);
         })
@@ -894,16 +894,19 @@ test.describe('<map-meta>', () => {
               map: {
                 getMinZoom(): number;
                 getMaxZoom(): number;
-                getZoom(): number;
               };
+              getZoom(): number;
+              toMapmlZoom(z: number): number;
             };
           };
+          // As MapML zooms: MapLibre's own scale is one less for OSMTILE.
+          const r = v.renderer;
           void v.whenReady().then(() =>
             requestAnimationFrame(() => {
               resolve({
-                min: v.renderer.map.getMinZoom(),
-                max: v.renderer.map.getMaxZoom(),
-                current: v.renderer.map.getZoom()
+                min: r.toMapmlZoom(r.map.getMinZoom()),
+                max: r.toMapmlZoom(r.map.getMaxZoom()),
+                current: r.getZoom()
               });
             })
           );

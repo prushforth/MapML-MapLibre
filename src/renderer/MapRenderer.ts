@@ -25,14 +25,15 @@ export interface RendererInitOptions {
   view?: MapmlView;
   /** [longitude, latitude] */
   center: [number, number];
+  /** MapML zoom (see {@link MapRenderer.getZoom}). */
   zoom: number;
   /** Initial camera rotation, in degrees. Only honoured in tilt-capable views. */
   bearing?: number;
   /** Initial camera tilt, in degrees. Only honoured in tilt-capable views. */
   pitch?: number;
-  /** Optional lower zoom bound; defaults to MapLibre's own minimum. */
+  /** Optional lower MapML zoom bound; defaults to the projection's level 0. */
   minZoom?: number;
-  /** Optional upper zoom bound; defaults to MapLibre's own maximum. */
+  /** Optional upper MapML zoom bound; defaults to the projection's deepest level. */
   maxZoom?: number;
   controls?: boolean;
   /**
@@ -459,7 +460,20 @@ export type PmtilesLayerOptions = PmtilesArchiveOptions;
  */
 export interface MapRenderer {
   init(options: RendererInitOptions): void | Promise<void>;
+  /** `zoom` is a MapML zoom (see {@link getZoom}). */
   setView(center: [number, number], zoom: number): void;
+  /**
+   * The map's current zoom as a MapML zoom: the level of the viewer's
+   * projection whose resolution is on screen, fractional between levels.
+   * Every zoom the renderer takes or returns is in these units; only
+   * {@link toNativeZoom} / {@link toMapmlZoom} cross into the underlying
+   * map library's own zoom scale.
+   */
+  getZoom(): number;
+  /** MapML zoom → the underlying map library's zoom. */
+  toNativeZoom(zoom: number): number;
+  /** The underlying map library's zoom → MapML zoom. */
+  toMapmlZoom(nativeZoom: number): number;
   /**
    * Switch the presentation / camera regime: sets the MapLibre projection
    * and enables or disables interactive rotation + tilt for the given view.

@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from './hermetic-test';
 
 /**
  * Slice C — projection alternate re-fetch (Rm.10) + shadow-hosted

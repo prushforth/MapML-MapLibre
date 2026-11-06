@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './hermetic-test';
 
 /**
  * `controlslist="static"` — the top-right toggle button that flips the

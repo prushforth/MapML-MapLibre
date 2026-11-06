@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './hermetic-test';
 
 /**
  * Element-level tests for `<map-feature>`.
@@ -431,9 +431,10 @@ test.describe('<map-feature>', () => {
       const f = filters[key] as unknown[];
       expect(Array.isArray(f)).toBe(true);
       expect(f[0]).toBe('all');
-      // Two zoom gates riding alongside the geometry-type filter.
-      expect(f).toContainEqual(['>=', ['zoom'], ['get', 'min']]);
-      expect(f).toContainEqual(['<=', ['zoom'], ['get', 'max']]);
+      // Two zoom gates riding alongside the geometry-type filter. `min`
+      // / `max` are MapML zooms; OSMTILE's MapLibre zoom is one less.
+      expect(f).toContainEqual(['>=', ['zoom'], ['+', ['get', 'min'], -1]]);
+      expect(f).toContainEqual(['<=', ['zoom'], ['+', ['get', 'max'], -1]]);
     }
 
     // Verify the two zoom-gated features carry their attribute min/max
@@ -1493,6 +1494,31 @@ test.describe('<map-feature> keyboard focus', () => {
     });
     expect(initialDisplay).toBe('none');
 
+    // The Ottawa → Montreal line spans 2.1° of longitude: ~23 px at
+    // zoom 4, under the ring's 24 px floor, so frame it at zoom 5 first.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const v = document.querySelector('mapml-viewer') as unknown as {
+            renderer: { map: { once(e: string, cb: () => void): void } };
+            zoomTo(lat: number, lon: number, zoom: number): void;
+          };
+          v.renderer.map.once('idle', () => resolve());
+          v.zoomTo(45.45, -74.65, 5);
+        })
+    );
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          Array.from(
+            document
+              .querySelector('mapml-viewer')
+              ?.shadowRoot?.querySelectorAll('.mapml-feature-focus-proxy') ?? []
+          ).some((b) => (b.getAttribute('aria-label') ?? '').startsWith('Ottawa \u2192'))
+        )
+      )
+      .toBe(true);
+
     // Focus a Line feature (largest inbound bbox → ring is
     // meaningfully bigger than a Point's minimum-size fallback).
     await page.evaluate(() => {
@@ -1519,7 +1545,7 @@ test.describe('<map-feature> keyboard focus', () => {
     });
     expect(ringGeom).not.toBeNull();
     expect(ringGeom!.display).toBe('block');
-    // A linestring spanning ~2° longitude at zoom 4 must project to
+    // A linestring spanning ~2° longitude at zoom 5 must project to
     // more than the 24px minimum-size floor the ring enforces.
     expect(ringGeom!.width).toBeGreaterThan(24);
   });

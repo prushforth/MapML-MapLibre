@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request, type Route } from '@playwright/test';
+import { expect, test, type Page, type Request, type Route } from './hermetic-test';
 
 /**
  * Raster-tile pipeline tests — the OSMTILE-flavoured port of the upstream

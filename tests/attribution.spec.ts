@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './hermetic-test';
 
 /**
  * Attribution control — always present, always carries the Maps for HTML

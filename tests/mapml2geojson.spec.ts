@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './hermetic-test';
 
 /**
  * `mapml2geojson` end-to-end: covers the layer-level, feature-level,

@@ -1088,8 +1088,9 @@ export class MapLayer extends HTMLElement {
   }
 
   zoomTo(): void {
-    const map = this.viewer?.renderer.map;
-    if (!map) return;
+    const renderer = this.viewer?.renderer;
+    const map = renderer?.map;
+    if (!renderer || !map) return;
     const ext = this.extent;
     if (ext === null) return;
     const west = ext.topLeft.gcrs.horizontal;
@@ -1104,11 +1105,11 @@ export class MapLayer extends HTMLElement {
       {
         animate: false,
         padding: 0,
-        maxZoom: ext.zoom.maxZoom
+        maxZoom: renderer.toNativeZoom(ext.zoom.maxZoom)
       }
     );
-    if (map.getZoom() < ext.zoom.minZoom) {
-      map.setZoom(ext.zoom.minZoom);
+    if (renderer.getZoom() < ext.zoom.minZoom) {
+      map.setZoom(renderer.toNativeZoom(ext.zoom.minZoom));
     }
   }
 

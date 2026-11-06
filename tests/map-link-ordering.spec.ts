@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from './hermetic-test';
 
 /**
  * Regression: sibling `<map-link rel="tile">` children inside a single

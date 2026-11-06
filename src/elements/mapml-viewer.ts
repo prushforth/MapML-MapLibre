@@ -7,6 +7,7 @@ import {
   osmtilePcrsToGcrs,
   pcrsBoundsOverlap,
   projectionMaxZoom,
+  projectionPcrsBounds,
   type MapmlExtent,
   type PcrsBounds
 } from '../core/crs';
@@ -64,6 +65,7 @@ import type { MapLink } from './map-link';
 import type { MapMeta } from './map-meta';
 import type { MapCaption } from './map-caption';
 import { matchMedia as viewerMatchMedia } from './matchMedia';
+import { wholeMapmlZoom } from '../core/zoomScale';
 
 /**
  * Attribution prefix inserted into every viewer's attribution popover.
@@ -983,12 +985,14 @@ ${debugOverlayCss}`;
     const map = this.#renderer.map;
     const zoom = this.extent?.zoom;
     if (!map || !zoom) return;
-    if (zoom.maxZoom < map.getMinZoom()) {
-      map.setMinZoom(zoom.minZoom);
-      map.setMaxZoom(zoom.maxZoom);
+    const minZoom = this.#renderer.toNativeZoom(zoom.minZoom);
+    const maxZoom = this.#renderer.toNativeZoom(zoom.maxZoom);
+    if (maxZoom < map.getMinZoom()) {
+      map.setMinZoom(minZoom);
+      map.setMaxZoom(maxZoom);
     } else {
-      map.setMaxZoom(zoom.maxZoom);
-      map.setMinZoom(zoom.minZoom);
+      map.setMaxZoom(maxZoom);
+      map.setMinZoom(minZoom);
     }
   }
 
@@ -1148,7 +1152,10 @@ ${debugOverlayCss}`;
   zoomTo(lat: number, lon: number, zoom: number, bearing?: number, pitch?: number): void {
     const map = this.#renderer.map;
     if (!map) return;
-    const opts: maplibregl.JumpToOptions = { center: [lon, lat], zoom };
+    const opts: maplibregl.JumpToOptions = {
+      center: [lon, lat],
+      zoom: this.#renderer.toNativeZoom(zoom)
+    };
     if (bearing !== undefined) opts.bearing = bearing;
     if (pitch !== undefined) opts.pitch = pitch;
     map.jumpTo(opts);
@@ -1195,7 +1202,10 @@ ${debugOverlayCss}`;
     const center = map.getCenter();
     const opts: maplibregl.JumpToOptions = {
       center: [options.lon ?? center.lng, options.lat ?? center.lat],
-      zoom: options.zoom ?? map.getZoom()
+      zoom:
+        options.zoom !== undefined
+          ? this.#renderer.toNativeZoom(options.zoom)
+          : map.getZoom()
     };
     if (profile.allowTilt) {
       opts.bearing = options.bearing ?? map.getBearing();
@@ -1263,7 +1273,7 @@ ${debugOverlayCss}`;
         if (setView) {
           this.#renderer.map?.jumpTo({
             center: [longitude, latitude],
-            zoom: maxZoom
+            zoom: this.#renderer.toNativeZoom(maxZoom)
           });
         }
         this.dispatchEvent(
@@ -1475,8 +1485,8 @@ ${debugOverlayCss}`;
     let minZoom: number;
     let maxZoom: number;
     if (this.#findViewerZoomMeta() !== null) {
-      minZoom = map.getMinZoom();
-      maxZoom = map.getMaxZoom();
+      minZoom = this.#renderer.toMapmlZoom(map.getMinZoom());
+      maxZoom = this.#renderer.toMapmlZoom(map.getMaxZoom());
     } else {
       let acc: { minZoom: number; maxZoom: number } | null = null;
       for (const layer of this.#layers) {
@@ -1929,7 +1939,9 @@ ${debugOverlayCss}`;
       const delta = e.key === '=' || e.key === '+' ? 1 : -1;
       const magnitude = e.shiftKey ? 3 : 1;
       e.preventDefault();
-      map.setZoom(map.getZoom() + delta * magnitude);
+      map.setZoom(
+        this.#renderer.toNativeZoom(this.#renderer.getZoom() + delta * magnitude)
+      );
       return;
     }
   };
@@ -2184,7 +2196,7 @@ ${debugOverlayCss}`;
     this.#applyView(entry.view);
     map.jumpTo({
       center: entry.center,
-      zoom: entry.zoom,
+      zoom: this.#renderer.toNativeZoom(entry.zoom),
       bearing: entry.bearing,
       pitch: entry.pitch
     });
@@ -2221,7 +2233,9 @@ ${debugOverlayCss}`;
           animate: false,
           padding: 0
         });
-        if (extentMeta.zoom !== undefined) map.setZoom(extentMeta.zoom);
+        if (extentMeta.zoom !== undefined) {
+          map.setZoom(this.#renderer.toNativeZoom(extentMeta.zoom));
+        }
       }
     } else {
       // Re-assert the authored centre / zoom now that the style (and, for
@@ -2233,7 +2247,10 @@ ${debugOverlayCss}`;
       // does). It's a no-op when construction already applied the camera,
       // and runs before the `moveend` handler is wired below, so it neither
       // reflects attributes nor records a spurious history entry.
-      map.jumpTo({ center: [this.lon, this.lat], zoom: this.zoom });
+      map.jumpTo({
+        center: [this.lon, this.lat],
+        zoom: this.#renderer.toNativeZoom(this.zoom)
+      });
     }
 
     this.#history = [this.#captureCurrentView()];
@@ -2299,7 +2316,7 @@ ${debugOverlayCss}`;
     const projection: MapmlProjection = isMapmlProjection(projAttr) ? projAttr : 'OSMTILE';
     return {
       center: [c.lng, c.lat],
-      zoom: map.getZoom(),
+      zoom: this.#renderer.getZoom(),
       bearing: map.getBearing(),
       pitch: map.getPitch(),
       view: this.#view,
@@ -2329,7 +2346,7 @@ ${debugOverlayCss}`;
     const c = map.getCenter();
     this.lat = c.lat;
     this.lon = c.lng;
-    this.zoom = map.getZoom();
+    this.zoom = wholeMapmlZoom(this.#renderer.getZoom());
     if (viewProfile(this.#view).allowTilt) {
       this.bearing = map.getBearing();
       this.pitch = map.getPitch();
@@ -2823,12 +2840,31 @@ ${debugOverlayCss}`;
   #currentViewPcrsBounds(): PcrsBounds | null {
     const map = this.#renderer.map;
     if (!map) return null;
+    // Longitudes are left unclamped: past the antimeridian MapLibre
+    // reports e.g. west 53, east 263, which {@link #viewOverlapsLayers}
+    // compares with the layers' world copies.
     const b = map.getBounds();
-    const west = Math.max(-180, Math.min(180, b.getWest()));
-    const east = Math.max(-180, Math.min(180, b.getEast()));
     const south = Math.max(-90, Math.min(90, b.getSouth()));
     const north = Math.max(-90, Math.min(90, b.getNorth()));
-    return gcrsCornersToPcrsBounds([west, south], [east, north]);
+    return gcrsCornersToPcrsBounds([b.getWest(), south], [b.getEast(), north]);
+  }
+
+  /**
+   * Whether the view overlaps the layers' bounds or one of their world
+   * copies. MapML.js's Leaflet map lets the centre longitude run on past
+   * ±180 (a view centred at -202 still overlaps a layer at -146..-34),
+   * where MapLibre wraps it (to +158, a view of 53..263); shifting the
+   * layer bounds a world either way gives the same answer.
+   */
+  #viewOverlapsLayers(view: PcrsBounds, layers: PcrsBounds): boolean {
+    const whole = projectionPcrsBounds(this.projection);
+    const world = whole.max[0] - whole.min[0];
+    return [-world, 0, world].some((dx) =>
+      pcrsBoundsOverlap(view, {
+        min: [layers.min[0] + dx, layers.min[1]],
+        max: [layers.max[0] + dx, layers.max[1]]
+      })
+    );
   }
 
   /**
@@ -2858,11 +2894,11 @@ ${debugOverlayCss}`;
     const map = this.#renderer.map;
     if (!map) return;
     const locale = this.locale;
-    const currentZoom = map.getZoom();
+    const currentZoom = wholeMapmlZoom(this.#renderer.getZoom());
     const layerBounds = this.#totalLayerPcrsBounds();
     const viewBounds = this.#currentViewPcrsBounds();
-    const minZoom = map.getMinZoom();
-    const maxZoom = map.getMaxZoom();
+    const minZoom = this.#renderer.toMapmlZoom(map.getMinZoom());
+    const maxZoom = this.#renderer.toMapmlZoom(map.getMaxZoom());
 
     // Out-of-bounds check: view must overlap layer bounds, and zoom
     // must sit within the map's declared min / max. Skipped when
@@ -2874,7 +2910,7 @@ ${debugOverlayCss}`;
       visible =
         currentZoom >= minZoom &&
         currentZoom <= maxZoom &&
-        pcrsBoundsOverlap(viewBounds, layerBounds);
+        this.#viewOverlapsLayers(viewBounds, layerBounds);
     }
 
     if (!visible && !isDuplicate) {
@@ -2890,12 +2926,17 @@ ${debugOverlayCss}`;
         // `back()` decremented historyIndex; strip the invalid tail.
         this.#history.length = this.#historyIndex + 1;
         // Direction message. Zoom difference wins over pan
-        // difference (matches MapML.js's ordering).
+        // difference (matches MapML.js's ordering). MapLibre wraps the
+        // centre longitude into [-180, 180] where Leaflet lets it run
+        // on, so a pan across the antimeridian is measured the short
+        // way round.
+        const eastward =
+          ((outOfBoundsPos.center[0] - inBoundsPos.center[0] + 540) % 360) - 180;
         if (outOfBoundsPos.zoom !== inBoundsPos.zoom) {
           output.textContent = locale.amZoomedOut;
-        } else if (outOfBoundsPos.center[0] > inBoundsPos.center[0]) {
+        } else if (eastward > 0) {
           output.textContent = locale.amEastBound;
-        } else if (outOfBoundsPos.center[0] < inBoundsPos.center[0]) {
+        } else if (eastward < 0) {
           output.textContent = locale.amWestBound;
         } else if (outOfBoundsPos.center[1] > inBoundsPos.center[1]) {
           output.textContent = locale.amNorthBound;

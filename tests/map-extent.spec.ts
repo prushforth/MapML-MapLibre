@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './hermetic-test';
 
 /**
  * Element-level tests for `<map-extent>` and its `<map-input>` / `<map-link>`

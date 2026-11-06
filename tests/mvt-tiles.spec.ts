@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './hermetic-test';
 
 /**
  * XYZ MVT (Mapbox Vector Tile) pipeline smoke tests.

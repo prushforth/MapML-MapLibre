@@ -18,6 +18,13 @@ import type { FeatureIndexHost } from './FeatureIndexOverlay';
 import type { Locale } from '../i18n/locale';
 import { defaultLocale } from '../i18n/locale';
 import { viewProfile, type MapmlView } from '../core/view';
+import type { MapmlProjection } from '../core/projection';
+import { projectionMaxZoom } from '../core/crs';
+import {
+  toMapLibreZoom,
+  toMapLibreZoomExpression,
+  toMapmlZoom
+} from '../core/zoomScale';
 import { LayerGroup, type RendererLayer } from '../core/LayerGroup';
 import type {
   FeatureRendererLayer,
@@ -45,6 +52,8 @@ const EMPTY_STYLE = {
 
 export class MapLibreRenderer implements MapRenderer {
   #map: MapLibreMap | undefined;
+  /** The viewer's MapML projection; fixes the MapML ↔ MapLibre zoom scale. */
+  #projection: MapmlProjection = 'OSMTILE';
   #ready: Promise<void> | undefined;
   /**
    * Shared popup for `<map-featurecaption>` hover / focus tooltips.
@@ -229,6 +238,7 @@ export class MapLibreRenderer implements MapRenderer {
   }: RendererInitOptions): void {
     if (mapmlLocale) this.#mapmlLocale = mapmlLocale;
     this.#onFeatureLinkActivate = onFeatureLinkActivate;
+    this.#projection = projection;
     // Resolve the camera regime up front. `projection === 'GLOBE'` is a
     // deprecated alias the viewer already folds into `view`.
     const initialView = view ?? (projection === 'GLOBE' ? 'globe' : 'map');
@@ -240,13 +250,16 @@ export class MapLibreRenderer implements MapRenderer {
       // "Style is not done loading".
       style: { ...EMPTY_STYLE, projection: { type: profile.projection } },
       center,
-      zoom,
+      zoom: this.toNativeZoom(zoom),
+      // MapLibre's own defaults (0..22) cut the projection's zoom range
+      // at both ends once it is shifted onto MapLibre's scale (OSMTILE's
+      // zoom 0 is MapLibre's -1), so always bound it by the projection.
+      minZoom: this.toNativeZoom(minZoom ?? 0),
+      maxZoom: this.toNativeZoom(maxZoom ?? projectionMaxZoom(projection)),
       attributionControl: false
     };
     if (bearing !== undefined) opts.bearing = bearing;
     if (pitch !== undefined) opts.pitch = pitch;
-    if (minZoom !== undefined) opts.minZoom = minZoom;
-    if (maxZoom !== undefined) opts.maxZoom = maxZoom;
     // MapLibre-native locale map. Keys use MapLibre's internal
     // namespace (`NavigationControl.ZoomIn` etc.); values are the
     // MapML locale strings the viewer resolved for us. Passing this at
@@ -322,7 +335,8 @@ export class MapLibreRenderer implements MapRenderer {
       // popup-less feature dismisses any popup still open over the map.
       () => {
         this.#featureContentPopup?.remove();
-      }
+      },
+      (nativeZoom) => this.toMapmlZoom(nativeZoom)
     );
 
     // Build the FeatureHandle environment: bound event handlers, a
@@ -330,6 +344,8 @@ export class MapLibreRenderer implements MapRenderer {
     // that retracts shared hover / content popups. Reused by every
     // feature handle the factory produces.
     this.#featureEnv = {
+      toNativeZoomExpression: (zoom) =>
+        toMapLibreZoomExpression(this.#projection, zoom),
       onFeatureEnter: this.#onFeatureEnter,
       onFeatureMove: this.#onFeatureMove,
       onFeatureLeave: this.#onFeatureLeave,
@@ -376,7 +392,19 @@ export class MapLibreRenderer implements MapRenderer {
   }
 
   setView(center: [number, number], zoom: number): void {
-    this.#map?.jumpTo({ center, zoom });
+    this.#map?.jumpTo({ center, zoom: this.toNativeZoom(zoom) });
+  }
+
+  getZoom(): number {
+    return this.#map ? this.toMapmlZoom(this.#map.getZoom()) : 0;
+  }
+
+  toNativeZoom(zoom: number): number {
+    return toMapLibreZoom(this.#projection, zoom);
+  }
+
+  toMapmlZoom(nativeZoom: number): number {
+    return toMapmlZoom(this.#projection, nativeZoom);
   }
 
   applyViewMode(view: MapmlView): void {
@@ -1051,7 +1079,10 @@ export class MapLibreRenderer implements MapRenderer {
       zoomLink.textContent = this.#mapmlLocale.popupZoom;
       const jump = (ev: Event): void => {
         ev.preventDefault();
-        map.jumpTo({ center: [centerLng, centerLat], zoom });
+        map.jumpTo({
+          center: [centerLng, centerLat],
+          zoom: this.toNativeZoom(zoom)
+        });
         // Clear the source-proxy focus target so the popup's `close`
         // handler falls through to `map.getCanvas().focus()` instead
         // of returning focus to the feature that opened the popup.

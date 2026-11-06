@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './hermetic-test';
 
 /**
  * Element-level + link-dispatch tests for `<map-a>`.
@@ -200,10 +200,10 @@ test.describe('<map-a>', () => {
 
     const before = await page.evaluate(() => {
       const v = document.querySelector('mapml-viewer') as unknown as {
-        renderer: { map: { getCenter(): { lng: number; lat: number }; getZoom(): number } };
+        renderer: { map: { getCenter(): { lng: number; lat: number } }; getZoom(): number };
       };
       const c = v.renderer.map.getCenter();
-      return { lng: c.lng, lat: c.lat, zoom: v.renderer.map.getZoom() };
+      return { lng: c.lng, lat: c.lat, zoom: v.renderer.getZoom() };
     });
     // Sanity: initial view is close to the fixture's `lat=45.4 lon=-75.7 zoom=3`.
     expect(before.zoom).toBeCloseTo(3, 0);
@@ -216,11 +216,12 @@ test.describe('<map-a>', () => {
         const c = await page.evaluate(() => {
           const v = document.querySelector('mapml-viewer') as unknown as {
             renderer: {
-              map: { getCenter(): { lng: number; lat: number }; getZoom(): number };
+              map: { getCenter(): { lng: number; lat: number } };
+              getZoom(): number;
             };
           };
           const center = v.renderer.map.getCenter();
-          return { lng: center.lng, lat: center.lat, zoom: v.renderer.map.getZoom() };
+          return { lng: center.lng, lat: center.lat, zoom: v.renderer.getZoom() };
         });
         return `${c.zoom.toFixed(0)}|${c.lng.toFixed(2)}|${c.lat.toFixed(2)}`;
       })

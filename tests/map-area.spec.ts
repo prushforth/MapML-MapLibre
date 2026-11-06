@@ -7,7 +7,7 @@
  * styled from the element's computed SVG properties, and activates its
  * `href`.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './hermetic-test';
 
 const MAP = '[data-testid="area-map"]';
 

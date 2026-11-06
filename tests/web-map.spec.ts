@@ -6,7 +6,7 @@
  * root, honours the default object size + width/height attributes, and
  * its MapML children resolve it as their owning viewer.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './hermetic-test';
 
 const DEFAULT = '[data-testid="default-size"]';
 const SIZED = '[data-testid="sized"]';

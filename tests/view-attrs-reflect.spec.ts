@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from './hermetic-test';
 
 /**
  * `lat` / `lon` / `zoom` attribute reflection on `moveend` — the
@@ -53,11 +53,13 @@ async function jumpAndAwaitMoveend(
             once(e: string, cb: () => void): void;
             jumpTo(o: { center: [number, number]; zoom: number }): void;
           };
+          toNativeZoom(z: number): number;
         };
       };
+      // `zoom` is a MapML zoom; MapLibre's own zoom scale is the renderer's.
       await new Promise<void>((resolve) => {
         v.renderer.map.once('moveend', () => resolve());
-        v.renderer.map.jumpTo({ center: [lon, lat], zoom });
+        v.renderer.map.jumpTo({ center: [lon, lat], zoom: v.renderer.toNativeZoom(zoom) });
       });
     },
     { lon, lat, zoom }

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './hermetic-test';
 
 /**
  * `MapmlScaleControl` numeric output — ports the intent of
@@ -56,9 +56,15 @@ async function loadAndReadAt(page: Page, zoom: number): Promise<string> {
   await viewer.locator('canvas.maplibregl-canvas').waitFor();
   await viewer.evaluate((el, z) => {
     const map = (el as unknown as {
-      renderer: { map: { jumpTo(opts: { zoom: number }): void } };
+      renderer: {
+        map: { jumpTo(opts: { center: [number, number]; zoom: number }): void };
+      };
     }).renderer.map;
-    map.jumpTo({ zoom: z });
+    // Pin the fixture's centre too: the page loads at MapML zoom 2
+    // (MapLibre zoom 1), where MapLibre clamps the centre latitude to
+    // keep the world filling the viewport, and the ruler's paper width
+    // depends on the latitude it is measured at.
+    map.jumpTo({ center: [-91, 54], zoom: z });
   }, zoom);
   // Small settle so the ScaleControl's `move` handler fires and the
   // refresh microtask commits `aria-label`.

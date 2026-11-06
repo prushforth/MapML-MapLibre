@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Page, type Request } from './hermetic-test';
 
 /**
  * Real-data offline test for the WMS-bbox `text/mapml` tile pipeline,
@@ -157,7 +157,12 @@ test.describe('Spearfish WMS-bbox text/mapml tiles (recorded GeoServer)', () => 
     // At least one per-tile document was a bbox GetMap (WMS-bbox form).
     expect(tileDocs.some((u) => /bbox=/i.test(u))).toBe(true);
 
-    // Query the DEM: click centre → GetFeatureInfo → popup.
+    // Query the DEM: click centre → GetFeatureInfo → popup. The recording
+    // predates MapML.js scale parity, when the click was resolved against
+    // the zoom-11 tile containing it; its GetFeatureInfo entry was
+    // retargeted to the zoom-12 tile (the fixture's zoom) that the click
+    // now resolves to, at the same ground point (x,y 126,185 at z11 =
+    // 253,114 at z12). Re-record with GeoServer to refresh it.
     await clickMapCentre(page);
     await expect(page.locator('.maplibregl-popup')).toBeVisible({ timeout: 10000 });
   });

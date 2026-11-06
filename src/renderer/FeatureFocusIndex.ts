@@ -4,6 +4,7 @@ import type {
   FeatureIndexEntry,
   FeatureIndexHost
 } from './FeatureIndexOverlay';
+import { wholeMapmlZoom } from '../core/zoomScale';
 
 /**
  * Descriptor for a single `<map-feature>` that participates in the
@@ -176,6 +177,8 @@ export type FocusCaptionHandler = (
  */
 export class FeatureFocusIndex implements FeatureIndexHost {
   #map: MapLibreMap;
+  /** The renderer's native → MapML zoom conversion (item min/max are MapML zooms). */
+  #toMapmlZoom: (nativeZoom: number) => number;
   #locale: Locale;
   #openPopup: OpenFeaturePopupHandler;
   /**
@@ -239,9 +242,11 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     openPopup: OpenFeaturePopupHandler,
     onFocusCaption: FocusCaptionHandler = () => {},
     onActivateLink: ActivateFeatureLinkHandler = () => {},
-    closePopup: () => void = () => {}
+    closePopup: () => void = () => {},
+    toMapmlZoom: (nativeZoom: number) => number = (z) => z
   ) {
     this.#map = map;
+    this.#toMapmlZoom = toMapmlZoom;
     this.#locale = locale;
     this.#openPopup = openPopup;
     this.#onFocusCaption = onFocusCaption;
@@ -504,7 +509,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
       // Zoom-visibility gate: mirrors the `featureZoomFilter` on the
       // MapLibre sub-layers so proxies for out-of-zoom features are
       // hidden as well.
-      const z = map.getZoom();
+      const z = wholeMapmlZoom(this.#toMapmlZoom(map.getZoom()));
       if (z < item.min || z > item.max) {
         proxy.remove();
         entry.inbound = false;

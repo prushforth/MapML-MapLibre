@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Locator } from '@playwright/test';
+import { expect, test, type Page, type Locator } from './hermetic-test';
 
 /**
  * Localization port. Structurally mirrors MapML.js's

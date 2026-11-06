@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './hermetic-test';
 
 /**
  * Extent-derivation coverage for the multi-CRS envelope shape exposed
@@ -531,12 +531,13 @@ test.describe('<map-extent>.zoomTo() fidelity', () => {
     const after = await page
       .locator('[data-testid="v"]')
       .evaluate((el) => {
-        const map = (el as unknown as {
+        const renderer = (el as unknown as {
           renderer: {
-            map: { getZoom(): number; getCenter(): { lng: number; lat: number } };
+            getZoom(): number;
+            map: { getCenter(): { lng: number; lat: number } };
           };
-        }).renderer.map;
-        return { zoom: map.getZoom(), center: map.getCenter() };
+        }).renderer;
+        return { zoom: renderer.getZoom(), center: renderer.map.getCenter() };
       });
 
     expect(after.zoom).toBeCloseTo(5, 5);
@@ -862,12 +863,13 @@ test.describe('<map-link>.zoomTo()', () => {
     const after = await page
       .locator('[data-testid="v"]')
       .evaluate((el) => {
-        const map = (el as unknown as {
+        const renderer = (el as unknown as {
           renderer: {
-            map: { getZoom(): number; getCenter(): { lng: number; lat: number } };
+            getZoom(): number;
+            map: { getCenter(): { lng: number; lat: number } };
           };
-        }).renderer.map;
-        return { zoom: map.getZoom(), center: map.getCenter() };
+        }).renderer;
+        return { zoom: renderer.getZoom(), center: renderer.map.getCenter() };
       });
 
     // Zoom lands inside the declared range.

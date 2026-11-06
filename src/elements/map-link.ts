@@ -44,6 +44,7 @@ import type {
   MapTileRunRendererLayer
 } from '../core/RendererHandles';
 import type * as GeoJSON from 'geojson';
+import { wholeMapmlZoom } from '../core/zoomScale';
 
 let nextLinkId = 0;
 
@@ -701,7 +702,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     if (viewerExt === null || viewerExt === undefined) return false;
     const map = viewer!.renderer.map;
     if (!map) return false;
-    const z = map.getZoom();
+    const z = wholeMapmlZoom(viewer!.renderer.getZoom());
     if (z < linkExt.zoom.minZoom || z > linkExt.zoom.maxZoom) return false;
     const linkPcrs = {
       min: [
@@ -739,8 +740,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * `Util.getMaxZoom(bounds, map, minZoom, maxZoom)`.
    */
   zoomTo(): void {
-    const map = this.viewer?.renderer.map;
-    if (!map) return;
+    const renderer = this.viewer?.renderer;
+    const map = renderer?.map;
+    if (!renderer || !map) return;
     const ext = this.extent;
     if (ext === null) return;
     const west = ext.topLeft.gcrs.horizontal;
@@ -755,11 +757,11 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       {
         animate: false,
         padding: 0,
-        maxZoom: ext.zoom.maxZoom
+        maxZoom: renderer.toNativeZoom(ext.zoom.maxZoom)
       }
     );
-    if (map.getZoom() < ext.zoom.minZoom) {
-      map.setZoom(ext.zoom.minZoom);
+    if (renderer.getZoom() < ext.zoom.minZoom) {
+      map.setZoom(renderer.toNativeZoom(ext.zoom.minZoom));
     }
   }
 
@@ -1339,7 +1341,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * would leave the feature source empty.
    */
   #reharvestVisibleMapmlTiles(map: MapLibreMap, id: string): void {
-    const z = Math.floor(map.getZoom());
+    // The 256 px tiles MapLibre requests (roundZoom off) are at the
+    // floor of the MapML zoom.
+    const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom()) ?? NaN);
     if (!Number.isFinite(z) || z < 0) return;
     const bounds = map.getBounds();
     const [nwX, nwY] = lngLatToTile(bounds.getWest(), bounds.getNorth(), z);
@@ -1361,7 +1365,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // Prune against the *map's* current zoom rather than the last
     // parsed tile's zoom — mid-zoom-transition parses can race with
     // moveend and would otherwise anchor the prune to a stale z.
-    const z = Math.floor(map.getZoom());
+    const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom()) ?? NaN);
     if (!Number.isFinite(z) || z < 0) return;
     const bounds = map.getBounds();
     const [nwX, nwY] = lngLatToTile(bounds.getWest(), bounds.getNorth(), z);
@@ -1721,7 +1725,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // (missing input, unsupported axis, non-OSMTILE), warn and bail out
     // — we don't want to register a listener that will fail on every
     // moveend.
-    const first = evaluateImageTemplate(tref, inputs, units, buildViewSnapshot(map));
+    const first = evaluateImageTemplate(tref, inputs, units, buildViewSnapshot(map, viewer.renderer.getZoom()));
     if (first.kind === 'error') {
       console.warn(`<map-link rel="image">: ${first.reason}`);
       return;
@@ -1755,7 +1759,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       if (this.#registeredId !== id) return;
       const currentMap = viewer.renderer.map;
       if (!currentMap) return;
-      const view = buildViewSnapshot(currentMap);
+      const view = buildViewSnapshot(currentMap, viewer.renderer.getZoom());
       const next = evaluateImageTemplate(tref, extent.getInputs(), extent.units, view);
       if (next.kind === 'error') {
         // Author changed inputs live and the template no longer
@@ -2033,8 +2037,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // and GeoServer (mapmlfeatures) picks the tile zoom from the
     // request's `bbox` + `width`/`height` — i.e. the on-screen
     // resolution. MapLibre's zoom is defined for 512px tiles, so a
-    // 256px raster source's native covering zoom is `mapZoom + 1`,
-    // which is exactly the zoom GeoServer returns for that resolution.
+    // 256px raster source's native covering zoom is `mapZoom + 1` (the
+    // viewer's MapML zoom, see core/zoomScale.ts), which is exactly the
+    // zoom GeoServer returns for that resolution.
     // Leaving the source's zoom range and bounds unconstrained lets
     // MapLibre request that natural zoom on every view; the per-view
     // registry (refreshed on each `moveend` refetch, re-uploaded via
@@ -2111,7 +2116,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       return;
     }
 
-    const view = buildViewSnapshot(map);
+    const view = buildViewSnapshot(map, this.viewer!.renderer.getZoom());
     const resolved = evaluateFeaturesTemplate(
       tref,
       extent.getInputs(),
@@ -2231,8 +2236,8 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     const extent = this.parentExtent ?? this.#owningExtent;
     if (tref === '' || extent === null) return [];
 
-    const view = buildViewSnapshot(map);
-    const click = buildClickSnapshot(map, e, view);
+    const view = buildViewSnapshot(map, viewer.renderer.getZoom());
+    const click = buildClickSnapshot(e, view);
     const resolved = evaluateQueryTemplate(
       tref,
       extent.getInputs(),
@@ -2279,7 +2284,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // attribute get a sensible default for their "Zoom to here"
     // link. `Math.round` matches MapML `<map-input type="zoom">`
     // integer semantics.
-    const currentZoom = Math.round(map.getZoom());
+    const currentZoom = Math.round(viewer.renderer.getZoom());
     return parseQueryResponse(
       contentType,
       text,
@@ -3073,10 +3078,11 @@ function escapeHtml(s: string): string {
  * `widthPx` / `heightPx` come from the map container's CSS pixel
  * dimensions \u2014 what a WMS server expects to render at
  * (deviceScale is a client-side rendering concern, not part of the
- * request). `zoom` is rounded to the nearest integer to match MapML
- * semantics (`<map-input type="zoom">` values are integers).
+ * request). `zoom` is the viewer's MapML zoom, rounded to the nearest
+ * integer to match MapML semantics (`<map-input type="zoom">` values are
+ * integers).
  */
-function buildViewSnapshot(map: MapLibreMap): ViewSnapshot {
+function buildViewSnapshot(map: MapLibreMap, zoom: number): ViewSnapshot {
   const b = map.getBounds();
   const container = map.getContainer();
   // Clamp latitudes to the Web Mercator range: globe view (and very
@@ -3094,7 +3100,7 @@ function buildViewSnapshot(map: MapLibreMap): ViewSnapshot {
   return {
     widthPx: container.clientWidth,
     heightPx: container.clientHeight,
-    zoom: Math.round(map.getZoom()),
+    zoom: Math.round(zoom),
     gcrs,
     pcrs: {
       west: pWest,
@@ -3116,11 +3122,10 @@ function buildViewSnapshot(map: MapLibreMap): ViewSnapshot {
  * as everywhere else in v1.
  */
 function buildClickSnapshot(
-  map: MapLibreMap,
   e: MapMouseEvent,
   view: ViewSnapshot
 ): ClickSnapshot {
-  const zoom = Math.round(map.getZoom());
+  const zoom = view.zoom;
   const lng = e.lngLat.lng;
   const lat = e.lngLat.lat;
   const [pcrsX, pcrsY] = osmtileGcrsToPcrs(lng, lat);

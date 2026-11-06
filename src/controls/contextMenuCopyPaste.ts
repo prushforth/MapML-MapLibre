@@ -118,7 +118,7 @@ export function copyLocationFeature(
 ): string {
   const csLower = cs.toLowerCase();
   const projection = viewer.projection;
-  const zoom = viewer.renderer.map?.getZoom() ?? 0;
+  const zoom = viewer.renderer.map ? viewer.renderer.getZoom() : 0;
   const zoomInt = Math.round(zoom);
   const lng6 = point.lng.toFixed(6);
   const lat6 = point.lat.toFixed(6);

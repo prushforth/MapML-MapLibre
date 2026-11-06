@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './hermetic-test';
 
 /**
  * End-to-end coverage for the "disable when out of view" behaviour on
@@ -153,8 +153,13 @@ test.describe('disabled-when-out-of-view', () => {
         page
           .locator('mapml-viewer')
           .evaluate(
-            (el) =>
-              (el as unknown as { renderer: { map: { getMinZoom(): number } } }).renderer.map.getMinZoom()
+            (el) => {
+              // The map's min zoom, as a MapML zoom.
+              const r = (el as unknown as {
+                renderer: { map: { getMinZoom(): number }; toMapmlZoom(z: number): number };
+              }).renderer;
+              return r.toMapmlZoom(r.map.getMinZoom());
+            }
           )
       )
       .toBe(0);

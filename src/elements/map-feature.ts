@@ -110,8 +110,7 @@ export class MapFeature extends HTMLElement {
       const n = Number(attr);
       if (Number.isFinite(n)) return n;
     }
-    const map = this.viewer?.renderer.map;
-    return map ? map.getZoom() : 0;
+    return this.viewer?.renderer.getZoom() ?? 0;
   }
 
   set zoom(value: number) {
@@ -445,8 +444,9 @@ export class MapFeature extends HTMLElement {
    * 0 for a zero-area extent.
    */
   zoomTo(): void {
-    const map = this.viewer?.renderer.map;
-    if (!map) return;
+    const renderer = this.viewer?.renderer;
+    const map = renderer?.map;
+    if (!renderer || !map) return;
     const ext = this.extent;
     if (ext === null) return;
     const west = ext.topLeft.gcrs.horizontal;
@@ -460,7 +460,7 @@ export class MapFeature extends HTMLElement {
       // useful zoom rather than fitting the point's tile-sized extent.
       map.jumpTo({
         center: [(west + east) / 2, (north + south) / 2],
-        zoom: this.zoom
+        zoom: renderer.toNativeZoom(this.zoom)
       });
       return;
     }
@@ -469,10 +469,10 @@ export class MapFeature extends HTMLElement {
         [west, south],
         [east, north]
       ],
-      { animate: false, padding: 0, maxZoom: this.max }
+      { animate: false, padding: 0, maxZoom: renderer.toNativeZoom(this.max) }
     );
-    if (map.getZoom() < this.min) {
-      map.setZoom(this.min);
+    if (renderer.getZoom() < this.min) {
+      map.setZoom(renderer.toNativeZoom(this.min));
     }
   }
 

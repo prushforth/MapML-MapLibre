@@ -1,4 +1,4 @@
-import { test, expect, chromium, devices } from '@playwright/test';
+import { test, expect, chromium, devices, stubOsmTiles } from './hermetic-test';
 
 const pixel5 = devices['Pixel 5'];
 
@@ -16,6 +16,7 @@ test.describe('touch device — layer control', () => {
     const context = await chromium.launchPersistentContext('', {
       hasTouch: true
     });
+    await stubOsmTiles(context);
     const page = await context.newPage({ ...pixel5 });
 
     try {

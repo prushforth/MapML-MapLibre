@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './hermetic-test';
 
 /**
  * Tests for the initial `opacity` attribute on `<map-layer>` and
