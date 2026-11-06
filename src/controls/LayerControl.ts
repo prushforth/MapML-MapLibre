@@ -28,7 +28,7 @@ export class LayerControl implements IControl {
   #list: HTMLDivElement | undefined;
   #map: MapLibreMap | undefined;
   #layersChangedListener: ((event: Event) => void) | undefined;
-  #movestartListener: (() => void) | undefined;
+  #collapseListener: (() => void) | undefined;
   #outsideTouchListener: ((e: TouchEvent) => void) | undefined;
 
   constructor(viewer: MapmlViewer) {
@@ -146,8 +146,12 @@ export class LayerControl implements IControl {
     });
 
     // Auto-collapse on movestart, matching MapML.js.
-    this.#movestartListener = collapse;
-    map.on('movestart', this.#movestartListener);
+    this.#collapseListener = collapse;
+    map.on('movestart', this.#collapseListener);
+    // And on a click on the map, as Leaflet's Control.Layers does (MapML.js's
+    // base class): e.g. the click that dismisses a layer/extent menu, while
+    // the menu kept the control open after the pointer left it.
+    map.on('click', this.#collapseListener);
 
     this.#layersChangedListener = () => this.#rebuildList();
     this.#viewer.addEventListener('mapml:layerschanged', this.#layersChangedListener);
@@ -161,8 +165,9 @@ export class LayerControl implements IControl {
   }
 
   onRemove(): void {
-    if (this.#movestartListener && this.#map) {
-      this.#map.off('movestart', this.#movestartListener);
+    if (this.#collapseListener && this.#map) {
+      this.#map.off('movestart', this.#collapseListener);
+      this.#map.off('click', this.#collapseListener);
     }
     if (this.#outsideTouchListener && this.#map) {
       this.#map.getContainer().removeEventListener('touchstart', this.#outsideTouchListener);
