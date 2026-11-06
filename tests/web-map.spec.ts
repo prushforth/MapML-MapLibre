@@ -109,7 +109,8 @@ test.describe('<map is="web-map">', () => {
 
   test('installs controls in the render root', async ({ page }) => {
     await expect(page.locator(`${SIZED} .mapml-layer-control`)).toHaveCount(1);
-    await expect(page.locator(`${DEFAULT} .mapml-layer-control`)).toHaveCount(0);
+    // Controls are created either way; without `controls` they are hidden.
+    await expect(page.locator(`${DEFAULT} .mapml-layer-control`)).toBeHidden();
   });
 
   test('mirrors <map-caption> into aria-label', async ({ page }) => {

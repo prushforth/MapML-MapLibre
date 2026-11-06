@@ -38,7 +38,7 @@ async function dragPanEnabled(page: Page): Promise<boolean> {
 }
 
 test.describe('controlslist="static" control', () => {
-  test('is not installed without the token', async ({ page }) => {
+  test('is hidden without the token', async ({ page }) => {
     await page.goto('/demo/static-control.html', { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.evaluate(() => {
@@ -46,9 +46,9 @@ test.describe('controlslist="static" control', () => {
         .querySelector('mapml-viewer')!
         .setAttribute('controlslist', 'view');
     });
-    await expect(page.locator('mapml-viewer .mapml-static-button')).toHaveCount(0);
-    // The view control *is* present, proving reinstall happened.
-    await expect(page.locator('mapml-viewer .mapml-view-button')).toHaveCount(1);
+    await expect(page.locator('mapml-viewer .mapml-static-button')).toBeHidden();
+    // The view control *is* shown, proving the new token list was applied.
+    await expect(page.locator('mapml-viewer .mapml-view-button')).toBeVisible();
   });
 
   test('clicking the button toggles the static attribute and interaction', async ({

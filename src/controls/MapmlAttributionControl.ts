@@ -73,6 +73,7 @@ export class MapmlAttributionControl extends maplibregl.AttributionControl {
     // super.onAdd() builds `_innerContainer` and calls
     // `_updateAttributions`, which already renders the opener button.
     const container = super.onAdd(map);
+    container.dataset.testid = 'attribution-control';
     this.#installShortcutsDialog(map);
     this._innerContainer.addEventListener('click', this.#onInnerClick);
     return container;

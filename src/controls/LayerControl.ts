@@ -28,7 +28,7 @@ export class LayerControl implements IControl {
   #list: HTMLDivElement | undefined;
   #map: MapLibreMap | undefined;
   #layersChangedListener: ((event: Event) => void) | undefined;
-  #movestartListener: (() => void) | undefined;
+  #collapseListener: (() => void) | undefined;
   #outsideTouchListener: ((e: TouchEvent) => void) | undefined;
 
   constructor(viewer: MapmlViewer) {
@@ -39,9 +39,42 @@ export class LayerControl implements IControl {
     return 'top-right';
   }
 
+  /**
+
+   * The control's element while it is on a map. The viewer shows and hides
+
+   * it (MapML.js `_setControlsVisibility`); see `MapmlViewer#controlElement`.
+
+   */
+
+  /**
+
+   * True while there is no layer to list (`<map-layer hidden>` is not listed).
+
+   * An empty layer control stays hidden even when `controls` is on, as in
+
+   * MapML.js `_showControls`.
+
+   */
+
+  isEmpty(): boolean {
+
+    return !this.#viewer.layers.some((l) => !l.hasAttribute('hidden'));
+
+  }
+
+
+  get container(): HTMLElement | undefined {
+
+    return this.#container;
+
+  }
+
+
   onAdd(map: MapLibreMap): HTMLDivElement {
     this.#map = map;
     const container = document.createElement('div');
+    container.dataset.testid = 'layer-control';
     container.className =
       'maplibregl-ctrl maplibregl-ctrl-group mapml-layer-control leaflet-control-layers';
     container.setAttribute('aria-haspopup', 'true');
@@ -113,8 +146,12 @@ export class LayerControl implements IControl {
     });
 
     // Auto-collapse on movestart, matching MapML.js.
-    this.#movestartListener = collapse;
-    map.on('movestart', this.#movestartListener);
+    this.#collapseListener = collapse;
+    map.on('movestart', this.#collapseListener);
+    // And on a click on the map, as Leaflet's Control.Layers does (MapML.js's
+    // base class): e.g. the click that dismisses a layer/extent menu, while
+    // the menu kept the control open after the pointer left it.
+    map.on('click', this.#collapseListener);
 
     this.#layersChangedListener = () => this.#rebuildList();
     this.#viewer.addEventListener('mapml:layerschanged', this.#layersChangedListener);
@@ -128,8 +165,9 @@ export class LayerControl implements IControl {
   }
 
   onRemove(): void {
-    if (this.#movestartListener && this.#map) {
-      this.#map.off('movestart', this.#movestartListener);
+    if (this.#collapseListener && this.#map) {
+      this.#map.off('movestart', this.#collapseListener);
+      this.#map.off('click', this.#collapseListener);
     }
     if (this.#outsideTouchListener && this.#map) {
       this.#map.getContainer().removeEventListener('touchstart', this.#outsideTouchListener);
@@ -173,7 +211,7 @@ export class LayerControl implements IControl {
     // only). Extents apply the same rule via their own
     // `getLayerControlHTML` in `map-layer.ts`.
     const visibleLayers = layers.filter((l) => !l.hasAttribute('hidden'));
-    if (visibleLayers.length === 0) {
+    if (this.isEmpty()) {
       container.setAttribute('hidden', '');
       return;
     }

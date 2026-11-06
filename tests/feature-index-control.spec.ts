@@ -36,17 +36,15 @@ function boxHidden(page: Page): Promise<boolean | null> {
 }
 
 test.describe('controlslist="featureindex" control', () => {
-  test('is not installed without the token', async ({ page }) => {
+  test('is hidden without the token', async ({ page }) => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
     await page.evaluate(() => {
       document.querySelector('mapml-viewer')!.setAttribute('controlslist', 'view');
     });
-    await expect(
-      page.locator('mapml-viewer .mapml-feature-index-button')
-    ).toHaveCount(0);
-    // The view control *is* present, proving reinstall happened.
-    await expect(page.locator('mapml-viewer .mapml-view-button')).toHaveCount(1);
+    await expect(page.locator('mapml-viewer .mapml-feature-index-button')).toBeHidden();
+    // The view control *is* shown, proving the new token list was applied.
+    await expect(page.locator('mapml-viewer .mapml-view-button')).toBeVisible();
   });
 
   test('carries the localized label and toggles aria-pressed on click', async ({

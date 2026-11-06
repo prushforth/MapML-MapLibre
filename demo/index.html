@@ -12,7 +12,11 @@
       }
       mapml-viewer {
         display: block;
+        width: 100%;
         height: 100vh;
+        /* keep the default 2px border inside the window, so the page
+           itself never scrolls (tests/scroll.spec.ts) */
+        box-sizing: border-box;
       }
     </style>
     <script type="module" src="../src/index.ts"></script>

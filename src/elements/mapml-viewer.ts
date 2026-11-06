@@ -140,6 +140,51 @@ const MAPS4HTML_ATTRIBUTION_HTML =
  * (the `class` keyword sits at column 0) so wrapping it in the factory
  * didn't re-indent ~2700 lines.
  */
+/**
+ * The controls `controls` and `controlslist` show and hide (MapML.js
+ * `_hideControls` / `_showControls`); keys of {@link ControlsBag}. The
+ * attribution is not among them: it is always shown.
+ */
+const TOGGLED_CONTROLS = [
+  'search',
+  'fullscreen',
+  'layerControl',
+  'reload',
+  'nav',
+  'geolocate',
+  'scale',
+  'staticControl',
+  'compass',
+  'viewControl',
+  'featureIndexControl'
+] as const;
+type ToggledControl = (typeof TOGGLED_CONTROLS)[number];
+
+/** Controls that are hidden unless a `controlslist` token asks for them. */
+const OPT_IN_CONTROLS: ReadonlySet<ToggledControl> = new Set([
+  'search',
+  'geolocate',
+  'staticControl',
+  'compass',
+  'viewControl',
+  'featureIndexControl'
+]);
+
+/** For each `controlslist` token: the control it affects, and whether it hides it. */
+const CONTROLSLIST_TOKEN_CONTROLS: Readonly<Record<string, [ToggledControl, boolean]>> = {
+  nofullscreen: ['fullscreen', true],
+  nolayer: ['layerControl', true],
+  noreload: ['reload', true],
+  nozoom: ['nav', true],
+  noscale: ['scale', true],
+  geolocation: ['geolocate', false],
+  search: ['search', false],
+  static: ['staticControl', false],
+  compass: ['compass', false],
+  view: ['viewControl', false],
+  featureindex: ['featureIndexControl', false]
+};
+
 type ViewerBase = new (...args: any[]) => HTMLElement;
 
 export const MapmlViewerMixin = <T extends ViewerBase>(Base: T) =>
@@ -173,8 +218,16 @@ class extends Base {
   #renderRoot: ShadowRoot | null = null;
   #container: HTMLDivElement | null = null;
   #connected = false;
+  /**
+   * Set once {@link #initialView} has applied the layers' zoom range; from
+   * then on {@link registerLayer} / {@link unregisterLayer} re-apply it
+   * (MapML.js only binds its `layeradd`/`layerremove` handler at that point).
+   */
+  #zoomRangeFromLayers = false;
   #layers: MapLayer[] = [];
   #controls: ControlsBag = {};
+  /** Set once {@link #createControls} has run for the current map. */
+  #controlsCreated = false;
   /**
    * The attribution control. Not part of {@link ControlsBag} because it's
    * installed once on {@link connectedCallback} and only removed on
@@ -409,7 +462,16 @@ class extends Base {
    * The `:host` rule serves both viewers: it gives the shadow host a
    * block box, which is what establishes the containing block for the
    * absolutely positioned `.container`. (`<map is="web-map">`'s host is
-   * an inner div stretched to fill the `<map>`.)
+   * an inner div stretched to fill the `<map>`, which gets its default
+   * size from `WEB_MAP_DEFAULT_CSS` in `web-map.ts`.)
+   *
+   * `:host(mapml-viewer)` is MapML.js's default object size for the
+   * autonomous element (`src/mapml-viewer.js` `mapDefaultCSS`): 300x150,
+   * like `<canvas>`/`<iframe>`. Without it a viewer with no `width`/
+   * `height` and no sized ancestor is 0px tall and shows nothing.
+   * `contain: layout size` makes that default mandatory: it decouples the
+   * element's size from its contents. The `width`/`height` attributes
+   * (inline style) and author CSS on the element both override it.
    */
   _initShadowRoot(): void {
     if (this.#renderRoot !== null) return;
@@ -419,6 +481,18 @@ class extends Base {
     const style = document.createElement('style');
     style.textContent = `${maplibreCss}
 :host { display: block; position: relative; width: 100%; height: 100%; }
+:host(mapml-viewer) {
+  all: initial;
+  contain: layout size;
+  display: inline-block;
+  position: relative;
+  width: 300px;
+  height: 150px;
+  border-width: 2px;
+  border-style: inset;
+}
+:host(mapml-viewer[frameborder="0"]) { border-width: 0; }
+:host(mapml-viewer[hidden]) { display: none !important; }
 .container { position: absolute; inset: 0; }
 ${layerControlCss}
 ${reloadButtonCss}
@@ -598,17 +672,18 @@ ${debugOverlayCss}`;
       this.#installAnnounceMovement();
     }
 
-    if (this.hasAttribute('controls')) {
-      void this.#installControls();
-    }
+    // Create every control now, whatever `controls` says; that attribute
+    // only shows or hides them (MapML.js `_createControls` +
+    // `_toggleControls` in `connectedCallback`).
+    void this.#createControls();
 
     // Honour the initial `static` attribute state now that the map is
     // created. Ports the trailing `this._toggleStatic()` in MapML.js's
     // `connectedCallback`. Handler disable/enable is synchronous; the
-    // zoom-button toggle also runs after `#installControls` awaits
+    // zoom-button toggle also runs after `#createControls` awaits
     // whenReady, so re-run once controls settle.
     this.#toggleStatic();
-    if (this.hasAttribute('static') && this.hasAttribute('controls')) {
+    if (this.hasAttribute('static')) {
       void this.#renderer.whenReady().then(() => this.#toggleStatic());
     }
 
@@ -646,6 +721,7 @@ ${debugOverlayCss}`;
     this.#historyIndex = -1;
     this.#traversalCall = 0;
     this.#view = 'map';
+    this.#zoomRangeFromLayers = false;
     this.#connected = false;
   }
 
@@ -671,23 +747,18 @@ ${debugOverlayCss}`;
       return;
     }
     if (name === 'controls') {
-      if (newValue !== null) {
-        void this.#installControls();
-      } else {
-        this.#uninstallControls();
+      // As MapML.js: show or hide, never create or remove.
+      if (oldValue !== null && newValue === null) {
+        this.#hideControls();
+      } else if (oldValue === null && newValue !== null) {
+        this.#showControls();
       }
     } else if (name === 'controlslist') {
       // Guard against re-entrance: our own setter reflects back here.
       if (this.#controlsList && !this.#controlsList.valueSet) {
         this.#controlsList.value = newValue;
       }
-      // Re-install controls so the new token set takes effect. Cheap:
-      // MapLibre's addControl/removeControl are idempotent per instance,
-      // and #installControls guards on `!this.#controls.<key>`.
-      if (this.hasAttribute('controls')) {
-        this.#uninstallControls();
-        void this.#installControls();
-      }
+      this.#toggleControls();
     } else if (name === 'projection') {
       if (newValue !== null) this.#warnIfBadProjection(newValue);
       // Live projection switching is not supported in v1; the warning is
@@ -750,15 +821,15 @@ ${debugOverlayCss}`;
 
   /**
    * Boolean reflection of the `controls` attribute. Assigning a truthy
-   * value adds the attribute (which triggers `#installControls` via
+   * value adds the attribute (which shows the controls via
    * {@link attributeChangedCallback}); assigning a falsy value removes
-   * it (triggering `#uninstallControls`). Mirrors MapML.js's
+   * it (hiding them). Mirrors MapML.js's
    * `get controls() / set controls(value)` in `src/mapml-viewer.js`.
    *
    * This is the property surface the context menu's "Toggle Controls"
    * item and the `T` keyboard shortcut flip — all UI state changes
    * flow through the attribute observer, so there is exactly one code
-   * path controlling install/uninstall.
+   * path controlling visibility.
    */
   get controls(): boolean {
     return this.hasAttribute('controls');
@@ -886,6 +957,45 @@ ${debugOverlayCss}`;
   /** Resolves once the underlying MapLibre map has finished loading. */
   whenReady(): Promise<void> {
     return this.#renderer.whenReady();
+  }
+
+  /**
+   * Resolves once every `<map-layer>` has settled (fulfilled or
+   * rejected). Ports MapML.js's `whenLayersReady()`.
+   */
+  whenLayersReady(): Promise<PromiseSettledResult<void>[]> {
+    return Promise.allSettled(this.layers.map((layer) => layer.whenReady()));
+  }
+
+  /**
+   * Limit the map's zoom range to its layers' combined range
+   * (`extent.zoom`). Ports the body of MapML.js's `setMapMinAndMaxZoom`
+   * (`src/mapml-viewer.js`), which runs once the layers are ready and
+   * again on every `<map-layer>` add/remove. MapLibre's `setMaxZoom` /
+   * `setMinZoom` move the camera into the new range, as Leaflet's do,
+   * but refuse a max below the current min (or a min above the current
+   * max), so the order depends on which way the range moves; MapML.js
+   * always sets max first.
+   */
+  #setMapMinAndMaxZoom(): void {
+    const map = this.#renderer.map;
+    const zoom = this.extent?.zoom;
+    if (!map || !zoom) return;
+    if (zoom.maxZoom < map.getMinZoom()) {
+      map.setMinZoom(zoom.minZoom);
+      map.setMaxZoom(zoom.maxZoom);
+    } else {
+      map.setMaxZoom(zoom.maxZoom);
+      map.setMinZoom(zoom.minZoom);
+    }
+  }
+
+  /** {@link #setMapMinAndMaxZoom} once the layers are ready. */
+  #updateZoomRangeFromLayers(): void {
+    if (!this.#zoomRangeFromLayers) return;
+    void this.whenLayersReady().then(() => {
+      if (this.#connected) this.#setMapMinAndMaxZoom();
+    });
   }
 
   /**
@@ -1121,9 +1231,9 @@ ${debugOverlayCss}`;
    *   - `enableHighAccuracy` / `timeout` / `maximumAge` — forwarded to
    *     `getCurrentPosition`.
    *
-   * Unlike MapML.js we don't stop an in-progress geolocate-control watch
-   * first: the one-shot fix recentres on the same coordinates the watch
-   * would, so there's nothing to fight.
+   * As MapML.js does, an active geolocate control is stopped first, so
+   * the button goes back to "tracking off" and its watch stops following
+   * the user.
    */
   locate(options?: {
     setView?: boolean;
@@ -1133,6 +1243,7 @@ ${debugOverlayCss}`;
     timeout?: number;
     maximumAge?: number;
   }): void {
+    this.#controls.geolocate?.stop();
     const geo = navigator.geolocation;
     if (!geo) {
       this.dispatchEvent(
@@ -1395,6 +1506,7 @@ ${debugOverlayCss}`;
       return 0;
     });
     this.notifyLayersChanged();
+    this.#updateZoomRangeFromLayers();
   }
 
   unregisterLayer(layer: MapLayer): void {
@@ -1402,6 +1514,7 @@ ${debugOverlayCss}`;
     if (i >= 0) {
       this.#layers.splice(i, 1);
       this.notifyLayersChanged();
+      this.#updateZoomRangeFromLayers();
     }
   }
 
@@ -2119,6 +2232,7 @@ ${debugOverlayCss}`;
     this.#history = [this.#captureCurrentView()];
     this.#historyIndex = 0;
     map.on('moveend', this.#onMoveEnd);
+    map.on('zoomend', this.#onZoomEnd);
     // Re-tally per-view disabled state whenever the map view changes.
     // Extents flip disabled/enabled as their bounds move in/out of the
     // viewport (and as the current zoom leaves each link's zoom
@@ -2129,6 +2243,14 @@ ${debugOverlayCss}`;
     // out-of-view layers as disabled.
     this.#revalidateDisabled();
     this.#dispatchHistoryChanged();
+    // As MapML.js: once the layers are ready, limit the zoom range to
+    // theirs, and from then on re-apply it whenever a layer is added
+    // or removed.
+    void this.whenLayersReady().then(() => {
+      if (!this.#connected) return;
+      this.#setMapMinAndMaxZoom();
+      this.#zoomRangeFromLayers = true;
+    });
   }
 
   /**
@@ -2214,6 +2336,17 @@ ${debugOverlayCss}`;
     }
   }
 
+  // The documented `zoomend` viewer event, as MapML.js re-dispatches
+  // Leaflet's. MapLibre fires `zoomend` before `moveend`, so reflect the
+  // view first (MapML.js calls `_updateMapCenter()` here too): listeners
+  // read `zoom` / `matchMedia('(map-zoom: …)')`, which use the attribute.
+  #onZoomEnd = (): void => {
+    this.#updateViewAttrs();
+    this.dispatchEvent(
+      new CustomEvent('zoomend', { detail: { target: this } })
+    );
+  };
+
   #onMoveEnd = (): void => {
     // Reflect the new centre / zoom back to `lat` / `lon` / `zoom`
     // attributes on every moveend — even on traversal (back /
@@ -2233,6 +2366,18 @@ ${debugOverlayCss}`;
     );
     if (this.#traversalCall > 0) {
       this.#traversalCall--;
+      // MapML.js dispatches `map-moveend` (which AnnounceMovement
+      // listens for) after `_addToHistory()` has decremented its
+      // traversal count, so the last moveend of a back / forward /
+      // reload is still announced: after a bounce back into bounds
+      // the live region reads "zoom level N" again, not the bound
+      // message. Never bounce a traversal, though. Deferred because
+      // jumpTo's moveend is synchronous: a bounce writes its bound
+      // message after back() returns, and this must follow it (in
+      // MapML.js the bounce animates, so it does).
+      if (this.#traversalCall === 0 && this.#announceMovementOutput) {
+        setTimeout(() => this.#announceMovement(true), 0);
+      }
       return;
     }
     const entry = this.#captureCurrentView();
@@ -2313,7 +2458,7 @@ ${debugOverlayCss}`;
 
   /**
    * Installs the attribution control. Called once from {@link connectedCallback};
-   * lives outside {@link #installControls} so the `controls` attribute and
+   * lives outside {@link #createControls} so the `controls` attribute and
    * `controlslist` tokens can never hide it. Authors who forget
    * `<map-link rel="license">` still get haunted by the Maps for HTML
    * Community Group attribution in the compact popover.
@@ -2367,125 +2512,177 @@ ${debugOverlayCss}`;
     map.on('idle', collapse);
   }
 
-  async #installControls(): Promise<void> {
+  /**
+   * Create the map's controls, once per map. Ported from MapML.js
+   * `_createControls` (`src/mapml-viewer.js`): every control is created
+   * whatever the `controls` / `controlslist` attributes say, and those only
+   * ever show or hide controls afterwards (see {@link #toggleControls}).
+   * The one thing that decides whether a control exists is room: zoom,
+   * reload and fullscreen are created only while they fit the map's height,
+   * using MapML.js's per-control heights, so a default 300x150 map gets
+   * zoom and reload but no fullscreen.
+   *
+   * Order matters: MapLibre stacks each position vertically in add order.
+   */
+  async #createControls(): Promise<void> {
     await this.#renderer.whenReady();
-    if (!this.#connected || !this.hasAttribute('controls')) return;
+    const map = this.#renderer.map;
+    if (!this.#connected || !map || this.#controlsCreated) return;
+    this.#controlsCreated = true;
 
-    // Order matters: MapLibre stacks each position vertically in install order.
-    // `controlslist` tokens gate each install decision. Subtractive tokens
-    // (`nozoom`, `noreload`, `nofullscreen`, `nolayer`, `noscale`) skip a
-    // default-on control; additive tokens (`geolocation`, `search`) opt
-    // *in* to a default-off control. See CONTROLSLIST_TOKENS.
-    const list = this.#controlsList;
-    const has = (token: string): boolean => !!list && list.contains(token);
+    const mapSize = map.getContainer().clientHeight;
+    let totalSize = 0;
+    const fits = (height: number): boolean => {
+      if (totalSize + height > mapSize) return false;
+      totalSize += height;
+      return true;
+    };
 
-    // top-left: zoom, search, reload, fullscreen (order matches
-    // MapML.js `_createControls`; MapLibre stacks each position
-    // vertically in install order).
-    if (!this.#controls.nav && !has('nozoom')) {
+    // top-right: layer control, then the opt-in toggles
+    this.#controls.layerControl = new LayerControl(this);
+    this.#renderer.addControl(this.#controls.layerControl, 'top-right');
+    // Owns the .mapml-layer-menu / .mapml-extent-menu right-click menus
+    // that target the LayerControl's fieldsets, mounted in the shadow root
+    // so its positioning is unconstrained by MapLibre's control wells.
+    this.#controls.layerContextMenu = new LayerContextMenu(
+      this,
+      this.renderRoot!,
+      this.locale
+    );
+    this.#controls.compass = new CompassControl(this);
+    this.#renderer.addControl(this.#controls.compass, 'top-right');
+    this.#controls.viewControl = new ViewControl(this);
+    this.#renderer.addControl(this.#controls.viewControl, 'top-right');
+    this.#controls.staticControl = new StaticControl(this);
+    this.#renderer.addControl(this.#controls.staticControl, 'top-right');
+    this.#controls.featureIndexControl = new FeatureIndexControl(this);
+    this.#renderer.addControl(this.#controls.featureIndexControl, 'top-right');
+
+    // bottom-left: scale
+    this.#controls.scale = new MapmlScaleControl({ unit: 'metric' });
+    this.#renderer.addControl(this.#controls.scale, 'bottom-left');
+
+    // top-left: zoom, search, reload, fullscreen. Search is opt-in (hidden
+    // by default) so, as in MapML.js, it is not charged against the budget.
+    if (fits(93)) {
       this.#controls.nav = new maplibregl.NavigationControl({ showCompass: false });
       this.#renderer.addControl(this.#controls.nav, 'top-left');
+      this.#controls.nav._container.dataset.testid = 'zoom-control';
+      this.#controls.nav._zoomInButton.dataset.testid = 'zoom-in-button';
+      this.#controls.nav._zoomOutButton.dataset.testid = 'zoom-out-button';
     }
-    if (!this.#controls.search && has('search')) {
-      // Matches MapML.js's `_createControls`: search is the 2nd
-      // top-left slot, immediately after zoom and before reload.
-      // The button is always accepted; the search UI gracefully
-      // no-ops when no checked `<map-layer>` advertises a
-      // `<map-link rel="search">`.
-      const search = new MapmlSearchControl(this);
-      this.#controls.search = search;
-      this.#renderer.addControl(search, 'top-left');
-    }
-    if (!this.#controls.reload && !has('noreload')) {
+    // The search UI no-ops when no checked <map-layer> advertises a
+    // <map-link rel="search">.
+    this.#controls.search = new MapmlSearchControl(this);
+    this.#renderer.addControl(this.#controls.search, 'top-left');
+    if (fits(49)) {
       this.#controls.reload = new ReloadButton(this);
       this.#renderer.addControl(this.#controls.reload, 'top-left');
     }
-    if (!this.#controls.fullscreen && !has('nofullscreen')) {
+    if (fits(49)) {
       // Fullscreen the viewer host (not just the map container) so the
       // shadow-DOM context menu, which is a sibling of the map container,
       // remains rendered in fullscreen mode.
       this.#controls.fullscreen = new maplibregl.FullscreenControl({ container: this });
       this.#renderer.addControl(this.#controls.fullscreen, 'top-left');
+      this.#controls.fullscreen._controlContainer.dataset.testid = 'fullscreen-control';
     }
 
-    // top-right: layer control (and its right-click menu piggybacks on the
-    // same `nolayer` gate — no menu if there's no control to target)
-    if (!this.#controls.layerControl && !has('nolayer')) {
-      this.#controls.layerControl = new LayerControl(this);
-      this.#renderer.addControl(this.#controls.layerControl, 'top-right');
-    }
-    if (!this.#controls.layerContextMenu && !has('nolayer')) {
-      // Owns the .mapml-layer-menu / .mapml-extent-menu right-click menus
-      // that target the LayerControl's fieldsets. Independent of the main
-      // map-canvas ContextMenu, but mounted in the same shadow root so its
-      // positioning is unconstrained by MapLibre's control wells.
-      this.#controls.layerContextMenu = new LayerContextMenu(
-        this,
-        this.renderRoot!,
-        this.locale
-      );
-    }
-    // top-right (below the layer control, above the view toggle): compass.
-    // Opt-in via `controlslist="compass"` (default-off). Installed after the
-    // LayerControl so MapLibre stacks it beneath.
-    if (!this.#controls.compass && has('compass')) {
-      this.#controls.compass = new CompassControl(this);
-      this.#renderer.addControl(this.#controls.compass, 'top-right');
-    }
-    // top-right (below the compass): view toggle. Opt-in via
-    // `controlslist="view"` (default-off, like search / geolocation).
-    // Installed after the compass so MapLibre stacks it beneath.
-    if (!this.#controls.viewControl && has('view')) {
-      this.#controls.viewControl = new ViewControl(this);
-      this.#renderer.addControl(this.#controls.viewControl, 'top-right');
-    }
-    // top-right (below the view toggle): static toggle. Opt-in via
-    // `controlslist="static"` (default-off). Installed after the
-    // ViewControl so MapLibre stacks it beneath.
-    if (!this.#controls.staticControl && has('static')) {
-      this.#controls.staticControl = new StaticControl(this);
-      this.#renderer.addControl(this.#controls.staticControl, 'top-right');
-    }
-    // top-right (below the static toggle): feature-index overlay toggle.
-    // Opt-in via `controlslist="featureindex"` (default-off). Installed
-    // after the StaticControl so MapLibre stacks it beneath.
-    if (!this.#controls.featureIndexControl && has('featureindex')) {
-      this.#controls.featureIndexControl = new FeatureIndexControl(this);
-      this.#renderer.addControl(this.#controls.featureIndexControl, 'top-right');
-    }
+    // bottom-right: geolocate stacks above the attribution, which is
+    // installed elsewhere (see #installAttribution).
+    this.#controls.geolocate = new MapmlGeolocateControl(
+      {
+        positionOptions: { enableHighAccuracy: false },
+        trackUserLocation: true
+      },
+      this.locale
+    );
+    this.#renderer.addControl(this.#controls.geolocate, 'bottom-right');
 
-    // bottom-left: scale
-    if (!this.#controls.scale && !has('noscale')) {
-      this.#controls.scale = new MapmlScaleControl({ unit: 'metric' });
-      this.#renderer.addControl(this.#controls.scale, 'bottom-left');
-    }
+    this.#toggleControls();
+  }
 
-    // bottom-right: attribution is sacred and installed elsewhere (see
-    // #installAttribution / connectedCallback). Geolocate stacks above it
-    // when opted in via `controlslist="geolocation"`.
-    if (!this.#controls.geolocate && has('geolocation')) {
-      // Use a local so subsequent reads narrow cleanly (property
-      // assignment on `#controls.geolocate` doesn't propagate the
-      // non-undefined refinement across the `addControl` call).
-      const geolocate = new MapmlGeolocateControl(
-        {
-          positionOptions: { enableHighAccuracy: false },
-          trackUserLocation: true
-        },
-        this.locale
-      );
-      this.#controls.geolocate = geolocate;
-      this.#renderer.addControl(geolocate, 'bottom-right');
+  /**
+   * Show or hide the controls for the `controls` attribute, and update the
+   * context menu's Toggle Controls item. Ported from MapML.js
+   * `_toggleControls`, which runs after the controls are created and on
+   * every `controlslist` change (a `controls` change calls
+   * {@link #showControls} / {@link #hideControls} directly, so, as in
+   * MapML.js, it leaves the menu item as it was).
+   */
+  #toggleControls(): void {
+    if (!this.#controlsCreated) return;
+    if (!this.controls) {
+      this.#hideControls();
+      this.#contextMenu?.toggleContextMenuItem('toggle-controls', 'disabled');
+    } else {
+      this.#showControls();
+      this.#contextMenu?.toggleContextMenuItem('toggle-controls', 'enabled');
+    }
+  }
+
+  /** Hide every control. Ported from MapML.js `_hideControls`. */
+  #hideControls(): void {
+    for (const key of TOGGLED_CONTROLS) this.#setControlsVisibility(key, true);
+  }
+
+  /**
+   * Show the default controls, then apply the `controlslist` tokens: `no*`
+   * tokens hide a default control, the others show an opt-in one. An empty
+   * layer control stays hidden. Ported from MapML.js `_showControls`.
+   */
+  #showControls(): void {
+    for (const key of TOGGLED_CONTROLS) {
+      this.#setControlsVisibility(key, OPT_IN_CONTROLS.has(key));
+    }
+    this.#controlsList?.forEach((token) => {
+      const control = CONTROLSLIST_TOKEN_CONTROLS[token.toLowerCase()];
+      if (control) this.#setControlsVisibility(control[0], control[1]);
+    });
+    const layerControl = this.#controls.layerControl;
+    if (layerControl?.isEmpty()) {
+      layerControl.container?.setAttribute('hidden', '');
+    }
+  }
+
+  /**
+   * Hide or show one control by setting or removing `hidden` on its element
+   * and on each of that element's children, as MapML.js
+   * `_setControlsVisibility` does. A control that wasn't created (no room
+   * for it) is ignored.
+   */
+  #setControlsVisibility(key: ToggledControl, hide: boolean): void {
+    const container = this.#controlElement(key);
+    if (!container) return;
+    for (const el of [container, ...container.children]) {
+      if (hide) el.setAttribute('hidden', '');
+      else el.removeAttribute('hidden');
+    }
+  }
+
+  /** The element MapLibre added to the map for a control, if any. */
+  #controlElement(key: ToggledControl): HTMLElement | undefined {
+    const c = this.#controls;
+    switch (key) {
+      case 'nav':
+        return c.nav?._container;
+      case 'fullscreen':
+        return c.fullscreen?._controlContainer;
+      case 'scale':
+        return c.scale?._container;
+      case 'geolocate':
+        return c.geolocate?._container;
+      default:
+        return c[key]?.container;
     }
   }
 
   /**
    * Installs the map-level context menu. Sacred lifecycle: called once
    * from {@link connectedCallback}, torn down only on disconnect. Lives
-   * outside {@link #installControls} because the menu itself is how the
+   * outside {@link #createControls} because the menu itself is how the
    * user (via right-click, `Shift+F10`, or the ContextMenu key) or
-   * shortcut (`T`) flips the `controls` attribute back on — destroying
-   * it with `controls=false` would strand them.
+   * shortcut (`T`) flips the `controls` attribute.
    *
    * Matches MapML.js, where the map's context menu is enabled at map
    * construction (`contextMenu: true`) and individual items are
@@ -2810,7 +3007,13 @@ ${debugOverlayCss}`;
     this.#lastWrittenAriaLabel = text;
   }
 
+  /**
+   * Remove every control when the viewer disconnects (MapML.js
+   * `_deleteControls`), so a re-attached viewer creates them afresh for
+   * its new map.
+   */
   #uninstallControls(): void {
+    this.#controlsCreated = false;
     for (const key of Object.keys(this.#controls) as (keyof ControlsBag)[]) {
       const ctrl = this.#controls[key];
       if (!ctrl) continue;

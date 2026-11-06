@@ -129,10 +129,10 @@ test.describe('view attributes + toggle control', () => {
     await expect(btn).toHaveAttribute('aria-label', /Perspective \(Map\)/);
   });
 
-  test('the toggle is absent without the "view" token', async ({ page }) => {
+  test('the toggle is hidden without the "view" token', async ({ page }) => {
     await page.goto(NO_TOGGLE_FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await expect(page.locator('mapml-viewer .mapml-view-button')).toHaveCount(0);
+    await expect(page.locator('mapml-viewer .mapml-view-button')).toBeHidden();
   });
 
   test('clicking the toggle cycles perspective -> map -> globe -> perspective', async ({ page }) => {

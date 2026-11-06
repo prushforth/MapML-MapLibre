@@ -78,14 +78,14 @@ test.describe('MapmlSearchControl — Phase 2 (default handler)', () => {
     await expect(viewer.locator('.mapml-search-button')).toHaveCount(1);
   });
 
-  test('the button is absent when the token is not present', async ({ page }) => {
+  test('the button is hidden when the token is not present', async ({ page }) => {
     await gotoFixture(page);
     await page.evaluate(() => {
       const v = document.querySelector('mapml-viewer') as HTMLElement;
       v.setAttribute('controlslist', '');
     });
     const viewer = page.locator('mapml-viewer');
-    await expect(viewer.locator('.mapml-search-button')).toHaveCount(0);
+    await expect(viewer.locator('.mapml-search-button')).toBeHidden();
   });
 
   test('button title + aria-label + input placeholder come from the locale', async ({ page }) => {

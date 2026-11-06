@@ -49,6 +49,7 @@ export class MapmlGeolocateControl extends maplibregl.GeolocateControl {
   override onAdd(map: maplibregl.Map): HTMLElement {
     this.#map = map;
     const container = super.onAdd(map);
+    container.dataset.testid = 'locate-control';
     this.#container = container;
 
     // MapLibre's _finishSetupUI runs asynchronously (permission
@@ -91,6 +92,22 @@ export class MapmlGeolocateControl extends maplibregl.GeolocateControl {
     this.#map = undefined;
     this.#container = undefined;
     this.#lastFix = undefined;
+  }
+
+  /**
+   * Turn location tracking off, whatever state it is in. Ports MapML.js's
+   * `GeolocationButton.stop()` (leaflet.locatecontrol's `stop`), which
+   * `<mapml-viewer>.locate()` calls first so a one-shot fix isn't fought
+   * by the tracking watch. MapLibre's `trigger()` turns tracking off from
+   * every state but BACKGROUND (panned away), where it re-locks onto the
+   * user and moves the camera instead; MapML.js's stop never moves the
+   * camera, so BACKGROUND is first relabelled ACTIVE_LOCK, from which
+   * `trigger()` turns tracking off.
+   */
+  stop(): void {
+    if (!this._setup || this._watchState === 'OFF') return;
+    if (this._watchState === 'BACKGROUND') this._watchState = 'ACTIVE_LOCK';
+    this.trigger();
   }
 
   #onGeolocate = (e: unknown): void => {
