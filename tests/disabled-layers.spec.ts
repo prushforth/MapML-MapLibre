@@ -8,7 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
  *
  *   1. A `<map-extent>` whose `units` don't match the viewer's
  *      `projection` reflects a `disabled` attribute (author-visible).
- *   2. A `<map-layer>` whose every non-hidden `<map-extent>` is
+ *   2. A `<map-layer>` whose every `<map-extent>` (hidden or not) is
  *      disabled reflects a `disabled` attribute; a layer with at
  *      least one enabled extent stays enabled.
  *   3. The layer control marks disabled fieldsets:
