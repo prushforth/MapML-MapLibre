@@ -33,7 +33,8 @@ const BOX_COLORS = ['#FF5733', '#8DFF33', '#3397FF', '#E433FF', '#F3FF33'];
  *      drawn from that layer's `extent.topLeft.gcrs` /
  *      `bottomRight.gcrs` corners, plus a grey union-of-all-layers
  *      "total bounds" box and a projection-centre marker at `0,0`.
- *      Rebuilt on `mapml:layerschanged`; the boxes are static in
+ *      Rebuilt on `mapml:layerschanged` and whenever a layer's
+ *      `checked` / `disabled` flips; the boxes are static in
  *      geographic space so MapLibre reprojects them on pan/zoom for
  *      free (no `moveend` rebuild needed).
  *
@@ -50,9 +51,10 @@ const BOX_COLORS = ['#FF5733', '#8DFF33', '#3397FF', '#E433FF', '#F3FF33'];
  *
  *   3. **Coordinate panel**: a `<table>` mounted inside the map
  *      container (below the controls) that echoes the pointer position
- *      in every MapML CRS — tile `i,j`, map `i,j`, gcrs `lon,lat`,
- *      tcrs `x,y`, tilematrix `col,row`, pcrs `easting,northing` —
- *      updated on `mousemove`, matching MapML.js's `DebugPanel`.
+ *      in every MapML CRS, one row each, in MapML.js's order — tile
+ *      `i,j`, tilematrix `col,row`, map `i,j`, tcrs `x,y`, pcrs
+ *      `easting,northing`, gcrs `lon,lat` — updated on `mousemove`,
+ *      matching MapML.js's `DebugPanel`.
  *
  * Reachable today only through the map context menu's "Toggle Debug
  * Mode" item (and its `D` shortcut).
@@ -68,6 +70,13 @@ export class DebugOverlay {
   #onMove: () => void;
   #onLayersChanged: () => void;
   #onViewChanged: () => void;
+  /**
+   * `mapml:layerschanged` deliberately skips `checked` toggles (see
+   * `MapLayer.attributeChangedCallback`), so watch `checked` / `disabled`
+   * directly: an unchecked or disabled layer's box must go, as MapML.js
+   * rebuilds its boxes on `overlayadd` / `overlayremove`.
+   */
+  #layerStateObserver: MutationObserver | null = null;
 
   constructor(viewer: MapmlViewer) {
     this.#viewer = viewer;
@@ -95,6 +104,12 @@ export class DebugOverlay {
     map.on('mousemove', this.#onMouseMove);
     map.on('move', this.#onMove);
     this.#viewer.addEventListener('mapml:layerschanged', this.#onLayersChanged);
+    this.#layerStateObserver = new MutationObserver(this.#onLayersChanged);
+    this.#layerStateObserver.observe(this.#viewer, {
+      attributes: true,
+      attributeFilter: ['checked', 'disabled'],
+      subtree: true
+    });
     // Switching view can change the projection (globe) without emitting a
     // `move`, so re-evaluate grid suppression on the viewer's own signal.
     this.#viewer.addEventListener('mapml:viewchanged', this.#onViewChanged);
@@ -111,6 +126,8 @@ export class DebugOverlay {
       this.#teardownBounds(map);
     }
     this.#viewer.removeEventListener('mapml:layerschanged', this.#onLayersChanged);
+    this.#layerStateObserver?.disconnect();
+    this.#layerStateObserver = null;
     this.#viewer.removeEventListener('mapml:viewchanged', this.#onViewChanged);
 
     this.#grid?.remove();
@@ -290,7 +307,7 @@ export class DebugOverlay {
 
     const tbody = document.createElement('tbody');
     tbody.className = 'mapml-debug-panel';
-    for (const key of ['tile', 'map', 'tcrs', 'tilematrix', 'pcrs', 'gcrs']) {
+    for (const key of ['tile', 'tilematrix', 'map', 'tcrs', 'pcrs', 'gcrs']) {
       const tr = document.createElement('tr');
       tr.className = 'mapml-debug-coordinates';
       tbody.appendChild(tr);

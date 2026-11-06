@@ -218,6 +218,8 @@ class extends Base {
   #renderRoot: ShadowRoot | null = null;
   #container: HTMLDivElement | null = null;
   #connected = false;
+  /** Whether the host's inline width/height came from the attribute. */
+  #sizeFromAttribute = { width: false, height: false };
   /**
    * Set once {@link #initialView} has applied the layers' zoom range; from
    * then on {@link registerLayer} / {@link unregisterLayer} re-apply it
@@ -1363,9 +1365,14 @@ ${debugOverlayCss}`;
   #applySizeAttribute(name: 'width' | 'height'): void {
     const value = this.getAttribute(name);
     if (value === null || value === '') {
-      this.style.removeProperty(name);
+      // Only undo a size this attribute applied: the author's own inline
+      // `style="width: …"` must survive, as it does in MapML.js (which
+      // never writes the host's inline style).
+      if (this.#sizeFromAttribute[name]) this.style.removeProperty(name);
+      this.#sizeFromAttribute[name] = false;
     } else {
       this.style[name] = `${Number(value)}px`;
+      this.#sizeFromAttribute[name] = true;
     }
     // Tell MapLibre the container changed size so the canvas resizes.
     this.#renderer.map?.resize();

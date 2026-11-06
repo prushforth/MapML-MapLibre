@@ -1366,11 +1366,8 @@ export class MapLayer extends HTMLElement {
     let total = 0;
     let disabled = 0;
     for (const ext of this.#extents()) {
-      // MapML.js's tally excludes `hidden` extents (they can't be
-      // seen by the user anyway). Match that: a layer whose only
-      // visible extent is enabled shouldn't be flagged disabled just
-      // because a hidden sibling has a projection mismatch.
-      if (ext.hasAttribute('hidden')) continue;
+      // Every extent counts, `hidden` ones included (hidden only keeps
+      // an extent out of the layer control), as in MapML.js's tally.
       total += 1;
       if (ext.disabled) disabled += 1;
     }
