@@ -27,8 +27,8 @@
  *    \u2192 `gcrs`) via {@link resolveFeatureCs}.
  *  - `options.transform` (default `true`) reprojects coordinates to
  *    GCRS (WGS84 `[lon, lat]`). For `gcrs` inputs this is a passthrough;
- *    for `pcrs` inputs on OSMTILE / GLOBE it's the closed-form Web
- *    Mercator PCRS\u2192GCRS transform ({@link osmtilePcrsToGcrs}).
+ *    for `pcrs` inputs it's the projection's PCRS\u2192GCRS transform
+ *    ({@link pcrsToGcrs}).
  *  - `options.transform === false` emits coordinates verbatim in the
  *    source CS. Matches MapML.js's "author knows what they're doing"
  *    escape hatch.
@@ -50,8 +50,7 @@
  * from tests, tools, or the paste pipeline.
  */
 
-import type { MapmlProjection } from './projection';
-import { osmtilePcrsToGcrs } from './crs';
+import { pcrsToGcrs, type AnyProjection } from './crs';
 import {
   parseCoordinatesText,
   parseGeometryCS,
@@ -80,7 +79,7 @@ export interface Mapml2GeojsonOptions {
    * `OSMTILE` when the layer isn't in the DOM yet. Only consulted
    * when a feature's effective `cs` is `pcrs`.
    */
-  projection?: MapmlProjection;
+  projection?: AnyProjection;
 }
 
 /** GeoJSON output shape mirrored from MapML.js. */
@@ -146,7 +145,7 @@ export function featureToGeoJson(
   featureEl: Element,
   options: Mapml2GeojsonOptions = {},
   layerCsFallback: FeatureCS | null = null,
-  projectionOverride?: MapmlProjection
+  projectionOverride?: AnyProjection
 ): Mapml2GeojsonFeature {
   const transform = options.transform !== false;
   const projection =
@@ -184,7 +183,7 @@ export function featureToGeoJson(
 function geometryFromElement(
   geometryEl: Element,
   cs: FeatureCS,
-  projection: MapmlProjection,
+  projection: AnyProjection,
   transform: boolean
 ): Mapml2GeojsonGeometry | Record<string, never> {
   const collection = geometryEl.querySelector(':scope > map-geometrycollection');
@@ -251,7 +250,7 @@ function firstShapeChild(parent: Element): Element | null {
 function shapeElementToGeometry(
   el: Element,
   cs: FeatureCS,
-  projection: MapmlProjection,
+  projection: AnyProjection,
   transform: boolean
 ): Mapml2GeojsonGeometry | null {
   const project = (x: number, y: number): [number, number] =>
@@ -351,15 +350,12 @@ function projectPoint(
   x: number,
   y: number,
   cs: FeatureCS,
-  projection: MapmlProjection,
+  projection: AnyProjection,
   transform: boolean
 ): [number, number] {
   if (!transform) return [x, y];
   if (cs === 'gcrs') return [x, y];
-  // OSMTILE / GLOBE both use Web Mercator PCRS; other projections
-  // land their own PCRS \u2192 GCRS transform here when proj4 arrives.
-  void projection;
-  return osmtilePcrsToGcrs(x, y);
+  return pcrsToGcrs(projection, x, y);
 }
 
 // ---------------------------------------------------------------------
@@ -433,11 +429,11 @@ function parentLayerCs(layer: Element): FeatureCS | null {
 }
 
 /** Best-effort viewer projection lookup — walks up to the closest `<mapml-viewer>`. */
-function viewerProjection(el: Element): MapmlProjection {
+function viewerProjection(el: Element): AnyProjection {
   const viewer = el.closest(VIEWER_SELECTOR);
   const attr = viewer?.getAttribute('projection');
   if (attr === 'OSMTILE' || attr === 'WGS84' || attr === 'CBMTILE' || attr === 'APSTILE') {
-    return attr as MapmlProjection;
+    return attr;
   }
   return 'OSMTILE';
 }
@@ -451,8 +447,8 @@ function viewerProjection(el: Element): MapmlProjection {
  * We reuse {@link parseExtentMeta}, which returns PCRS \u2014 but for
  * GCRS-authored extents (the common case) it just copies the pair
  * through. For PCRS/TCRS/TILEMATRIX metas we transform through
- * {@link osmtilePcrsToGcrs}, matching the "coords are lon/lat" shape
- * MapML.js emits. Non-OSMTILE PCRS falls back gracefully.
+ * {@link pcrsToGcrs}, matching the "coords are lon/lat" shape
+ * MapML.js emits.
  */
 function readLayerBbox(layer: Element): [number, number, number, number] | null {
   const meta = layer.querySelector(':scope > map-meta[name="extent"]');
@@ -484,15 +480,10 @@ function readLayerBbox(layer: Element): [number, number, number, number] | null 
       return [tlLon, tlLat, brLon, brLat];
     }
   }
-  // PCRS / TCRS / TILEMATRIX \u2014 project corners to GCRS. Only
-  // OSMTILE is exact today; other projections use OSMTILE math (the
-  // viewer already warned) or the raw PCRS values.
-  if (projection === 'OSMTILE') {
-    const [tlLon, tlLat] = osmtilePcrsToGcrs(minX, maxY);
-    const [brLon, brLat] = osmtilePcrsToGcrs(maxX, minY);
-    return [tlLon, tlLat, brLon, brLat];
-  }
-  return [minX, maxY, maxX, minY];
+  // PCRS / TCRS / TILEMATRIX \u2014 project corners to GCRS.
+  const [tlLon, tlLat] = pcrsToGcrs(projection, minX, maxY);
+  const [brLon, brLat] = pcrsToGcrs(projection, maxX, minY);
+  return [tlLon, tlLat, brLon, brLat];
 }
 
 function isGcrsExtentContent(content: string): boolean {

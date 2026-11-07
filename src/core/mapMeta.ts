@@ -21,11 +21,11 @@ import {
   axisPairToPcrsBounds,
   axisToCS,
   csToAxes,
+  type AnyProjection,
   type AxisPair,
   type MapmlCS,
   type PcrsBounds
 } from './crs';
-import type { MapmlProjection } from './projection';
 
 /** Names that `<map-meta name>` may take, per MapML.js. */
 export const MAP_META_NAMES = ['projection', 'extent', 'cs', 'zoom'] as const;
@@ -80,18 +80,16 @@ export interface ExtentMeta {
  * `bottom-right-<v>`. All four must be present and numeric.
  *
  * `zoom=N` is optional for GCRS / PCRS and **required** for TCRS /
- * TILEMATRIX (the axis \u2192 PCRS mapping is zoom-dependent). Non-OSMTILE
- * projections fall out of {@link axisPairToPcrsBounds}'s current
- * OSMTILE-only support; the caller sees `null` in that case (with no
- * warning, since a viewer-level projection mismatch will already be
- * reported elsewhere).
+ * TILEMATRIX (the axis \u2192 PCRS mapping is zoom-dependent). An unknown
+ * projection gives `null` (with no warning, since a viewer-level
+ * projection mismatch will already be reported elsewhere).
  *
  * Returns `null` for malformed / incomplete input, unknown axes, or
  * TCRS/TILEMATRIX without `zoom`.
  */
 export function parseExtentMeta(
   content: string | null,
-  projection: MapmlProjection
+  projection: AnyProjection
 ): ExtentMeta | null {
   const kv = parseMetaContent(content);
   // Discover the CS by scanning keys for the first `top-left-` or

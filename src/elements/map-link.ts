@@ -1,14 +1,16 @@
 import {
   formatPcrsExtent,
+  gcrsToPcrs,
   MAX_MERCATOR_LATITUDE,
   osmtileGcrsToPcrs,
   osmtilePcrsToGcrs,
-  osmtilePcrsToTcrs,
-  osmtileTilematrixToPcrs,
-  OSMTILE_TILE_SIZE,
   pcrsBoundsOverlap,
+  pcrsToTcrs,
   projectionMaxZoom,
   projectionPcrsBounds,
+  projectionTileSize,
+  tilematrixToPcrs,
+  type AnyProjection,
   type MapmlExtent,
   type PcrsBounds
 } from '../core/crs';
@@ -2237,7 +2239,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     if (tref === '' || extent === null) return [];
 
     const view = buildViewSnapshot(map, viewer.renderer.getZoom());
-    const click = buildClickSnapshot(e, view);
+    const click = buildClickSnapshot(e, view, viewer.projection);
     const resolved = evaluateQueryTemplate(
       tref,
       extent.getInputs(),
@@ -3115,29 +3117,27 @@ function buildViewSnapshot(map: MapLibreMap, zoom: number): ViewSnapshot {
  * Snapshot a click event for `rel="query"` template resolution. The
  * cursor position is expressed in every CRS a `<map-input>` might
  * declare so {@link evaluateQueryTemplate} can do a straight lookup
- * per token.
- *
- * OSMTILE only. Non-OSMTILE projections would need proj4 to
- * transform the GCRS click position into their PCRS \u2014 same block
- * as everywhere else in v1.
+ * per token, in the viewer's `projection`.
  */
 function buildClickSnapshot(
   e: MapMouseEvent,
-  view: ViewSnapshot
+  view: ViewSnapshot,
+  projection: AnyProjection
 ): ClickSnapshot {
   const zoom = view.zoom;
   const lng = e.lngLat.lng;
   const lat = e.lngLat.lat;
-  const [pcrsX, pcrsY] = osmtileGcrsToPcrs(lng, lat);
-  const tcrs = osmtilePcrsToTcrs(pcrsX, pcrsY, zoom);
-  const col = Math.floor(tcrs.horizontal / OSMTILE_TILE_SIZE);
-  const row = Math.floor(tcrs.vertical / OSMTILE_TILE_SIZE);
+  const tileSize = projectionTileSize(projection);
+  const [pcrsX, pcrsY] = gcrsToPcrs(projection, lng, lat);
+  const tcrs = pcrsToTcrs(projection, pcrsX, pcrsY, zoom);
+  const col = Math.floor(tcrs.horizontal / tileSize);
+  const row = Math.floor(tcrs.vertical / tileSize);
   // PCRS bbox of the tile containing the click. Same corner math the
   // `mapmlwmstile://` image protocol uses (top-left of (col,row),
   // bottom-right of (col+1,row+1)), so a tiled query's bbox lines up
   // exactly with the tile the user clicked.
-  const [tileWest, tileNorth] = osmtileTilematrixToPcrs(col, row, zoom);
-  const [tileEast, tileSouth] = osmtileTilematrixToPcrs(col + 1, row + 1, zoom);
+  const [tileWest, tileNorth] = tilematrixToPcrs(projection, col, row, zoom);
+  const [tileEast, tileSouth] = tilematrixToPcrs(projection, col + 1, row + 1, zoom);
   // `iPx` / `jPx` are the `units="map" axis="i|j"` cursor pixel that
   // WMS GetFeatureInfo unprojects *linearly within the Mercator BBOX*.
   // The raw container pixel (`e.point.x/y`) only maps linearly to that
@@ -3164,8 +3164,8 @@ function buildClickSnapshot(
     tcrs: { x: tcrs.horizontal, y: tcrs.vertical },
     tilematrix: { column: col, row: row },
     tile: {
-      i: Math.round(tcrs.horizontal) - col * OSMTILE_TILE_SIZE,
-      j: Math.round(tcrs.vertical) - row * OSMTILE_TILE_SIZE
+      i: Math.round(tcrs.horizontal) - col * tileSize,
+      j: Math.round(tcrs.vertical) - row * tileSize
     },
     tileBounds: {
       west: tileWest,

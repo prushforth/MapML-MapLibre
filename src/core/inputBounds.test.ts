@@ -110,12 +110,12 @@ describe('inputsToPcrsBounds', () => {
     expect(inputsToPcrsBounds(inputs, 'OSMTILE')).toBeNull();
   });
 
-  it('returns null for non-OSMTILE projections', () => {
+  it('returns null for an unknown projection', () => {
     const inputs: MapInputDef[] = [
       { name: 'lon', type: 'location', axis: 'longitude', min: -75, max: -70 },
       { name: 'lat', type: 'location', axis: 'latitude', min: 45, max: 50 }
     ];
-    expect(inputsToPcrsBounds(inputs, 'GLOBE')).toBeNull();
+    expect(inputsToPcrsBounds(inputs, 'NOT-A-PROJECTION')).toBeNull();
   });
 });
 

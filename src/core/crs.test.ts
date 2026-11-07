@@ -183,14 +183,21 @@ describe('axisPairToPcrsBounds', () => {
     expect(out!.max[1]).toBeCloseTo(HALF_C, 6);
   });
 
-  it('returns null for a non-OSMTILE projection', () => {
+  it('returns null for an unknown projection', () => {
     expect(
       axisPairToPcrsBounds(
         { cs: 'GCRS', hMin: 0, hMax: 1, vMin: 0, vMax: 1 },
-        'GLOBE',
+        'NOT-A-PROJECTION',
         0
       )
     ).toBeNull();
+  });
+
+  it('treats GLOBE as OSMTILE (same tiles, same bounds)', () => {
+    const pair = { cs: 'GCRS' as const, hMin: 0, hMax: 1, vMin: 0, vMax: 1 };
+    expect(axisPairToPcrsBounds(pair, 'GLOBE', 0)).toEqual(
+      axisPairToPcrsBounds(pair, 'OSMTILE', 0)
+    );
   });
 });
 

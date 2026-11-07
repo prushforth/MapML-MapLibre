@@ -2,11 +2,14 @@ import type * as maplibregl from 'maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { MapmlViewer } from '../elements/mapml-viewer';
 import {
+  gcrsToPcrs,
   OSMTILE_TILE_SIZE,
   osmtileGcrsToPcrs,
   osmtilePcrsToGcrs,
   osmtilePcrsToTcrs,
-  osmtileTilematrixToPcrs
+  osmtileTilematrixToPcrs,
+  pcrsToTcrs,
+  projectionTileSize
 } from '../core/crs';
 
 /** GeoJSON source id backing the layer / total / projection-centre boxes. */
@@ -449,14 +452,16 @@ export class DebugOverlay {
     if (this.#viewer.contextMenuOpen) return;
 
     const { lng, lat } = e.lngLat;
+    const projection = this.#viewer.projection;
+    const tileSize = projectionTileSize(projection);
     const zoom = this.#osmtileZoom(e.target as MapLibreMap);
-    const [x, y] = osmtileGcrsToPcrs(lng, lat);
-    const tcrs = osmtilePcrsToTcrs(x, y, zoom);
+    const [x, y] = gcrsToPcrs(projection, lng, lat);
+    const tcrs = pcrsToTcrs(projection, x, y, zoom);
 
-    let tileI = tcrs.horizontal % OSMTILE_TILE_SIZE;
-    let tileJ = tcrs.vertical % OSMTILE_TILE_SIZE;
-    if (tileI < 0) tileI += OSMTILE_TILE_SIZE;
-    if (tileJ < 0) tileJ += OSMTILE_TILE_SIZE;
+    let tileI = tcrs.horizontal % tileSize;
+    let tileJ = tcrs.vertical % tileSize;
+    if (tileI < 0) tileI += tileSize;
+    if (tileJ < 0) tileJ += tileSize;
 
     this.#rows.tile!.innerHTML = `
       <th scope="row">tile: </th>
@@ -472,8 +477,8 @@ export class DebugOverlay {
       <td>y: ${Math.trunc(tcrs.vertical)}</td>`;
     this.#rows.tilematrix!.innerHTML = `
       <th scope="row">tilematrix: </th>
-      <td>column: ${Math.trunc(tcrs.horizontal / OSMTILE_TILE_SIZE)}, </td>
-      <td>row: ${Math.trunc(tcrs.vertical / OSMTILE_TILE_SIZE)}</td>`;
+      <td>column: ${Math.trunc(tcrs.horizontal / tileSize)}, </td>
+      <td>row: ${Math.trunc(tcrs.vertical / tileSize)}</td>`;
     this.#rows.pcrs!.innerHTML = `
       <th scope="row">pcrs: </th>
       <td>easting: ${x.toFixed(2)}, </td>

@@ -1,6 +1,6 @@
 import {
   formatPcrsExtent,
-  osmtilePcrsToGcrs,
+  pcrsToGcrs,
   projectionMaxZoom,
   type MapmlExtent,
   type PcrsBounds
@@ -294,10 +294,7 @@ export class MapFeature extends HTMLElement {
     if (pcrs !== null) {
       const cx = (pcrs.min[0] + pcrs.max[0]) / 2;
       const cy = (pcrs.min[1] + pcrs.max[1]) / 2;
-      // OSMTILE / GLOBE both use Web Mercator PCRS; other projections
-      // will land their own PCRS→GCRS transform here alongside the
-      // rest of the CRS wiring.
-      const [lng, lat] = osmtilePcrsToGcrs(cx, cy);
+      const [lng, lat] = pcrsToGcrs(projection, cx, cy);
       sharedProperties.centerLng = lng;
       sharedProperties.centerLat = lat;
     }
@@ -393,7 +390,7 @@ export class MapFeature extends HTMLElement {
     // point rather than the empty one its coordinates describe; `|| max`
     // mirrors upstream's fallback when no render zoom is declared.
     return shapes.length === 1 && shapes[0]?.kind === 'Point'
-      ? pointBoundsToTileBounds(bounds, this.zoom || this.max)
+      ? pointBoundsToTileBounds(bounds, this.zoom || this.max, projection)
       : bounds;
   }
 

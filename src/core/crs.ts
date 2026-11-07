@@ -1,6 +1,6 @@
 /**
- * OSMTILE (Web Mercator, EPSG:3857) coordinate transforms, MapML axis
- * helpers, and the multi-CRS *extent envelope* shape exposed by
+ * MapML coordinate transforms, axis helpers, and the multi-CRS *extent
+ * envelope* shape exposed by
  * `<mapml-viewer>.extent`, `<map-layer>.extent`, and
  * `<map-extent>.extent`.
  *
@@ -11,12 +11,12 @@
  * MapLibre-backed port.
  *
  * MapML.js reaches these transforms via `proj4leaflet` and the
- * `resolutions` table on each `M[projection]` object. For the MapLibre
- * port we ship OSMTILE only and use the closed-form Web Mercator
- * formulas directly \u2014 no `proj4` runtime dependency. When
- * non-Mercator projections land the shape widens (per-projection
- * descriptors keyed by {@link MapmlProjection}) and `proj4` becomes the
- * fallback for the PCRS transforms.
+ * `resolutions` table on each `M[projection]` object; the port's
+ * equivalents are the {@link TiledCrs} objects in `./projections`. The
+ * projection-taking functions here ({@link gcrsToPcrs},
+ * {@link pcrsToTcrs}, …) work for every MapML CRS; OSMTILE keeps its
+ * closed-form Web Mercator formulas (the `osmtile*` functions, which
+ * are Leaflet's `CRS.EPSG3857`, as in MapML.js).
  *
  * MapML defines four coordinate reference systems that the URL template
  * engine and `<map-input>` bounds derivation care about
@@ -36,6 +36,26 @@
  */
 
 import type { MapmlProjection } from './projection';
+import {
+  MAX_MERCATOR_LATITUDE,
+  getTiledCrs,
+  tiledCrs,
+  type MapmlCrsName
+} from './projections';
+
+export { MAX_MERCATOR_LATITUDE };
+
+/**
+ * A projection name the CRS functions accept: any MapML CRS (and the
+ * port's `GLOBE` alias of OSMTILE). Unknown names are treated as OSMTILE
+ * (MapML.js's `M.FALLBACK_PROJECTION`).
+ */
+export type AnyProjection = MapmlProjection | MapmlCrsName | (string & {});
+
+/** Whether a projection is OSMTILE (or its `GLOBE` alias, or unknown). */
+function isOsmtile(projection: AnyProjection): boolean {
+  return tiledCrs(projection).name === 'OSMTILE';
+}
 
 /** MapML coordinate systems recognised for extent derivation. */
 export type MapmlCS = 'TILEMATRIX' | 'PCRS' | 'GCRS' | 'TCRS';
@@ -71,7 +91,7 @@ export interface MapmlExtent {
   topLeft: EnvelopeCorner;
   bottomRight: EnvelopeCorner;
   zoom: { minZoom: number; maxZoom: number };
-  projection: MapmlProjection;
+  projection: AnyProjection;
 }
 
 /** Internal representation of a PCRS bbox: `{ min: [x, y], max: [x, y] }`. */
@@ -89,11 +109,6 @@ const R_EARTH = 6378137;
 /** OSMTILE half-circumference, meters. Web Mercator wraps at \u00b1this. */
 const HALF_C = Math.PI * R_EARTH; // \u2248 20037508.342789244
 
-/** * Web Mercator's valid latitude limit, degrees. Beyond this the
- * projection runs to infinity, so GCRS latitudes must be clamped here
- * before projecting or before feeding MapLibre a mercator image source.
- */
-export const MAX_MERCATOR_LATITUDE = 85.05112878;
 
 /** * OSMTILE resolutions table \u2014 meters per pixel at each zoom level.
  *
@@ -180,6 +195,74 @@ export function osmtileTcrsToPcrs(
   return osmtileTilematrixToPcrs(x / OSMTILE_TILE_SIZE, y / OSMTILE_TILE_SIZE, zoom);
 }
 
+/** `[lon, lat]` → PCRS `[x, y]` in `projection` (MapML.js `M[p].project`). */
+export function gcrsToPcrs(
+  projection: AnyProjection,
+  lon: number,
+  lat: number
+): [number, number] {
+  return isOsmtile(projection) ? osmtileGcrsToPcrs(lon, lat) : tiledCrs(projection).project(lon, lat);
+}
+
+/** PCRS `[x, y]` in `projection` → `[lon, lat]` (MapML.js `M[p].unproject`). */
+export function pcrsToGcrs(
+  projection: AnyProjection,
+  x: number,
+  y: number
+): [number, number] {
+  return isOsmtile(projection) ? osmtilePcrsToGcrs(x, y) : tiledCrs(projection).unproject(x, y);
+}
+
+/**
+ * PCRS → TCRS pixels at a zoom (MapML.js
+ * `M[p].transformation.transform(pcrs, M[p].scale(zoom))`).
+ */
+export function pcrsToTcrs(
+  projection: AnyProjection,
+  x: number,
+  y: number,
+  zoom: number
+): MapmlCoord {
+  if (isOsmtile(projection)) return osmtilePcrsToTcrs(x, y, zoom);
+  const crs = tiledCrs(projection);
+  const [h, v] = crs.transform(x, y, crs.scale(zoom));
+  return { horizontal: h, vertical: v };
+}
+
+/** TCRS pixels at a zoom → PCRS (MapML.js `Util.pixelToPCRSPoint`). */
+export function tcrsToPcrs(
+  projection: AnyProjection,
+  x: number,
+  y: number,
+  zoom: number
+): [number, number] {
+  if (isOsmtile(projection)) return osmtileTcrsToPcrs(x, y, zoom);
+  const crs = tiledCrs(projection);
+  return crs.untransform(x, y, crs.scale(zoom));
+}
+
+/** Tile column / row at a zoom → PCRS of the tile's top-left corner. */
+export function tilematrixToPcrs(
+  projection: AnyProjection,
+  col: number,
+  row: number,
+  zoom: number
+): [number, number] {
+  if (isOsmtile(projection)) return osmtileTilematrixToPcrs(col, row, zoom);
+  const size = tiledCrs(projection).tileSize;
+  return tcrsToPcrs(projection, col * size, row * size, zoom);
+}
+
+/** A projection's tile size in pixels (`M[p].options.crs.tile.bounds.max.x`). */
+export function projectionTileSize(projection: AnyProjection): number {
+  return tiledCrs(projection).tileSize;
+}
+
+/** Whether `projection` names a MapML CRS (or the `GLOBE` alias). */
+export function isKnownProjection(projection: string): boolean {
+  return getTiledCrs(projection) !== undefined;
+}
+
 /**
  * Map a `<map-input axis>` value to the coordinate system it belongs to,
  * or `null` for the `i`/`j` axes (pixel-in-map / pixel-in-tile, not
@@ -254,8 +337,7 @@ export interface AxisPair {
  * consulted for `TILEMATRIX` / `TCRS` (where the mapping to projected
  * space depends on the tile pyramid level); pass `0` when unused.
  *
- * Only `OSMTILE` is supported today; non-OSMTILE projections return
- * `null` \u2014 the caller warns.
+ * Unknown projections return `null` \u2014 the caller warns.
  *
  * The output PCRS bbox is *normalised* so `min.x < max.x` and
  * `min.y < max.y`, independent of the incoming axis orientation
@@ -264,10 +346,10 @@ export interface AxisPair {
  */
 export function axisPairToPcrsBounds(
   pair: AxisPair,
-  projection: MapmlProjection,
+  projection: AnyProjection,
   zoom: number
 ): PcrsBounds | null {
-  if (projection !== 'OSMTILE') return null;
+  if (!isKnownProjection(projection)) return null;
   const { cs, hMin, hMax, vMin, vMax } = pair;
   const hLo = Math.min(hMin, hMax);
   const hHi = Math.max(hMin, hMax);
@@ -277,40 +359,39 @@ export function axisPairToPcrsBounds(
     case 'PCRS':
       return { min: [hLo, vLo], max: [hHi, vHi] };
     case 'GCRS': {
-      const [xLo, yLo] = osmtileGcrsToPcrs(hLo, vLo);
-      const [xHi, yHi] = osmtileGcrsToPcrs(hHi, vHi);
-      return { min: [xLo, yLo], max: [xHi, yHi] };
+      return gcrsCornersToPcrsBounds([hLo, vLo], [hHi, vHi], projection);
     }
     case 'TILEMATRIX': {
       // Vertical axis grows southward: max row \u2192 south (min y in PCRS),
       // min row \u2192 north (max y in PCRS).
-      const [xLo, yHiPcrs] = osmtileTilematrixToPcrs(hLo, vLo, zoom);
-      const [xHi, yLoPcrs] = osmtileTilematrixToPcrs(hHi, vHi, zoom);
+      const [xLo, yHiPcrs] = tilematrixToPcrs(projection, hLo, vLo, zoom);
+      const [xHi, yLoPcrs] = tilematrixToPcrs(projection, hHi, vHi, zoom);
       return { min: [xLo, yLoPcrs], max: [xHi, yHiPcrs] };
     }
     case 'TCRS': {
-      const [xLo, yHiPcrs] = osmtileTcrsToPcrs(hLo, vLo, zoom);
-      const [xHi, yLoPcrs] = osmtileTcrsToPcrs(hHi, vHi, zoom);
+      const [xLo, yHiPcrs] = tcrsToPcrs(projection, hLo, vLo, zoom);
+      const [xHi, yLoPcrs] = tcrsToPcrs(projection, hHi, vHi, zoom);
       return { min: [xLo, yLoPcrs], max: [xHi, yHiPcrs] };
     }
   }
 }
 
-/** Whole-projection PCRS bbox. OSMTILE spans \u00b1{@link HALF_C} on both axes. */
-export function projectionPcrsBounds(projection: MapmlProjection): PcrsBounds {
-  // GLOBE renders over the same tile pyramid as OSMTILE, so the PCRS
-  // extent is identical. Non-OSMTILE-family projections aren't shipped.
-  void projection;
-  return { min: [-HALF_C, -HALF_C], max: [HALF_C, HALF_C] };
+/**
+ * Whole-projection PCRS bbox (`M[p].options.bounds`). OSMTILE (and its
+ * GLOBE alias) spans \u00b1{@link HALF_C} on both axes.
+ */
+export function projectionPcrsBounds(projection: AnyProjection): PcrsBounds {
+  if (isOsmtile(projection)) return { min: [-HALF_C, -HALF_C], max: [HALF_C, HALF_C] };
+  const { min, max } = tiledCrs(projection).bounds;
+  return { min: [min[0], min[1]], max: [max[0], max[1]] };
 }
 
 /**
  * Maximum zoom level supported by a projection's tile pyramid (i.e.
  * `resolutions.length - 1`). 24 for OSMTILE, matching MapML.js.
  */
-export function projectionMaxZoom(projection: MapmlProjection): number {
-  void projection;
-  return OSMTILE_RESOLUTIONS.length - 1;
+export function projectionMaxZoom(projection: AnyProjection): number {
+  return tiledCrs(projection).resolutions.length - 1;
 }
 
 /**
@@ -329,9 +410,11 @@ export function projectionMaxZoom(projection: MapmlProjection): number {
  */
 export function formatPcrsExtent(
   pcrsBounds: PcrsBounds,
-  projection: MapmlProjection,
+  projection: AnyProjection,
   zoomRange: { minZoom: number; maxZoom: number }
 ): MapmlExtent {
+  const levels = tiledCrs(projection).resolutions.length;
+  const tileSize = projectionTileSize(projection);
   const [minX, minY] = pcrsBounds.min;
   const [maxX, maxY] = pcrsBounds.max;
 
@@ -340,9 +423,9 @@ export function formatPcrsExtent(
   const tileMatrixTopLeft: MapmlCoord[] = [];
   const tileMatrixBottomRight: MapmlCoord[] = [];
 
-  for (let z = 0; z < OSMTILE_RESOLUTIONS.length; z++) {
-    const min = osmtilePcrsToTcrs(minX, minY, z);
-    const max = osmtilePcrsToTcrs(maxX, maxY, z);
+  for (let z = 0; z < levels; z++) {
+    const min = pcrsToTcrs(projection, minX, minY, z);
+    const max = pcrsToTcrs(projection, maxX, maxY, z);
     // In pixel space, y grows southward: PCRS min.y \u2192 pixel max.y, and
     // vice versa. topLeft therefore combines min.x (west) with max.y
     // (north \u2192 small pixel y).
@@ -352,17 +435,17 @@ export function formatPcrsExtent(
       vertical: min.vertical
     });
     tileMatrixTopLeft.push({
-      horizontal: min.horizontal / OSMTILE_TILE_SIZE,
-      vertical: max.vertical / OSMTILE_TILE_SIZE
+      horizontal: min.horizontal / tileSize,
+      vertical: max.vertical / tileSize
     });
     tileMatrixBottomRight.push({
-      horizontal: max.horizontal / OSMTILE_TILE_SIZE,
-      vertical: min.vertical / OSMTILE_TILE_SIZE
+      horizontal: max.horizontal / tileSize,
+      vertical: min.vertical / tileSize
     });
   }
 
-  const [minLon, minLat] = osmtilePcrsToGcrs(minX, minY);
-  const [maxLon, maxLat] = osmtilePcrsToGcrs(maxX, maxY);
+  const [minLon, minLat] = pcrsToGcrs(projection, minX, minY);
+  const [maxLon, maxLat] = pcrsToGcrs(projection, maxX, maxY);
 
   return {
     topLeft: {
@@ -382,13 +465,17 @@ export function formatPcrsExtent(
   };
 }
 
-/** Convert a GCRS `[southWest, northEast]` pair to a normalised PCRS bbox. */
+/**
+ * Convert a GCRS `[southWest, northEast]` pair to a normalised PCRS bbox
+ * by projecting the two corners (MapML.js `Util.boundsToPCRSBounds`).
+ */
 export function gcrsCornersToPcrsBounds(
   southWest: readonly [number, number],
-  northEast: readonly [number, number]
+  northEast: readonly [number, number],
+  projection: AnyProjection = 'OSMTILE'
 ): PcrsBounds {
-  const [swX, swY] = osmtileGcrsToPcrs(southWest[0], southWest[1]);
-  const [neX, neY] = osmtileGcrsToPcrs(northEast[0], northEast[1]);
+  const [swX, swY] = gcrsToPcrs(projection, southWest[0], southWest[1]);
+  const [neX, neY] = gcrsToPcrs(projection, northEast[0], northEast[1]);
   return {
     min: [Math.min(swX, neX), Math.min(swY, neY)],
     max: [Math.max(swX, neX), Math.max(swY, neY)]

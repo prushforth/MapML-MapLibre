@@ -2,10 +2,10 @@ import {
   axisPairToPcrsBounds,
   axisToCS,
   axisToXY,
+  type AnyProjection,
   type MapmlCS,
   type PcrsBounds
 } from './crs';
-import type { MapmlProjection } from './projection';
 import type { MapInputDef } from './template';
 
 /**
@@ -29,7 +29,7 @@ import type { MapInputDef } from './template';
  */
 export function inputsToPcrsBounds(
   inputs: readonly MapInputDef[],
-  projection: MapmlProjection
+  projection: AnyProjection
 ): PcrsBounds | null {
   let cs: MapmlCS | null = null;
   let hMin: number | undefined;

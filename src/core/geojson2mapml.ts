@@ -40,7 +40,7 @@
  */
 
 import { M, type Locale } from '../i18n/locale';
-import type { MapmlProjection } from './projection';
+import type { AnyProjection } from './crs';
 
 /**
  * Optional shape controlling how {@link geojson2mapml} builds each
@@ -52,7 +52,7 @@ export interface Geojson2MapmlOptions {
   /** Overrides the layer's `label` attribute. */
   label?: string;
   /** Projection recorded in `<map-meta name="projection">`. Defaults to `OSMTILE`. */
-  projection?: MapmlProjection;
+  projection?: AnyProjection;
   /**
    * `<map-featurecaption>` provider:
    *  - `function`: called with the feature JSON, returns caption text.
@@ -234,7 +234,7 @@ export function geojson2mapml(
 // Layer scaffold + attribute helpers
 // ---------------------------------------------------------------------
 
-function buildLayerScaffold(label: string, projection: MapmlProjection): HTMLElement {
+function buildLayerScaffold(label: string, projection: AnyProjection): HTMLElement {
   const layer = document.createElement('map-layer');
   layer.setAttribute('label', label);
   layer.setAttribute('checked', '');

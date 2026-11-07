@@ -18,9 +18,9 @@
  */
 
 import {
-  OSMTILE_TILE_SIZE,
-  osmtileGcrsToPcrs,
-  osmtilePcrsToTcrs
+  gcrsToPcrs,
+  pcrsToTcrs,
+  projectionTileSize
 } from '../core/crs';
 import type { GeoJsonInput } from '../core/geojson2mapml';
 import type { MapmlViewer } from '../elements/mapml-viewer';
@@ -118,6 +118,7 @@ export function copyLocationFeature(
 ): string {
   const csLower = cs.toLowerCase();
   const projection = viewer.projection;
+  const tileSize = projectionTileSize(projection);
   const zoom = viewer.renderer.map ? viewer.renderer.getZoom() : 0;
   const zoomInt = Math.round(zoom);
   const lng6 = point.lng.toFixed(6);
@@ -164,7 +165,7 @@ export function copyLocationFeature(
     case 'gcrs':
       return gcrs();
     case 'pcrs': {
-      const [x, y] = osmtileGcrsToPcrs(point.lng, point.lat);
+      const [x, y] = gcrsToPcrs(projection, point.lng, point.lat);
       const px = Math.round(x);
       const py = Math.round(y);
       return build(
@@ -175,8 +176,8 @@ export function copyLocationFeature(
       );
     }
     case 'tcrs': {
-      const [x, y] = osmtileGcrsToPcrs(point.lng, point.lat);
-      const tcrs = osmtilePcrsToTcrs(x, y, zoom);
+      const [x, y] = gcrsToPcrs(projection, point.lng, point.lat);
+      const tcrs = pcrsToTcrs(projection, x, y, zoom);
       const tx = Math.trunc(tcrs.horizontal);
       const ty = Math.trunc(tcrs.vertical);
       return build(
@@ -190,10 +191,10 @@ export function copyLocationFeature(
       // MapML.js's placeholder: caption calls out "(not implemented yet)"
       // and stores the point as GCRS inside the geometry. We mirror it
       // faithfully so string-diff tests match.
-      const [x, y] = osmtileGcrsToPcrs(point.lng, point.lat);
-      const tcrs = osmtilePcrsToTcrs(x, y, zoom);
-      const col = Math.trunc(tcrs.horizontal / OSMTILE_TILE_SIZE);
-      const row = Math.trunc(tcrs.vertical / OSMTILE_TILE_SIZE);
+      const [x, y] = gcrsToPcrs(projection, point.lng, point.lat);
+      const tcrs = pcrsToTcrs(projection, x, y, zoom);
+      const col = Math.trunc(tcrs.horizontal / tileSize);
+      const row = Math.trunc(tcrs.vertical / tileSize);
       return build(
         `Copied ${projection} tilematrix location (not implemented yet)`,
         'gcrs',
@@ -202,13 +203,13 @@ export function copyLocationFeature(
       );
     }
     case 'tile': {
-      const [x, y] = osmtileGcrsToPcrs(point.lng, point.lat);
-      const tcrs = osmtilePcrsToTcrs(x, y, zoom);
+      const [x, y] = gcrsToPcrs(projection, point.lng, point.lat);
+      const tcrs = pcrsToTcrs(projection, x, y, zoom);
       // "Tile" = pixel offset inside the containing tile.
-      let px = Math.trunc(tcrs.horizontal) % OSMTILE_TILE_SIZE;
-      let py = Math.trunc(tcrs.vertical) % OSMTILE_TILE_SIZE;
-      if (px < 0) px += OSMTILE_TILE_SIZE;
-      if (py < 0) py += OSMTILE_TILE_SIZE;
+      let px = Math.trunc(tcrs.horizontal) % tileSize;
+      let py = Math.trunc(tcrs.vertical) % tileSize;
+      if (px < 0) px += tileSize;
+      if (py < 0) py += tileSize;
       return build(
         `Copied ${projection} tile location (not implemented yet)`,
         'gcrs',

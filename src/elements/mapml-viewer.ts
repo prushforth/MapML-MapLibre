@@ -4,8 +4,8 @@ import maplibreCss from 'maplibre-gl/dist/maplibre-gl.css?inline';
 import {
   formatPcrsExtent,
   gcrsCornersToPcrsBounds,
-  osmtilePcrsToGcrs,
   pcrsBoundsOverlap,
+  pcrsToGcrs,
   projectionMaxZoom,
   projectionPcrsBounds,
   type MapmlExtent,
@@ -2221,11 +2221,13 @@ ${debugOverlayCss}`;
     if (!hasExplicitView) {
       const extentMeta = this.#findViewerExtentMeta();
       if (extentMeta !== null) {
-        const [minLon, minLat] = osmtilePcrsToGcrs(
+        const [minLon, minLat] = pcrsToGcrs(
+          this.projection,
           extentMeta.bounds.min[0],
           extentMeta.bounds.min[1]
         );
-        const [maxLon, maxLat] = osmtilePcrsToGcrs(
+        const [maxLon, maxLat] = pcrsToGcrs(
+          this.projection,
           extentMeta.bounds.max[0],
           extentMeta.bounds.max[1]
         );

@@ -21,14 +21,14 @@
  */
 
 import {
-  osmtileGcrsToPcrs,
-  osmtilePcrsToGcrs,
-  osmtilePcrsToTcrs,
-  osmtileTcrsToPcrs,
-  OSMTILE_TILE_SIZE,
+  gcrsToPcrs,
+  pcrsToGcrs,
+  pcrsToTcrs,
+  projectionTileSize,
+  tcrsToPcrs,
+  type AnyProjection,
   type PcrsBounds
 } from './crs';
-import type { MapmlProjection } from './projection';
 
 /** Coordinate systems supported by `<map-feature>` geometry in v1. */
 export type FeatureCS = 'gcrs' | 'pcrs';
@@ -300,24 +300,15 @@ function shapeFromElement(el: Element, tag: string): FeatureShape | null {
   return null;
 }
 
-/**
- * Convert a source-CS pair to GCRS `[lon, lat]`. For `pcrs`, only
- * OSMTILE / GLOBE are supported today; other projections return the
- * PCRS pair unchanged (the caller has already warned via
- * `warnIfBadProjection`, and the numeric output is at worst visibly wrong,
- * not corrupting).
- */
+/** Convert a source-CS pair to GCRS `[lon, lat]` in `projection`. */
 function toGcrsPoint(
   x: number,
   y: number,
   cs: FeatureCS,
-  projection: MapmlProjection
+  projection: AnyProjection
 ): [number, number] {
   if (cs === 'gcrs') return [x, y];
-  // OSMTILE and GLOBE both use the Web Mercator tile pyramid; any
-  // future projection lands its own PCRS transform here.
-  void projection;
-  return osmtilePcrsToGcrs(x, y);
+  return pcrsToGcrs(projection, x, y);
 }
 
 /**
@@ -328,7 +319,7 @@ function toGcrsPoint(
 export function shapesToGeoJson(
   shapes: readonly FeatureShape[],
   cs: FeatureCS,
-  projection: MapmlProjection,
+  projection: AnyProjection,
   properties: Record<string, unknown> = {}
 ): GeoJSON.Feature[] {
   const out: GeoJSON.Feature[] = [];
@@ -429,7 +420,7 @@ export function elementHasCoordinateSpans(el: Element): boolean {
 export function boundarySegmentsFromElement(
   el: Element,
   cs: FeatureCS,
-  projection: MapmlProjection
+  projection: AnyProjection
 ): BoundarySegment[] {
   const segments: BoundarySegment[] = [];
   const toGcrs = (flat: number[], className: string | null): void => {
@@ -481,7 +472,7 @@ export function boundarySegmentsFromElement(
 export function shapesToPcrsBounds(
   shapes: readonly FeatureShape[],
   cs: FeatureCS,
-  projection: MapmlProjection
+  projection: AnyProjection
 ): PcrsBounds | null {
   let minX = Infinity;
   let minY = Infinity;
@@ -491,11 +482,8 @@ export function shapesToPcrsBounds(
     let px: number;
     let py: number;
     if (cs === 'gcrs') {
-      [px, py] = osmtileGcrsToPcrs(x, y);
+      [px, py] = gcrsToPcrs(projection, x, y);
     } else {
-      // OSMTILE / GLOBE PCRS is native meters; no per-projection
-      // dispatch needed until non-Mercator projections land.
-      void projection;
       px = x;
       py = y;
     }
@@ -534,18 +522,21 @@ export function shapesToPcrsBounds(
  */
 export function pointBoundsToTileBounds(
   bounds: PcrsBounds,
-  zoom: number
+  zoom: number,
+  projection: AnyProjection = 'OSMTILE'
 ): PcrsBounds {
   const [x, y] = bounds.min;
-  const tcrs = osmtilePcrsToTcrs(x, y, zoom);
-  const half = OSMTILE_TILE_SIZE / 2;
+  const tcrs = pcrsToTcrs(projection, x, y, zoom);
+  const half = projectionTileSize(projection) / 2;
   // TCRS y grows southward, so subtracting it gives the northern edge.
-  const [minX, maxY] = osmtileTcrsToPcrs(
+  const [minX, maxY] = tcrsToPcrs(
+    projection,
     tcrs.horizontal - half,
     tcrs.vertical - half,
     zoom
   );
-  const [maxX, minY] = osmtileTcrsToPcrs(
+  const [maxX, minY] = tcrsToPcrs(
+    projection,
     tcrs.horizontal + half,
     tcrs.vertical + half,
     zoom

@@ -1,4 +1,4 @@
-import { osmtilePcrsToGcrs } from './crs';
+import { pcrsToGcrs, type AnyProjection } from './crs';
 import {
   parseGeometryCS,
   shapesFromGeometry,
@@ -7,7 +7,6 @@ import {
 } from './feature';
 import { geojson2mapml, type GeoJsonFeature, type GeoJsonInput } from './geojson2mapml';
 import type { Locale } from '../i18n/locale';
-import type { MapmlProjection } from './projection';
 
 /**
  * A single feature-shaped popup entry produced by parsing a
@@ -121,7 +120,7 @@ export function parseQueryResponse(
   body: string,
   clickLng: number,
   clickLat: number,
-  projection: MapmlProjection,
+  projection: AnyProjection,
   locale: Locale,
   currentZoom: number
 ): QueryFeatureProperties[] {
@@ -204,7 +203,7 @@ function isHtmlContentType(ct: string): boolean {
  */
 function parseMapmlFeatures(
   body: string,
-  projection: MapmlProjection,
+  projection: AnyProjection,
   currentZoom: number,
   clickLng: number,
   clickLat: number
@@ -278,7 +277,7 @@ function parseMapmlFeatures(
  */
 function mapFeatureElementToQueryProperties(
   featureEl: Element,
-  projection: MapmlProjection,
+  projection: AnyProjection,
   currentZoom: number,
   defaultCs: 'gcrs' | 'pcrs',
   clickLng: number,
@@ -318,7 +317,8 @@ function mapFeatureElementToQueryProperties(
       if (bounds !== null) {
         const [minX, minY] = bounds.min;
         const [maxX, maxY] = bounds.max;
-        const [lng, lat] = osmtilePcrsToGcrs(
+        const [lng, lat] = pcrsToGcrs(
+          projection,
           (minX + maxX) / 2,
           (minY + maxY) / 2
         );
@@ -379,7 +379,7 @@ function parseGeoJsonFeatures(
   body: string,
   clickLng: number,
   clickLat: number,
-  projection: MapmlProjection,
+  projection: AnyProjection,
   locale: Locale,
   currentZoom: number
 ): QueryFeatureProperties[] | null {
