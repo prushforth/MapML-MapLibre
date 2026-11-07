@@ -25,6 +25,10 @@ import {
   toMapLibreZoomExpression,
   toMapmlZoom
 } from '../core/zoomScale';
+import {
+  ensureMapLibreProjection,
+  whenProjectionReady
+} from './maplibreProjection';
 import { LayerGroup, type RendererLayer } from '../core/LayerGroup';
 import type {
   FeatureRendererLayer,
@@ -242,7 +246,7 @@ export class MapLibreRenderer implements MapRenderer {
     // Resolve the camera regime up front. `projection === 'GLOBE'` is a
     // deprecated alias the viewer already folds into `view`.
     const initialView = view ?? (projection === 'GLOBE' ? 'globe' : 'map');
-    const profile = viewProfile(initialView);
+    const profile = this.#profileFor(initialView);
     const opts: maplibregl.MapOptions = {
       container,
       // Set the projection through the initial style — calling
@@ -283,13 +287,16 @@ export class MapLibreRenderer implements MapRenderer {
     // interaction locks (drag-rotate / touch-pitch) for this view, which
     // don't require the style to be loaded.
     this.#applyViewInteraction(profile);
-    this.#ready = new Promise<void>((resolve) => {
+    const loaded = new Promise<void>((resolve) => {
       if (map.loaded()) {
         resolve();
       } else {
         map.once('load', () => resolve());
       }
     });
+    // Under a registered projection, GeoJSON sources need the workers'
+    // projection handler before they are tiled.
+    this.#ready = Promise.all([loaded, whenProjectionReady(projection)]).then(() => {});
 
     // Stand up the keyboard-focus index alongside the map. The index
     // installs its DOM container immediately (between the canvas
@@ -407,10 +414,25 @@ export class MapLibreRenderer implements MapRenderer {
     return toMapmlZoom(this.#projection, nativeZoom);
   }
 
+  /**
+   * The view's camera profile, drawn in the viewer's projection. OSMTILE
+   * uses the view's MapLibre projection (`mercator` / `globe`); any other
+   * MapML CRS is a projection registered with MapLibre, which is flat
+   * only (MapLibre's globe draws Web Mercator tiles), so a `globe` view
+   * of one is drawn as a flat map. A tilted `perspective` camera works
+   * in every projection.
+   */
+  #profileFor(view: MapmlView): ReturnType<typeof viewProfile> {
+    const registered = ensureMapLibreProjection(this.#projection);
+    if (registered === 'mercator') return viewProfile(view);
+    const profile = viewProfile(view === 'globe' ? 'map' : view);
+    return { ...profile, projection: registered as typeof profile.projection };
+  }
+
   applyViewMode(view: MapmlView): void {
     const map = this.#map;
     if (!map) return;
-    const profile = viewProfile(view);
+    const profile = this.#profileFor(view);
     // `setProjection` throws if the style isn't loaded yet (e.g. an
     // author calling `setView` synchronously on connect, before the
     // first `load`). Defer to the `load` event in that case; the

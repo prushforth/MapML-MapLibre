@@ -1,19 +1,28 @@
 /**
- * MapML zoom ↔ MapLibre zoom.
+ * MapML zoom ↔ MapLibre zoom, and the quad tile grid MapLibre draws a
+ * MapML CRS in.
  *
  * A MapML zoom level `z` names a resolution in its projection's tile
  * matrix (`M[projection].options.resolutions[z]` in MapML.js). MapLibre's
  * zoom `m` is defined against a 512 px world square instead, so the two
  * only agree on scale through the projection:
  *
- *     m(z) = log2(extentAtZoom0 / (512 · resolutions[z]))
+ *     m(z) = log2(extentAtZoom0 / (512 · resolution(z)))
  *
- * For OSMTILE the world square is one 256 px MapML tile wide
- * (`extentAtZoom0 = 256 · resolutions[0]`), so `m = z − 1`. Everything
- * that hands a zoom to MapLibre or reads one back goes through these
- * functions, so `<mapml-viewer zoom="N">` draws at the scale MapML.js
- * draws zoom N (and requests the same 256 px tile zoom, since MapLibre
- * covers zoom `m` with 256 px tiles of zoom `m + 1`).
+ * where `extentAtZoom0` is the side of MapLibre's zoom-0 tile in CRS
+ * units. For OSMTILE (MapLibre's own mercator) the world square is one
+ * 256 px MapML tile wide, so `m = z − 1`, and MapLibre covers zoom `m`
+ * with 256 px tiles of zoom `m + 1` — the MapML tile zoom.
+ *
+ * Other CRSs are registered with MapLibre's `addProjection`, whose tile
+ * grid is a square power-of-two quad tree: tile 0/0/0 of side
+ * `extentAtZoom0` with its top-left at `origin`. {@link quadGrid} lays
+ * that square over the MapML tile matrix: same origin, side
+ * `tileSize · resolutions[0] · 2^k` for the smallest `k` that covers the
+ * CRS bounds. When the CRS's levels halve exactly (WGS84, APSTILE) MapML
+ * tile z/x/y is MapLibre quad tile (z+k)/x/y; otherwise (CBMTILE, whose
+ * levels are cartographic scales) MapLibre's tiles are resampled from
+ * MapML's.
  *
  * Power-of-two pyramids use an exact integer offset rather than the log
  * formula: published resolution tables are rounded (OSMTILE's
@@ -21,30 +30,91 @@
  * integer, which the viewer's truncating `zoom` setter would turn into
  * the level below.
  */
-import type { MapmlProjection } from './projection';
+import { tiledCrs, type TiledCrs } from './projections';
 
-/** `m − z` for the projections whose levels halve exactly. */
-const MAPLIBRE_ZOOM_OFFSET: Record<MapmlProjection, number> = {
-  OSMTILE: -1,
-  // The deprecated `GLOBE` alias draws the same Web Mercator tiles.
-  GLOBE: -1
-};
+/** A projection name these functions accept (see `crs.ts` `AnyProjection`). */
+type Projection = string;
+
+/** MapLibre's world square is 512 px wide at zoom 0. */
+const MAPLIBRE_WORLD_SIZE = 512;
+
+export interface QuadGrid {
+  /** The MapML CRS name (GLOBE resolves to OSMTILE). */
+  crs: string;
+  /** Top-left of MapLibre tile 0/0/0, in CRS units. */
+  origin: [number, number];
+  /** Side of MapLibre tile 0/0/0, in CRS units. */
+  extentAtZoom0: number;
+  /** Whether every level halves the last: MapML tiles are MapLibre's. */
+  native: boolean;
+  /** MapLibre quad tile zoom − MapML tile zoom, for a native grid. */
+  k: number;
+  /** MapLibre zoom − MapML zoom, for a native grid. */
+  zoomOffset: number;
+}
+
+function isPowerOfTwoPyramid(resolutions: readonly number[]): boolean {
+  return resolutions.every(
+    (r, i) => i === 0 || Math.abs(resolutions[i - 1]! / r - 2) < 1e-6
+  );
+}
+
+const grids = new Map<string, QuadGrid>();
+
+/** The MapLibre quad tile grid for a MapML CRS. */
+export function quadGrid(projection: Projection): QuadGrid {
+  const crs = tiledCrs(projection);
+  const cached = grids.get(crs.name);
+  if (cached) return cached;
+  const grid = computeQuadGrid(crs);
+  grids.set(crs.name, grid);
+  return grid;
+}
+
+function computeQuadGrid(crs: TiledCrs): QuadGrid {
+  const [ox, oy] = crs.origin;
+  const need = Math.max(crs.bounds.max[0] - ox, oy - crs.bounds.min[1]);
+  const base = crs.tileSize * crs.resolutions[0]!;
+  let k = 0;
+  while (base * 2 ** k < need * (1 - 1e-9)) k++;
+  const extentAtZoom0 = base * 2 ** k;
+  const native = isPowerOfTwoPyramid(crs.resolutions);
+  return {
+    crs: crs.name,
+    origin: [ox, oy],
+    extentAtZoom0,
+    native,
+    k,
+    // m(z) = log2(base · 2^k / (512 · res0 / 2^z)) = z + k + log2(tileSize / 512)
+    zoomOffset: native ? k + Math.log2(crs.tileSize / MAPLIBRE_WORLD_SIZE) : NaN
+  };
+}
 
 /** The MapLibre zoom that shows MapML zoom `z` at MapML.js's scale. */
-export function toMapLibreZoom(projection: MapmlProjection, z: number): number {
-  return z + MAPLIBRE_ZOOM_OFFSET[projection];
+export function toMapLibreZoom(projection: Projection, z: number): number {
+  const grid = quadGrid(projection);
+  if (grid.native) return z + grid.zoomOffset;
+  // Proj4Leaflet interpolates fractional zooms linearly in scale.
+  const scale = tiledCrs(projection).scale(z);
+  return Math.log2((grid.extentAtZoom0 * scale) / MAPLIBRE_WORLD_SIZE);
 }
 
 /**
  * {@link toMapLibreZoom} as a MapLibre expression over `zoom`, for
  * filters that compare a feature's MapML `min` / `max` with the
- * camera's `["zoom"]`.
+ * camera's `["zoom"]`. Exact at whole MapML levels.
  */
 export function toMapLibreZoomExpression(
-  projection: MapmlProjection,
+  projection: Projection,
   zoom: unknown[]
 ): unknown[] {
-  return ['+', zoom, MAPLIBRE_ZOOM_OFFSET[projection]];
+  const grid = quadGrid(projection);
+  if (grid.native) return ['+', zoom, grid.zoomOffset];
+  const stops: number[] = [];
+  tiledCrs(projection).resolutions.forEach((_, z) => {
+    stops.push(z, toMapLibreZoom(projection, z));
+  });
+  return ['interpolate', ['linear'], zoom, ...stops];
 }
 
 /**
@@ -60,6 +130,17 @@ export function wholeMapmlZoom(zoom: number): number {
 }
 
 /** The MapML zoom shown at MapLibre zoom `m` (fractional between levels). */
-export function toMapmlZoom(projection: MapmlProjection, m: number): number {
-  return m - MAPLIBRE_ZOOM_OFFSET[projection];
+export function toMapmlZoom(projection: Projection, m: number): number {
+  const grid = quadGrid(projection);
+  if (grid.native) return m - grid.zoomOffset;
+  const crs = tiledCrs(projection);
+  const scale = (MAPLIBRE_WORLD_SIZE * 2 ** m) / grid.extentAtZoom0;
+  const z = crs.zoom(scale);
+  // Past either end of the table, extrapolate one level's worth.
+  if (z === -Infinity) return Math.log2(scale / crs.scale(0));
+  if (z === Infinity) {
+    const last = crs.resolutions.length - 1;
+    return last + Math.log2(scale / crs.scale(last));
+  }
+  return z;
 }
