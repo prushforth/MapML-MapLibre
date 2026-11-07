@@ -387,6 +387,74 @@ export function projectionPcrsBounds(projection: AnyProjection): PcrsBounds {
 }
 
 /**
+ * Rows in `projection`'s tile matrix at `zoom` — what a TMS row is
+ * counted back from. `2^zoom` for OSMTILE; WGS84's matrix is twice as
+ * wide as it is tall, so its rows are `2^zoom` too.
+ */
+export function tileMatrixRows(projection: AnyProjection, zoom: number): number {
+  if (isOsmtile(projection)) return 2 ** zoom;
+  const crs = tiledCrs(projection);
+  const height = crs.origin[1] - crs.bounds.min[1];
+  return Math.ceil(height / (crs.tileSize * crs.resolutions[zoom]!) - 1e-9);
+}
+
+/** Points sampled along each edge of a box by {@link pcrsBoundsToLngLatBox}. */
+const EDGE_SAMPLES = 16;
+
+/**
+ * A `[west, south, east, north]` lng/lat box containing PCRS `bounds`,
+ * for a MapLibre source's `bounds` (which MapLibre projects back to its
+ * own grid, so a box too big only costs tile requests). OSMTILE's
+ * boxes stay boxes; elsewhere it is the box around points along the
+ * edges, taken to the pole and right round when the box contains one.
+ */
+export function pcrsBoundsToLngLatBox(
+  projection: AnyProjection,
+  bounds: PcrsBounds
+): [number, number, number, number] {
+  const [minX, minY] = bounds.min;
+  const [maxX, maxY] = bounds.max;
+  if (isOsmtile(projection)) {
+    const [west, south] = osmtilePcrsToGcrs(minX, minY);
+    const [east, north] = osmtilePcrsToGcrs(maxX, maxY);
+    return [west, south, east, north];
+  }
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  const add = (x: number, y: number): void => {
+    const [lon, lat] = pcrsToGcrs(projection, x, y);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+    west = Math.min(west, lon);
+    east = Math.max(east, lon);
+    south = Math.min(south, lat);
+    north = Math.max(north, lat);
+  };
+  for (let i = 0; i <= EDGE_SAMPLES; i++) {
+    const t = i / EDGE_SAMPLES;
+    const x = minX + t * (maxX - minX);
+    const y = minY + t * (maxY - minY);
+    add(x, minY);
+    add(x, maxY);
+    add(minX, y);
+    add(maxX, y);
+  }
+  const contains = (lat: number): boolean => {
+    const [x, y] = gcrsToPcrs(projection, 0, lat);
+    return x >= minX && x <= maxX && y >= minY && y <= maxY;
+  };
+  if (contains(90)) [north, west, east] = [90, -180, 180];
+  if (contains(-90)) [south, west, east] = [-90, -180, 180];
+  return [
+    Math.max(-180, west),
+    Math.max(-90, south),
+    Math.min(180, east),
+    Math.min(90, north)
+  ];
+}
+
+/**
  * Maximum zoom level supported by a projection's tile pyramid (i.e.
  * `resolutions.length - 1`). 24 for OSMTILE, matching MapML.js.
  */
@@ -479,6 +547,14 @@ export function gcrsCornersToPcrsBounds(
   return {
     min: [Math.min(swX, neX), Math.min(swY, neY)],
     max: [Math.max(swX, neX), Math.max(swY, neY)]
+  };
+}
+
+/** The PCRS box of a {@link MapmlExtent} (its top-left and bottom-right). */
+export function extentPcrsBounds(extent: MapmlExtent): PcrsBounds {
+  return {
+    min: [extent.topLeft.pcrs.horizontal, extent.bottomRight.pcrs.vertical],
+    max: [extent.bottomRight.pcrs.horizontal, extent.topLeft.pcrs.vertical]
   };
 }
 

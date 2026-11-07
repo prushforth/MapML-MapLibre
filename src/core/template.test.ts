@@ -84,16 +84,27 @@ describe('evaluateTileTemplate', () => {
     }
   });
 
-  it('errors for non-OSMTILE extents and mentions rel="alternate"', () => {
+  it('accepts the CRSs whose tiles are MapLibre quad tiles', () => {
+    for (const units of ['OSMTILE', 'GLOBE', 'WGS84', 'APSTILE'] as const) {
+      const result = evaluateTileTemplate(
+        'https://example.com/{z}/{x}/{y}.png',
+        [zoom, col, row],
+        units
+      );
+      expect(result.kind, units).toBe('maplibre-tile');
+    }
+  });
+
+  it('errors for CBMTILE extents, whose levels are not MapLibre tile levels', () => {
     const result = evaluateTileTemplate(
       'https://example.com/{z}/{x}/{y}.png',
       [zoom, col, row],
-      'GLOBE'
+      'CBMTILE'
     );
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
-      expect(result.reason).toMatch(/GLOBE/);
-      expect(result.reason).toMatch(/alternate/);
+      expect(result.reason).toMatch(/CBMTILE/);
+      expect(result.reason).toMatch(/not yet supported/);
     }
   });
 
@@ -405,17 +416,14 @@ describe('evaluateImageTemplate', () => {
     }
   });
 
-  it('errors for non-OSMTILE extents', () => {
+  it('resolves in any projection (the view snapshot carries its CRS)', () => {
     const result = evaluateImageTemplate(
       'https://wms.example/wms?bbox={xmin},{ymin},{xmax},{ymax}',
       [pcrsWest, pcrsSouth, pcrsEast, pcrsNorth],
-      'GLOBE',
+      'CBMTILE',
       view
     );
-    expect(result.kind).toBe('error');
-    if (result.kind === 'error') {
-      expect(result.reason).toMatch(/GLOBE/);
-    }
+    expect(result.kind).toBe('image');
   });
 
   it('errors when the tref has no variable tokens at all', () => {
@@ -745,18 +753,15 @@ describe('evaluateQueryTemplate', () => {
     }
   });
 
-  it('errors for non-OSMTILE extents', () => {
+  it('resolves in any projection (the snapshots carry its CRS)', () => {
     const result = evaluateQueryTemplate(
       'https://q.example/q?i={i}&j={j}',
       [mapI, mapJ],
-      'GLOBE',
+      'CBMTILE',
       view,
       click
     );
-    expect(result.kind).toBe('error');
-    if (result.kind === 'error') {
-      expect(result.reason).toMatch(/GLOBE/);
-    }
+    expect(result.kind).toBe('query');
   });
 
   it('errors when the tref has no variable tokens at all', () => {
@@ -865,16 +870,13 @@ describe('evaluateFeaturesTemplate', () => {
     }
   });
 
-  it('errors for non-OSMTILE extents', () => {
+  it('resolves in any projection (the view snapshot carries its CRS)', () => {
     const result = evaluateFeaturesTemplate(
       'https://features.example/mapml?z={z}',
       [zoomInp],
-      'GLOBE',
+      'CBMTILE',
       view
     );
-    expect(result.kind).toBe('error');
-    if (result.kind === 'error') {
-      expect(result.reason).toMatch(/GLOBE/);
-    }
+    expect(result.kind).toBe('features');
   });
 });

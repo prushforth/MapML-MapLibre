@@ -60,8 +60,52 @@ Won't-do for v1 (renderer targets Mercator / Globe only):
   Cascading deferrals: `map-projection.test.js`,
   `projectionChange.test.js`, `zoomChangeProjection.test.js`,
   projection-flip `matchMedia`.
-- **Non-OSMTILE projections** (CBMTILE / APSTILE / WGS84) — not going
-  to implement. Blocks custom-TCRS + cross-projection tests
+
+## Non-OSMTILE projections (WGS84 / CBMTILE / APSTILE / custom)  *(in progress)*
+
+Reopened now that MapLibre 6.15+ has `addProjection` (see the
+"MapML-MapLibre: WGS84, APSTILE, CBMTILE, then custom projections" plan).
+
+- Phases 0-2 *(done)*: spike; CRS descriptors ported from MapML.js
+  (`core/projections.ts`); CRSs registered with MapLibre
+  (`renderer/maplibreProjection.ts`, `core/zoomScale.ts` quad grids).
+- Phase 3 — viewer *(done)*: `projection="WGS84|CBMTILE|APSTILE"` is
+  accepted and drawn as EPSG:4326 / 3978 / 5936 (no OSMTILE fallback);
+  `view="globe"` is OSMTILE only (warns, draws a flat map; the view toggle
+  skips globe); the map stays on whole MapML zoom levels like Leaflet's
+  `zoomSnap: 1` (`renderer/zoomSnap.ts` — MapLibre's own `zoomSnap: 1` where
+  MapML levels are whole MapLibre zooms, CBMTILE's resolution table
+  otherwise); `viewer.extent` is MapML.js's pixel-aligned
+  `pixelToPCRSBounds` outside Web Mercator. The scale bar needed no change:
+  MapLibre's, like MapML.js's, measures great-circle distance between two
+  unprojected screen points, so it is ground distance in every CRS.
+  Tests: `map-element.spec.ts` (port of upstream `core/mapElement`, exact
+  CBMTILE extents), `projection-viewer.spec.ts`.
+- Phase 4 — layer types in APSTILE + WGS84 *(done)*: MapML tile `z/x/y` is
+  MapLibre quad tile `(z + k)/x/y` (`zoomScale.ts` `tileZoomOffset`: k = 0
+  for OSMTILE/APSTILE, 1 for WGS84, whose 2×1 zoom 0 sits a level below the
+  quad grid's), so `{z}/{x}/{y}` rasters go through a `mapmlzxytile://`
+  handler where k ≠ 0, and the `{bbox}`-per-tile, `text/mapml` meta-tile and
+  `<map-tile>`-run protocols take k off at the boundary and compute boxes in
+  the extent's CRS. Source zoom ranges add k; source `bounds` are lng/lat
+  boxes around the PCRS bounds (`crs.ts` `pcrsBoundsToLngLatBox`).
+  `rel=image` / `features` / `query` work in every CRS (CBMTILE included):
+  their view snapshot is MapML.js's pixel bounds, and the image is placed
+  by its four corners. Layer / extent / link / feature `zoomTo()` use
+  `renderer.fitPcrsBounds`. Harvested `text/mapml` features convert in the
+  viewer's CRS; the debug tile grid draws any CRS's matrix.
+  Tests: `projection-layers.spec.ts` (every layer type in WGS84 + APSTILE),
+  `projection-alternate.spec.ts` (`rel=alternate` Path A on a WGS84 /
+  APSTILE map: an OSMTILE doc follows its alternate, whose relative `tref`
+  resolves against the alternate doc, with no ping-pong on the back-link).
+  Not done: vector tiles (MVT / pmtiles) outside OSMTILE; inline static
+  `<map-tile>` in a `<map-layer>` (not rendered in any CRS yet).
+  Noticed, not projection-related: a `<map-layer src>` already in the DOM
+  when the element is defined fetches its `src` twice (the upgrade's
+  `attributeChangedCallback('src')` passes the `isConnected` gate, then
+  `connectedCallback` loads again; the load token discards the first).
+- Phase 5 — CBMTILE tile re-gridding; Phase 6 — live projection switching
+  (below); Phase 7 — `defineCustomProjection`; Phase 8 — cross-port tests
   (`customTCRS`, `CustomProjectionLayers`, etc.).
 
 ## ReloadButton / navigation history  *(done; gaps below)*

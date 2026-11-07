@@ -1,4 +1,5 @@
 import type { MapmlProjection } from '../core/projection';
+import type { PcrsBounds } from '../core/crs';
 import type { MapmlView } from '../core/view';
 import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from './FeatureFocusIndex';
@@ -98,6 +99,13 @@ export interface RasterTileLayerOptions {
   bounds?: [number, number, number, number];
   /** When false, the layer is added with `visibility: none`. */
   visible?: boolean;
+  /**
+   * The MapML CRS whose tile matrix the tiles are cut in (the
+   * `<map-extent units>`); OSMTILE when absent. Where MapLibre's quad
+   * tile zoom isn't the CRS's tile zoom (WGS84), the renderer maps one
+   * onto the other.
+   */
+  projection?: string;
 }
 
 /**
@@ -152,6 +160,11 @@ export interface WmsTileLayerOptions {
   bounds?: [number, number, number, number];
   /** When false, the layer is added with `visibility: none`. */
   visible?: boolean;
+  /**
+   * The MapML CRS whose tile matrix the tiles are cut in; OSMTILE when
+   * absent. See {@link RasterTileLayerOptions.projection}.
+   */
+  projection?: string;
 }
 
 /**
@@ -163,8 +176,8 @@ export interface WmsTileLayerOptions {
  * `zoom`. The renderer wraps them behind a `mapmltile://` protocol
  * handler (see {@link MapTileRunLayerOptions.tiles}).
  *
- * OSMTILE only: `col`/`row`/`zoom` map onto the standard Web-Mercator
- * `x`/`y`/`z` grid, so `tiles` keys are `"z/x/y"`.
+ * `tiles` keys are the `<map-tile>`s' own `"zoom/col/row"` in
+ * {@link MapTileRunLayerOptions.projection}'s tile matrix.
  */
 export interface MapTileRunLayerOptions {
   /** Stable id assigned by the caller; used by `remove`. */
@@ -193,6 +206,11 @@ export interface MapTileRunLayerOptions {
   maxzoom?: number;
   /** When false, the layer is added with `visibility: none`. */
   visible?: boolean;
+  /**
+   * The MapML CRS whose tile matrix the `<map-tile>`s are cut in; OSMTILE when
+   * absent. See {@link RasterTileLayerOptions.projection}.
+   */
+  projection?: string;
 }
 
 /**
@@ -207,8 +225,9 @@ export interface MapTileRunLayerOptions {
  * surfaced to {@link onTileParsed} for the owning `<map-link>` to
  * harvest into its own GeoJSON source.
  *
- * OSMTILE only: the tref's `<map-input units="tilematrix">` `col`/`row`
- * map directly onto the Web-Mercator `x`/`y` grid.
+ * The tref's `<map-input units="tilematrix">` `col`/`row` are tiles of
+ * {@link MapmlTileLayerOptions.projection}'s matrix (OSMTILE, WGS84 or
+ * APSTILE).
  */
 export interface MapmlTileLayerOptions {
   /** Stable id assigned by the caller; used by `remove`. */
@@ -262,6 +281,11 @@ export interface MapmlTileLayerOptions {
    * run-source set.
    */
   onTileParsed?: MetaTileParsedCallback;
+  /**
+   * The MapML CRS whose tile matrix the tiles are cut in; OSMTILE when
+   * absent. See {@link RasterTileLayerOptions.projection}.
+   */
+  projection?: string;
 }
 
 /**
@@ -474,6 +498,19 @@ export interface MapRenderer {
   toNativeZoom(zoom: number): number;
   /** The underlying map library's zoom → MapML zoom. */
   toMapmlZoom(nativeZoom: number): number;
+  /**
+   * True while a zoom gesture that stopped between MapML levels waits to
+   * settle on one: its `zoomend` / `moveend` describe a view that is
+   * about to change, which the viewer leaves out of its history.
+   */
+  isSettlingZoom(): boolean;
+  /** The viewport's PCRS bounds in the viewer's projection, or null before init. */
+  getViewPcrsBounds(): PcrsBounds | null;
+  /**
+   * Centre on PCRS `bounds` at the deepest whole MapML level showing all
+   * of them, clamped to the given MapML zoom range.
+   */
+  fitPcrsBounds(bounds: PcrsBounds, options?: { minZoom?: number; maxZoom?: number }): void;
   /**
    * Switch the presentation / camera regime: sets the MapLibre projection
    * and enables or disables interactive rotation + tilt for the given view.

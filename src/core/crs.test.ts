@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  pcrsBoundsToLngLatBox,
+  tileMatrixRows,
   axisPairToPcrsBounds,
   axisToCS,
   axisToXY,
@@ -282,5 +284,32 @@ describe('formatPcrsExtent \u2014 MapML.js envelope shape', () => {
     // At zoom 1 the whole world spans 512 pixels / 2 tiles per axis
     expect(ext.bottomRight.tcrs[1]!.horizontal).toBeCloseTo(512, 6);
     expect(ext.bottomRight.tilematrix[1]!.horizontal).toBeCloseTo(2, 6);
+  });
+});
+
+describe('tileMatrixRows', () => {
+  it('is 2^zoom for the quad-tree CRSs (WGS84 is twice as wide)', () => {
+    for (const p of ['OSMTILE', 'WGS84', 'APSTILE']) {
+      expect(tileMatrixRows(p, 0)).toBe(1);
+      expect(tileMatrixRows(p, 3)).toBe(8);
+    }
+  });
+});
+
+describe('pcrsBoundsToLngLatBox', () => {
+  it('is the box itself in WGS84', () => {
+    const box = pcrsBoundsToLngLatBox('WGS84', { min: [-10, -20], max: [30, 40] });
+    [-10, -20, 30, 40].forEach((v, i) => expect(box[i]).toBeCloseTo(v, 9));
+  });
+
+  it('goes right round and to the pole when the box contains the pole (APSTILE)', () => {
+    const box = pcrsBoundsToLngLatBox('APSTILE', {
+      min: [1000000, 1000000],
+      max: [3000000, 3000000]
+    });
+    expect(box[0]).toBe(-180);
+    expect(box[2]).toBe(180);
+    expect(box[3]).toBe(90);
+    expect(box[1]).toBeGreaterThan(60);
   });
 });

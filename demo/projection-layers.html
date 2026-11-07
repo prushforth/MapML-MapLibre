@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Layer types in any projection</title>
+    <script type="module" src="../src/index.ts"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      One layer per templated layer type, for
+      tests/projection-layers.spec.ts. The /phase4/… endpoints don't
+      exist: the spec answers them. Query parameters, applied below
+      before the viewer upgrades:
+        ?projection=WGS84|APSTILE|CBMTILE|OSMTILE   (default WGS84; also
+                                                     every extent's units)
+        &lat=…&lon=…&zoom=…
+    -->
+    <mapml-viewer data-testid="viewer" projection="WGS84" lat="0" lon="0" zoom="2" width="640" height="480" controls>
+      <map-layer data-testid="zxy" label="z/x/y tiles" checked>
+        <map-extent units="WGS84" checked>
+          <map-input name="z" type="zoom" min="0" max="10"></map-input>
+          <map-input name="x" type="location" units="tilematrix" axis="column"></map-input>
+          <map-input name="y" type="location" units="tilematrix" axis="row"></map-input>
+          <map-link rel="tile" tref="/phase4/tiles/{z}/{x}/{y}.png"></map-link>
+        </map-extent>
+      </map-layer>
+      <map-layer data-testid="bbox" label="bbox tiles" checked>
+        <map-extent units="WGS84" checked>
+          <map-input name="z" type="zoom" min="0" max="10"></map-input>
+          <map-input name="txmin" type="location" units="tilematrix" position="top-left" axis="easting"></map-input>
+          <map-input name="tymin" type="location" units="tilematrix" position="bottom-left" axis="northing"></map-input>
+          <map-input name="txmax" type="location" units="tilematrix" position="top-right" axis="easting"></map-input>
+          <map-input name="tymax" type="location" units="tilematrix" position="top-left" axis="northing"></map-input>
+          <map-link rel="tile" tref="/phase4/wms?bbox={txmin},{tymin},{txmax},{tymax}"></map-link>
+        </map-extent>
+      </map-layer>
+      <map-layer data-testid="mapml-tiles" label="text/mapml tiles" checked>
+        <map-extent units="WGS84" checked>
+          <map-input name="z" type="zoom" min="0" max="10"></map-input>
+          <map-input name="row" type="location" units="tilematrix" axis="row"></map-input>
+          <map-input name="col" type="location" units="tilematrix" axis="column"></map-input>
+          <map-link rel="tile" type="text/mapml" tref="/phase4/mapml/{z}/{col}/{row}.mapml"></map-link>
+        </map-extent>
+      </map-layer>
+      <map-layer data-testid="image" label="image" checked>
+        <map-extent units="WGS84" checked>
+          <map-input name="w" type="width"></map-input>
+          <map-input name="h" type="height"></map-input>
+          <map-input name="xmin" type="location" units="pcrs" position="top-left" axis="easting"></map-input>
+          <map-input name="ymin" type="location" units="pcrs" position="bottom-left" axis="northing"></map-input>
+          <map-input name="xmax" type="location" units="pcrs" position="top-right" axis="easting"></map-input>
+          <map-input name="ymax" type="location" units="pcrs" position="top-left" axis="northing"></map-input>
+          <map-link rel="image" tref="/phase4/image?bbox={xmin},{ymin},{xmax},{ymax}&amp;w={w}&amp;h={h}"></map-link>
+        </map-extent>
+      </map-layer>
+      <map-layer data-testid="features" label="features" checked>
+        <map-extent units="WGS84" checked>
+          <map-input name="xmin" type="location" units="pcrs" position="top-left" axis="easting"></map-input>
+          <map-input name="ymin" type="location" units="pcrs" position="bottom-left" axis="northing"></map-input>
+          <map-input name="xmax" type="location" units="pcrs" position="top-right" axis="easting"></map-input>
+          <map-input name="ymax" type="location" units="pcrs" position="top-left" axis="northing"></map-input>
+          <map-link rel="features" tref="/phase4/features?bbox={xmin},{ymin},{xmax},{ymax}"></map-link>
+        </map-extent>
+      </map-layer>
+      <map-layer data-testid="query" label="query" checked>
+        <map-extent units="WGS84" checked>
+          <map-input name="w" type="width"></map-input>
+          <map-input name="h" type="height"></map-input>
+          <map-input name="i" type="location" units="map" axis="i"></map-input>
+          <map-input name="j" type="location" units="map" axis="j"></map-input>
+          <map-input name="xmin" type="location" units="pcrs" position="top-left" axis="easting"></map-input>
+          <map-input name="ymin" type="location" units="pcrs" position="bottom-left" axis="northing"></map-input>
+          <map-input name="xmax" type="location" units="pcrs" position="top-right" axis="easting"></map-input>
+          <map-input name="ymax" type="location" units="pcrs" position="top-left" axis="northing"></map-input>
+          <map-link rel="query" tref="/phase4/query?bbox={xmin},{ymin},{xmax},{ymax}&amp;w={w}&amp;h={h}&amp;i={i}&amp;j={j}"></map-link>
+        </map-extent>
+      </map-layer>
+    </mapml-viewer>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const viewer = document.querySelector('mapml-viewer');
+      const projection = params.get('projection') ?? 'WGS84';
+      viewer.setAttribute('projection', projection);
+      for (const extent of viewer.querySelectorAll('map-extent')) {
+        extent.setAttribute('units', projection);
+      }
+      for (const name of ['lat', 'lon', 'zoom']) {
+        if (params.has(name)) viewer.setAttribute(name, params.get(name));
+      }
+    </script>
+  </body>
+</html>

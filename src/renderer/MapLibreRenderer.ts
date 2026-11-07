@@ -19,12 +19,22 @@ import type { Locale } from '../i18n/locale';
 import { defaultLocale } from '../i18n/locale';
 import { viewProfile, type MapmlView } from '../core/view';
 import type { MapmlProjection } from '../core/projection';
-import { projectionMaxZoom } from '../core/crs';
 import {
+  gcrsToPcrs,
+  pcrsToGcrs,
+  pcrsToTcrs,
+  projectionMaxZoom,
+  tcrsToPcrs,
+  type PcrsBounds
+} from '../core/crs';
+import {
+  mapLibreResolution,
+  mapLibreZoomSnap,
   toMapLibreZoom,
   toMapLibreZoomExpression,
   toMapmlZoom
 } from '../core/zoomScale';
+import { installZoomSnap, type ZoomSnap } from './zoomSnap';
 import {
   ensureMapLibreProjection,
   whenProjectionReady
@@ -48,6 +58,8 @@ import {
   type FeatureHandleEnvironment
 } from './MapLibreLayers';
 
+const isWholeLevel = (zoom: number): boolean => Math.abs(zoom - Math.round(zoom)) < 1e-6;
+
 const EMPTY_STYLE = {
   version: 8 as const,
   sources: {},
@@ -59,6 +71,8 @@ export class MapLibreRenderer implements MapRenderer {
   /** The viewer's MapML projection; fixes the MapML ↔ MapLibre zoom scale. */
   #projection: MapmlProjection = 'OSMTILE';
   #ready: Promise<void> | undefined;
+  /** Keeps the map on whole MapML zoom levels (see `zoomSnap.ts`). */
+  #zoomSnap: ZoomSnap | undefined;
   /**
    * Shared popup for `<map-featurecaption>` hover / focus tooltips.
    * One popup is reused across every composite feature layer — MapML.js
@@ -260,6 +274,9 @@ export class MapLibreRenderer implements MapRenderer {
       // zoom 0 is MapLibre's -1), so always bound it by the projection.
       minZoom: this.toNativeZoom(minZoom ?? 0),
       maxZoom: this.toNativeZoom(maxZoom ?? projectionMaxZoom(projection)),
+      // Whole MapML levels, as Leaflet's default `zoomSnap: 1` (0 where
+      // the levels aren't a uniform MapLibre grid; see installZoomSnap).
+      zoomSnap: mapLibreZoomSnap(projection),
       attributionControl: false
     };
     if (bearing !== undefined) opts.bearing = bearing;
@@ -283,6 +300,9 @@ export class MapLibreRenderer implements MapRenderer {
     map.keyboard.disable();
 
     this.#map = map;
+    // Before anyone else listens for `zoomend`, so `isSettlingZoom()` is
+    // current when they run.
+    this.#zoomSnap = installZoomSnap(map, projection);
     // Projection is already set via the initial style; apply only the
     // interaction locks (drag-rotate / touch-pitch) for this view, which
     // don't require the style to be loaded.
@@ -414,6 +434,66 @@ export class MapLibreRenderer implements MapRenderer {
     return toMapmlZoom(this.#projection, nativeZoom);
   }
 
+  isSettlingZoom(): boolean {
+    return this.#zoomSnap?.isSettling() ?? false;
+  }
+
+  /**
+   * The viewport's PCRS bounds — MapML.js's
+   * `Util.pixelToPCRSBounds(map.getPixelBounds(), zoom, projection)`:
+   * the viewport in TCRS pixels at the current zoom, its top-left
+   * rounded to a whole pixel as Leaflet rounds its pixel origin.
+   * Ignores bearing and pitch, which Leaflet doesn't have.
+   */
+  getViewPcrsBounds(): PcrsBounds | null {
+    const map = this.#map;
+    if (!map) return null;
+    const p = this.#projection;
+    const fractional = this.getZoom();
+    // A whole level read back through MapLibre's zoom is a hair off it.
+    const zoom = isWholeLevel(fractional) ? Math.round(fractional) : fractional;
+    const c = map.getCenter();
+    const [x, y] = gcrsToPcrs(p, c.lng, c.lat);
+    const center = pcrsToTcrs(p, x, y, zoom);
+    const { clientWidth: w, clientHeight: h } = map.getContainer();
+    const left = Math.round(center.horizontal - w / 2);
+    const top = Math.round(center.vertical - h / 2);
+    const [minX, maxY] = tcrsToPcrs(p, left, top, zoom);
+    const [maxX, minY] = tcrsToPcrs(p, left + w, top + h, zoom);
+    return { min: [minX, minY], max: [maxX, maxY] };
+  }
+
+  /**
+   * Centre the view on PCRS `bounds` at the deepest whole MapML level
+   * that shows all of them, clamped to `minZoom` / `maxZoom` (MapML
+   * zooms) — Leaflet's `fitBounds` with `zoomSnap: 1`. Fitting in PCRS
+   * rather than through MapLibre's lng/lat `fitBounds` keeps the box a
+   * box in a conic or polar CRS, where a lng/lat box bulges.
+   */
+  fitPcrsBounds(
+    bounds: PcrsBounds,
+    { minZoom, maxZoom }: { minZoom?: number; maxZoom?: number } = {}
+  ): void {
+    const map = this.#map;
+    if (!map) return;
+    const width = bounds.max[0] - bounds.min[0];
+    const height = bounds.max[1] - bounds.min[1];
+    const { clientWidth: w, clientHeight: h } = map.getContainer();
+    const res = Math.max(width / w, height / h);
+    let zoom =
+      res > 0 && Number.isFinite(res)
+        ? Math.floor(this.toMapmlZoom(Math.log2(mapLibreResolution(this.#projection, 0) / res)) + 1e-6)
+        : this.getZoom();
+    if (maxZoom !== undefined) zoom = Math.min(zoom, maxZoom);
+    if (minZoom !== undefined) zoom = Math.max(zoom, minZoom);
+    const center = pcrsToGcrs(
+      this.#projection,
+      (bounds.min[0] + bounds.max[0]) / 2,
+      (bounds.min[1] + bounds.max[1]) / 2
+    );
+    map.jumpTo({ center, zoom: this.toNativeZoom(zoom) });
+  }
+
   /**
    * The view's camera profile, drawn in the viewer's projection. OSMTILE
    * uses the view's MapLibre projection (`mercator` / `globe`); any other
@@ -474,6 +554,8 @@ export class MapLibreRenderer implements MapRenderer {
   }
 
   destroy(): void {
+    this.#zoomSnap?.destroy();
+    this.#zoomSnap = undefined;
     this.#featurePopup?.remove();
     this.#featurePopup = undefined;
     this.#featureContentPopup?.remove();

@@ -1,4 +1,5 @@
 import {
+  extentPcrsBounds,
   formatPcrsExtent,
   projectionMaxZoom,
   projectionPcrsBounds,
@@ -1044,12 +1045,10 @@ export class MapLayer extends HTMLElement {
   /**
    * Pan + zoom the viewer to this layer's extent.
    *
-   * Reads the layer's own {@link MapLayer.extent} envelope, calls
-   * MapLibre's `fitBounds` on the `topLeft.gcrs` / `bottomRight.gcrs`
-   * corners with `maxZoom = ext.zoom.maxZoom`, and bumps up to
-   * `minZoom` if `fitBounds` naturally lands below it. Matches
-   * MapML.js's `<map-layer>.zoomTo` \u2192 `Util.getMaxZoom(bounds, map,
-   * minZoom, maxZoom)` behaviour.
+   * Fits the PCRS box of the layer's own {@link MapLayer.extent} at the
+   * deepest whole level that shows it, clamped to its zoom range
+   * (`renderer.fitPcrsBounds`). Matches MapML.js's `<map-layer>.zoomTo`:
+   * `Util.getMaxZoom(bounds, map, minZoom, maxZoom)`.
    */
   /**
    * Resolves once the layer is attached to a viewer and, for a remote
@@ -1093,24 +1092,10 @@ export class MapLayer extends HTMLElement {
     if (!renderer || !map) return;
     const ext = this.extent;
     if (ext === null) return;
-    const west = ext.topLeft.gcrs.horizontal;
-    const north = ext.topLeft.gcrs.vertical;
-    const east = ext.bottomRight.gcrs.horizontal;
-    const south = ext.bottomRight.gcrs.vertical;
-    map.fitBounds(
-      [
-        [west, south],
-        [east, north]
-      ],
-      {
-        animate: false,
-        padding: 0,
-        maxZoom: renderer.toNativeZoom(ext.zoom.maxZoom)
-      }
-    );
-    if (renderer.getZoom() < ext.zoom.minZoom) {
-      map.setZoom(renderer.toNativeZoom(ext.zoom.minZoom));
-    }
+    renderer.fitPcrsBounds(extentPcrsBounds(ext), {
+      minZoom: ext.zoom.minZoom,
+      maxZoom: ext.zoom.maxZoom
+    });
   }
 
   /**

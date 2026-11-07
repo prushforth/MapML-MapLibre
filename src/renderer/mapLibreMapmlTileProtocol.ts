@@ -95,6 +95,16 @@ export interface MetaTileConfig {
   scheme?: 'xyz' | 'tms';
   /** Fired once per unique tile after parse (feature harvest + run growth). */
   onTileParsed?: MetaTileParsedCallback;
+  /** The MapML CRS the tiles are cut in; OSMTILE when absent. */
+  projection?: string;
+  /**
+   * MapLibre quad tile zoom − MapML tile zoom (`zoomScale.ts`
+   * `tileZoomOffset`); 0 when absent. The handler takes it off the
+   * requested zoom, so everything past it — parse keys,
+   * `map-tile[zoom]` matching, {@link harvestMetaTile} — is in MapML's
+   * tile matrix.
+   */
+  zoomOffset?: number;
 }
 
 /**
@@ -179,7 +189,8 @@ async function parseMetaTile(
         config.scheme ?? 'xyz',
         z,
         x,
-        y
+        y,
+        config.projection
       )
     : config.template
         .split('{z}')
@@ -337,13 +348,10 @@ export function ensureMapmlMetaTileProtocol(): void {
       return { data: await decodeBlankTile() };
     }
 
-    const { pending } = ensureMetaTileParse(
-      parsed.id,
-      config,
-      parsed.z,
-      parsed.x,
-      parsed.y
-    );
+    // MapLibre's quad tile → MapML's tile; above MapML's zoom 0 there is none.
+    const z = parsed.z - (config.zoomOffset ?? 0);
+    if (z < 0) return { data: await decodeBlankTile() };
+    const { pending } = ensureMetaTileParse(parsed.id, config, z, parsed.x, parsed.y);
     const tile = await pending;
 
     const src = tile.runs[parsed.run];

@@ -90,6 +90,17 @@ function computeQuadGrid(crs: TiledCrs): QuadGrid {
   };
 }
 
+/**
+ * MapLibre's quad tile zoom minus MapML's tile zoom (`k`) where MapML's
+ * tiles are MapLibre's (OSMTILE and APSTILE 0, WGS84 1: quad tile
+ * `(z + k)/x/y` is MapML tile `z/x/y`, same PCRS box), or `null` where
+ * they aren't (CBMTILE).
+ */
+export function tileZoomOffset(projection: Projection): number | null {
+  const grid = quadGrid(projection);
+  return grid.native ? grid.k : null;
+}
+
 /** The MapLibre zoom that shows MapML zoom `z` at MapML.js's scale. */
 export function toMapLibreZoom(projection: Projection, z: number): number {
   const grid = quadGrid(projection);
@@ -127,6 +138,56 @@ export function toMapLibreZoomExpression(
  */
 export function wholeMapmlZoom(zoom: number): number {
   return Math.floor(zoom + 1e-6);
+}
+
+/** The CRS units per pixel MapLibre draws at its zoom `m`. */
+export function mapLibreResolution(projection: Projection, m: number): number {
+  return quadGrid(projection).extentAtZoom0 / (MAPLIBRE_WORLD_SIZE * 2 ** m);
+}
+
+/**
+ * The uniform MapLibre `zoomSnap` that lands on whole MapML levels, or 0
+ * when none does. Leaflet's default `zoomSnap: 1` keeps MapML.js on whole
+ * levels; where MapML zoom = MapLibre zoom + an integer (OSMTILE,
+ * WGS84, APSTILE) MapLibre's own `zoomSnap: 1` does the same. CBMTILE's
+ * levels are cartographic scales, unevenly spaced on MapLibre's scale,
+ * so it is snapped through {@link snapMapLibreZoom} instead.
+ */
+export function mapLibreZoomSnap(projection: Projection): number {
+  const grid = quadGrid(projection);
+  return grid.native && Number.isInteger(grid.zoomOffset) ? 1 : 0;
+}
+
+/** Tolerance for "already on a whole MapML level". */
+const LEVEL_EPSILON = 1e-6;
+
+/** Whether MapLibre zoom `m` shows a whole MapML level. */
+export function isWholeMapmlLevel(projection: Projection, m: number): boolean {
+  const z = toMapmlZoom(projection, m);
+  return Math.abs(z - Math.round(z)) < LEVEL_EPSILON;
+}
+
+/**
+ * MapLibre zoom `m` moved onto a whole MapML level — the zoom Leaflet's
+ * `zoomSnap: 1` would land on. With no `direction` the nearest level
+ * (`_limitZoom`); a positive one snaps up and a negative one down, as
+ * MapLibre's `evaluateZoomSnap` does for a zoom-in / zoom-out
+ * (`fitBounds` snaps down so the bounds fit, as Leaflet's
+ * `getBoundsZoom`).
+ */
+export function snapMapLibreZoom(
+  projection: Projection,
+  m: number,
+  direction = 0
+): number {
+  const z = toMapmlZoom(projection, m);
+  const level =
+    direction > 0
+      ? Math.ceil(z - LEVEL_EPSILON)
+      : direction < 0
+        ? Math.floor(z + LEVEL_EPSILON)
+        : Math.round(z);
+  return toMapLibreZoom(projection, level);
 }
 
 /** The MapML zoom shown at MapLibre zoom `m` (fractional between levels). */

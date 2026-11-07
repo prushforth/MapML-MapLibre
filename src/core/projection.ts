@@ -1,23 +1,19 @@
 /**
- * MapML projection identifiers, partitioned by whether the MapLibre renderer
- * can actually draw them.
+ * The MapML projection names a `<mapml-viewer projection>` accepts.
  *
- * MapLibre GL JS exposes only three projection identifiers (`mercator`,
- * `globe`, `vertical-perspective`) and accepts tile sources in the Web
- * Mercator (EPSG:3857) grid only — `globe` and `vertical-perspective` are
- * camera transforms over Mercator data, not separate tile grids. The
- * Leaflet-based MapML.js additionally supports `WGS84`, `CBMTILE` and
- * `APSTILE` because Leaflet allows arbitrary CRS plug-ins; MapLibre does
- * not, and there is no public API for registering a non-Mercator tile grid.
+ * MapML.js defines `OSMTILE`, `WGS84`, `CBMTILE` and `APSTILE`
+ * (`src/mapml/GlobalM.js`); the port draws each of them: OSMTILE as
+ * MapLibre's built-in `mercator`, the others as projections registered
+ * with MapLibre's `addProjection` (see `renderer/maplibreProjection.ts`).
+ * `GLOBE` is the port's deprecated alias of OSMTILE drawn on the globe;
+ * the viewer folds it into `view="globe"`.
  *
- * Authors targeting `WGS84`/`CBMTILE`/`APSTILE` should provide a
- * `<map-link rel="alternate" projection="OSMTILE" href="…">` so the viewer
- * can negotiate to a Mercator equivalent. Until that negotiation is wired
- * in (see TODO.md), the viewer warns and falls back to `OSMTILE`.
+ * Any other name is undefined: the viewer warns and falls back to
+ * OSMTILE (`M.FALLBACK_PROJECTION`).
  */
 
-/** Projections the MapLibre renderer can actually draw. */
-export const MAPML_PROJECTIONS = ['OSMTILE', 'GLOBE'] as const;
+/** Projections the viewer accepts. */
+export const MAPML_PROJECTIONS = ['OSMTILE', 'WGS84', 'CBMTILE', 'APSTILE', 'GLOBE'] as const;
 
 export type MapmlProjection = (typeof MAPML_PROJECTIONS)[number];
 
@@ -26,22 +22,9 @@ export function isMapmlProjection(value: string): value is MapmlProjection {
 }
 
 /**
- * Projections defined by MapML.js / the MapML vocabulary but **not** drawable
- * by this MapLibre-backed viewer. Recognising these by name lets the viewer
- * emit an actionable warning (pointing at `rel="alternate"`) instead of the
- * generic "Undefined projection" message reserved for truly unknown names.
+ * Whether `projection` is drawn in Web Mercator — the only projection
+ * MapLibre's globe can draw (OSMTILE and its `GLOBE` alias).
  */
-export const MAPML_RENDERER_UNSUPPORTED_PROJECTIONS = [
-  'WGS84',
-  'CBMTILE',
-  'APSTILE'
-] as const;
-
-export type UnsupportedMapmlProjection =
-  (typeof MAPML_RENDERER_UNSUPPORTED_PROJECTIONS)[number];
-
-export function isUnsupportedMapmlProjection(
-  value: string
-): value is UnsupportedMapmlProjection {
-  return (MAPML_RENDERER_UNSUPPORTED_PROJECTIONS as readonly string[]).includes(value);
+export function isWebMercatorProjection(projection: string): boolean {
+  return projection === 'OSMTILE' || projection === 'GLOBE';
 }

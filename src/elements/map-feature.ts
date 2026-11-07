@@ -1,4 +1,5 @@
 import {
+  extentPcrsBounds,
   formatPcrsExtent,
   pcrsToGcrs,
   projectionMaxZoom,
@@ -260,12 +261,13 @@ export class MapFeature extends HTMLElement {
    * `<map-multipolygon>` identically, and the intent is clearly
    * "paint the whole multi-polygon this colour").
    */
-  toGeoJsonFeatures(): GeoJSON.Feature[] {
+  toGeoJsonFeatures(options: { projection?: string } = {}): GeoJSON.Feature[] {
     const geometry = this.querySelector(':scope > map-geometry');
     if (geometry === null) return [];
     const shapesWithSource = shapesFromGeometryWithSource(geometry);
     if (shapesWithSource.length === 0) return [];
-    const projection = this.viewer?.projection ?? 'OSMTILE';
+    // A detached feature (a harvested tile's) has no viewer to ask.
+    const projection = options.projection ?? this.viewer?.projection ?? 'OSMTILE';
     // Shared properties across every emitted shape from this feature.
     // Per-shape `class` is added below; everything else (caption,
     // min/max/zoom, centroid, propertiesHtml) is feature-scoped.
@@ -446,31 +448,26 @@ export class MapFeature extends HTMLElement {
     if (!renderer || !map) return;
     const ext = this.extent;
     if (ext === null) return;
-    const west = ext.topLeft.gcrs.horizontal;
-    const north = ext.topLeft.gcrs.vertical;
-    const east = ext.bottomRight.gcrs.horizontal;
-    const south = ext.bottomRight.gcrs.vertical;
+    const bounds = extentPcrsBounds(ext);
     const shapes = this.shapes;
     const isPoint = shapes.length === 1 && shapes[0]?.kind === 'Point';
-    if (isPoint || (west === east && north === south)) {
+    if (
+      isPoint ||
+      (bounds.min[0] === bounds.max[0] && bounds.min[1] === bounds.max[1])
+    ) {
       // Point (or any zero-area geometry) — jumpTo lands us at a
       // useful zoom rather than fitting the point's tile-sized extent.
       map.jumpTo({
-        center: [(west + east) / 2, (north + south) / 2],
+        center: pcrsToGcrs(
+          ext.projection,
+          (bounds.min[0] + bounds.max[0]) / 2,
+          (bounds.min[1] + bounds.max[1]) / 2
+        ),
         zoom: renderer.toNativeZoom(this.zoom)
       });
       return;
     }
-    map.fitBounds(
-      [
-        [west, south],
-        [east, north]
-      ],
-      { animate: false, padding: 0, maxZoom: renderer.toNativeZoom(this.max) }
-    );
-    if (renderer.getZoom() < this.min) {
-      map.setZoom(renderer.toNativeZoom(this.min));
-    }
+    renderer.fitPcrsBounds(bounds, { minZoom: this.min, maxZoom: this.max });
   }
 
   /**

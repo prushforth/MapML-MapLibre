@@ -12,7 +12,13 @@
  *
  * The list is intentionally open-ended — future values (`table`, …) can be
  * added here, and unknown authored values warn + fall back to `map`.
+ *
+ * `globe` is OSMTILE only: MapLibre's globe draws Web Mercator tiles on a
+ * sphere, and a CRS registered with `addProjection` (WGS84, CBMTILE,
+ * APSTILE) is flat. `perspective` (pitch + bearing) works in every
+ * projection. See {@link isViewAvailable}.
  */
+import { isWebMercatorProjection } from './projection';
 
 export const MAPML_VIEWS = ['map', 'globe', 'perspective'] as const;
 
@@ -47,8 +53,21 @@ export function viewProfile(view: MapmlView): ViewProfile {
   }
 }
 
-/** The next view in the cycle `map → globe → perspective → map`. */
-export function nextView(view: MapmlView): MapmlView {
-  const i = MAPML_VIEWS.indexOf(view);
-  return MAPML_VIEWS[(i + 1) % MAPML_VIEWS.length]!;
+/** Whether `view` can be drawn in `projection` (`globe` needs Web Mercator). */
+export function isViewAvailable(view: MapmlView, projection: string): boolean {
+  return view !== 'globe' || isWebMercatorProjection(projection);
+}
+
+/**
+ * The next view in the cycle `map → globe → perspective → map`, skipping
+ * the views `projection` can't draw (`map → perspective → map` outside
+ * OSMTILE).
+ */
+export function nextView(view: MapmlView, projection = 'OSMTILE'): MapmlView {
+  let i = MAPML_VIEWS.indexOf(view);
+  for (let n = 0; n < MAPML_VIEWS.length; n++) {
+    i = (i + 1) % MAPML_VIEWS.length;
+    if (isViewAvailable(MAPML_VIEWS[i]!, projection)) return MAPML_VIEWS[i]!;
+  }
+  return view;
 }

@@ -11,6 +11,8 @@ import { nextView, type MapmlView } from '../core/view';
  * LayerControl. A single button shows the current view's icon; activating
  * it advances to the next mode in the cycle `map → globe → perspective →
  * map` by assigning the viewer's live {@link MapmlViewer.view} setter.
+ * Outside OSMTILE the cycle skips `globe`, which MapLibre draws in Web
+ * Mercator only.
  *
  * The button stays in sync with programmatic / history-driven view changes
  * by listening for the viewer's `mapml:viewchanged` event.
@@ -92,7 +94,7 @@ export class ViewControl implements IControl {
     event.stopPropagation();
     // Drive the viewer through its public `view` setter: the control
     // states intent ("next mode"), the viewer owns the mechanics.
-    this.#viewer.view = nextView(this.#viewer.view);
+    this.#viewer.view = nextView(this.#viewer.view, this.#viewer.projection);
   };
 
   /** Sync the icon + label to the viewer's current view. */
@@ -104,7 +106,7 @@ export class ViewControl implements IControl {
     this.#icon.className = `mapml-view-button-icon mapml-view-icon-${view}`;
     this.#icon.textContent = VIEW_GLYPH[view];
     const name = VIEW_LABEL[view](locale);
-    const upcoming = VIEW_LABEL[nextView(view)](locale);
+    const upcoming = VIEW_LABEL[nextView(view, this.#viewer.projection)](locale);
     const label = `${locale.btnView}: ${name} (${upcoming})`;
     this.#button.title = label;
     this.#button.setAttribute('aria-label', label);

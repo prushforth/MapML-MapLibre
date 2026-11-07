@@ -108,14 +108,23 @@ test.describe('lat / lon / zoom attribute reflection', () => {
     expect(attrs.zoom).toBe('5');
   });
 
-  test('fractional MapLibre zoom is truncated to the integer part on reflection', async ({
+  test('a fractional zoom lands on the nearest whole level (Leaflet zoomSnap: 1)', async ({
     page
   }) => {
-    // MapLibre zoom is fractional; MapML zoom axis is integer.
-    // MapML.js's `set zoom(val)` runs `parseInt(val, 10)` before
-    // writing the attribute, so 4.7 → "4".
+    // MapML.js's Leaflet map snaps every zoom to a whole level
+    // (`_limitZoom` rounds), so a jump to 4.7 shows — and reflects — 5.
     await jumpAndAwaitMoveend(page, 0, 0, 4.7);
     const zoomAttr = await page.locator('mapml-viewer').evaluate((el) => el.getAttribute('zoom'));
+    expect(zoomAttr).toBe('5');
+  });
+
+  test('the zoom setter truncates a fractional value to its integer part', async ({ page }) => {
+    // MapML.js's `set zoom(val)` runs `parseInt(val, 10)` before writing
+    // the attribute, so 4.7 → "4".
+    const zoomAttr = await page.locator('mapml-viewer').evaluate((el) => {
+      (el as HTMLElement & { zoom: number }).zoom = 4.7;
+      return el.getAttribute('zoom');
+    });
     expect(zoomAttr).toBe('4');
   });
 

@@ -5,7 +5,6 @@ import {
   formatPcrsExtent,
   gcrsCornersToPcrsBounds,
   pcrsBoundsOverlap,
-  pcrsToGcrs,
   projectionMaxZoom,
   projectionPcrsBounds,
   type MapmlExtent,
@@ -18,8 +17,12 @@ import {
 } from '../core/geojson2mapml';
 import { parseExtentMeta, parseZoomMeta, type ExtentMeta, type ZoomMeta } from '../core/mapMeta';
 import { prettyPrintMapml } from '../core/prettyPrintMapml';
-import { isMapmlProjection, isUnsupportedMapmlProjection, type MapmlProjection } from '../core/projection';
-import { isMapmlView, viewProfile, type MapmlView } from '../core/view';
+import {
+  isMapmlProjection,
+  isWebMercatorProjection,
+  type MapmlProjection
+} from '../core/projection';
+import { isMapmlView, isViewAvailable, viewProfile, type MapmlView } from '../core/view';
 import { VIEWER_SELECTOR } from '../core/shadow';
 import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
 import type { RendererInitOptions } from '../renderer/MapRenderer';
@@ -783,7 +786,7 @@ ${debugOverlayCss}`;
       // attribute re-enters here, but by then `next === this.#view`, so
       // it's a no-op — that comparison is the re-entrancy guard.
       const next: MapmlView =
-        newValue !== null && isMapmlView(newValue) ? newValue : 'map';
+        newValue !== null && isMapmlView(newValue) ? this.#availableView(newValue) : 'map';
       if (newValue !== null && !isMapmlView(newValue)) {
         console.warn(`Undefined view: ${newValue}; falling back to "map".`);
       }
@@ -1194,7 +1197,7 @@ ${debugOverlayCss}`;
 
     const switchingView = options.view !== undefined && options.view !== this.#view;
     if (options.view !== undefined) {
-      const nextView = isMapmlView(options.view) ? options.view : 'map';
+      const nextView = isMapmlView(options.view) ? this.#availableView(options.view) : 'map';
       this.#applyView(nextView);
     }
 
@@ -1389,24 +1392,28 @@ ${debugOverlayCss}`;
   }
 
   /**
-   * Emit a console warning for `projection` values that the renderer cannot
-   * use. Distinguishes the two failure modes:
-   *   - **Unsupported**: a name that is defined by MapML but unavailable on
-   *     MapLibre (`WGS84`, `CBMTILE`, `APSTILE`).
-   *   - **Undefined**: any other unknown string.
-   * In both cases the viewer falls back to `OSMTILE`.
+   * Warn about a `projection` that names no MapML CRS; the viewer falls
+   * back to `OSMTILE` (MapML.js `M.FALLBACK_PROJECTION`). MapML.js throws
+   * `Undefined projection: …` from its `whenProjectionDefined` rejection.
    */
   #warnIfBadProjection(value: string): void {
     if (isMapmlProjection(value)) return;
-    if (isUnsupportedMapmlProjection(value)) {
-      console.warn(
-        `MapML projection "${value}" is not supported by the MapLibre renderer; ` +
-          `falling back to OSMTILE. Provide a <map-link rel="alternate" ` +
-          `projection="OSMTILE" href="…"> for a Mercator equivalent.`
-      );
-    } else {
-      console.warn(`Undefined projection: ${value}`);
-    }
+    console.warn(`Undefined projection: ${value}`);
+  }
+
+  /**
+   * `view` if the viewer's projection can draw it, else `map`. MapLibre's
+   * globe draws Web Mercator tiles on a sphere; a projection registered
+   * with `addProjection` (WGS84, CBMTILE, APSTILE) is flat only.
+   */
+  #availableView(view: MapmlView): MapmlView {
+    const projection = this.projection;
+    if (isViewAvailable(view, projection)) return view;
+    console.warn(
+      `view="${view}" needs projection="OSMTILE"; drawing projection="${projection}" ` +
+        `as a flat "map" view.`
+    );
+    return 'map';
   }
 
   /**
@@ -1419,7 +1426,7 @@ ${debugOverlayCss}`;
   #resolveInitialView(): MapmlView {
     const attr = this.getAttribute('view');
     if (attr !== null) {
-      if (isMapmlView(attr)) return attr;
+      if (isMapmlView(attr)) return this.#availableView(attr);
       console.warn(`Undefined view: ${attr}; falling back to "map".`);
       return 'map';
     }
@@ -1460,20 +1467,8 @@ ${debugOverlayCss}`;
     const map = this.#renderer.map;
     if (!map) return null;
     const projection = this.projection;
-
-    // MapLibre's `map.getBounds()` can wrap horizontally when zoomed
-    // out (returning e.g. west < -180\u00b0 or east > 180\u00b0 to describe
-    // multiple visible world copies). MapML.js's Leaflet map never
-    // wraps, so its `viewer.extent` bbox always sits within the
-    // primary world. Clamp to [-180, 180] for portability so
-    // `topLeft.pcrs`/`.gcrs` stay inside the projection's valid range
-    // and cross-implementation code reads the same values.
-    const b = map.getBounds();
-    const west = Math.max(-180, Math.min(180, b.getWest()));
-    const east = Math.max(-180, Math.min(180, b.getEast()));
-    const south = Math.max(-90, Math.min(90, b.getSouth()));
-    const north = Math.max(-90, Math.min(90, b.getNorth()));
-    const pcrs = gcrsCornersToPcrsBounds([west, south], [east, north]);
+    const pcrs = this.#viewPcrsBounds({ wrap: false });
+    if (pcrs === null) return null;
 
     // MapML.js prefers `map.getMinZoom()` / `getMaxZoom()` when the
     // author set them (via `<map-meta name="zoom">` \u2014 which we
@@ -1939,8 +1934,11 @@ ${debugOverlayCss}`;
       const delta = e.key === '=' || e.key === '+' ? 1 : -1;
       const magnitude = e.shiftKey ? 3 : 1;
       e.preventDefault();
+      // Leaflet's keyboard zoom steps from its (whole) current level.
       map.setZoom(
-        this.#renderer.toNativeZoom(this.#renderer.getZoom() + delta * magnitude)
+        this.#renderer.toNativeZoom(
+          Math.round(this.#renderer.getZoom()) + delta * magnitude
+        )
       );
       return;
     }
@@ -2221,20 +2219,7 @@ ${debugOverlayCss}`;
     if (!hasExplicitView) {
       const extentMeta = this.#findViewerExtentMeta();
       if (extentMeta !== null) {
-        const [minLon, minLat] = pcrsToGcrs(
-          this.projection,
-          extentMeta.bounds.min[0],
-          extentMeta.bounds.min[1]
-        );
-        const [maxLon, maxLat] = pcrsToGcrs(
-          this.projection,
-          extentMeta.bounds.max[0],
-          extentMeta.bounds.max[1]
-        );
-        map.fitBounds([[minLon, minLat], [maxLon, maxLat]], {
-          animate: false,
-          padding: 0
-        });
+        this.#renderer.fitPcrsBounds(extentMeta.bounds);
         if (extentMeta.zoom !== undefined) {
           map.setZoom(this.#renderer.toNativeZoom(extentMeta.zoom));
         }
@@ -2367,6 +2352,9 @@ ${debugOverlayCss}`;
   // view first (MapML.js calls `_updateMapCenter()` here too): listeners
   // read `zoom` / `matchMedia('(map-zoom: …)')`, which use the attribute.
   #onZoomEnd = (): void => {
+    // A gesture that stopped between zoom levels is about to settle on
+    // one; MapML.js's map never shows the in-between view.
+    if (this.#renderer.isSettlingZoom()) return;
     this.#updateViewAttrs();
     this.dispatchEvent(
       new CustomEvent('zoomend', { detail: { target: this } })
@@ -2374,6 +2362,7 @@ ${debugOverlayCss}`;
   };
 
   #onMoveEnd = (): void => {
+    if (this.#renderer.isSettlingZoom()) return;
     // Reflect the new centre / zoom back to `lat` / `lon` / `zoom`
     // attributes on every moveend — even on traversal (back /
     // forward / reload) calls, so scripts reading the attributes
@@ -2840,15 +2829,34 @@ ${debugOverlayCss}`;
    * `PcrsBounds` needed for overlap testing.
    */
   #currentViewPcrsBounds(): PcrsBounds | null {
+    return this.#viewPcrsBounds({ wrap: true });
+  }
+
+  /**
+   * The view's PCRS bounds. Outside Web Mercator they are MapML.js's
+   * `Util.pixelToPCRSBounds(map.getPixelBounds(), …)`: the centre plus
+   * or minus half the viewport at the current resolution — a registered
+   * MapLibre projection's `getBounds()` is the lng/lat box around the
+   * viewport's corners, which in a conic or polar CRS is not the
+   * viewport.
+   *
+   * OSMTILE keeps MapLibre's `getBounds()`. MapLibre wraps the world
+   * when zoomed out, reporting e.g. west < -180° for the visible world
+   * copies, where MapML.js's Leaflet map never wraps: with `wrap: false`
+   * longitudes are clamped to [-180, 180] so `viewer.extent` stays in the
+   * primary world, as MapML.js's does; with `wrap: true` they are left
+   * as reported (past the antimeridian, e.g. west 53, east 263), which
+   * {@link #viewOverlapsLayers} compares with the layers' world copies.
+   */
+  #viewPcrsBounds({ wrap }: { wrap: boolean }): PcrsBounds | null {
     const map = this.#renderer.map;
     if (!map) return null;
-    // Longitudes are left unclamped: past the antimeridian MapLibre
-    // reports e.g. west 53, east 263, which {@link #viewOverlapsLayers}
-    // compares with the layers' world copies.
+    if (!isWebMercatorProjection(this.projection)) return this.#renderer.getViewPcrsBounds();
     const b = map.getBounds();
+    const clampLon = (lon: number): number => (wrap ? lon : Math.max(-180, Math.min(180, lon)));
     const south = Math.max(-90, Math.min(90, b.getSouth()));
     const north = Math.max(-90, Math.min(90, b.getNorth()));
-    return gcrsCornersToPcrsBounds([b.getWest(), south], [b.getEast(), north]);
+    return gcrsCornersToPcrsBounds([clampLon(b.getWest()), south], [clampLon(b.getEast()), north]);
   }
 
   /**
@@ -2859,6 +2867,8 @@ ${debugOverlayCss}`;
    * layer bounds a world either way gives the same answer.
    */
   #viewOverlapsLayers(view: PcrsBounds, layers: PcrsBounds): boolean {
+    // A registered MapLibre projection is a bounded plane: no world copies.
+    if (!isWebMercatorProjection(this.projection)) return pcrsBoundsOverlap(view, layers);
     const whole = projectionPcrsBounds(this.projection);
     const world = whole.max[0] - whole.min[0];
     return [-world, 0, world].some((dx) =>

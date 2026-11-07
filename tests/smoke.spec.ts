@@ -567,11 +567,10 @@ test.describe('element API', () => {
     await expect.poll(() => warnings.find((w) => /Undefined projection: unknown/.test(w))).toBeDefined();
   });
 
-  test('MapML-defined-but-renderer-unsupported projections warn with rel="alternate" guidance and fall back to OSMTILE', async ({ page }) => {
-    // The three names below are valid MapML projections but cannot be
-    // rendered by MapLibre. The viewer must emit a distinct warning for
-    // them (pointing at the rel="alternate" escape hatch) instead of the
-    // generic "Undefined projection" message.
+  test('MapML.js projections (WGS84, CBMTILE, APSTILE) are accepted without warning', async ({ page }) => {
+    // MapML.js defines these in GlobalM.js; the viewer draws them as
+    // projections registered with MapLibre, so neither the generic
+    // "Undefined projection" warning nor a fallback to OSMTILE applies.
     const warnings: string[] = [];
     page.on('console', (msg) => {
       if (msg.type() === 'warning') warnings.push(msg.text());
@@ -582,28 +581,15 @@ test.describe('element API', () => {
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
     for (const name of ['WGS84', 'CBMTILE', 'APSTILE']) {
-      warnings.length = 0;
       await viewer.evaluate((el, value) => {
         (el as unknown as { projection: string }).projection = value;
       }, name);
-
-      await expect
-        .poll(() =>
-          warnings.find((w) =>
-            new RegExp(
-              `MapML projection "${name}" is not supported by the MapLibre renderer`
-            ).test(w)
-          )
-        )
-        .toBeDefined();
-      // Should NOT have emitted the generic "Undefined projection" message.
-      expect(warnings.find((w) => /^Undefined projection:/.test(w))).toBeUndefined();
-      // And the viewer reports OSMTILE via its getter (fallback).
       const projection = await viewer.evaluate(
         (el) => (el as unknown as { projection: string }).projection
       );
-      expect(projection).toBe('OSMTILE');
+      expect(projection).toBe(name);
     }
+    expect(warnings.filter((w) => /projection/i.test(w))).toEqual([]);
   });
 
   test('width and height attributes resize the host element', async ({ page }) => {

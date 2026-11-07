@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isWholeMapmlLevel,
+  mapLibreResolution,
+  mapLibreZoomSnap,
   quadGrid,
+  snapMapLibreZoom,
+  tileZoomOffset,
   toMapLibreZoom,
   toMapLibreZoomExpression,
   toMapmlZoom,
@@ -8,8 +13,6 @@ import {
 } from './zoomScale';
 import { tiledCrs } from './projections';
 
-/** MapLibre's resolution at zoom m: extentAtZoom0 / (512 · 2^m). */
-const mapLibreResolution = (p: string, m: number) => quadGrid(p).extentAtZoom0 / (512 * 2 ** m);
 
 describe('quadGrid', () => {
   it('OSMTILE, APSTILE: one MapML zoom-0 tile is MapLibre tile 0/0/0', () => {
@@ -93,5 +96,47 @@ describe('wholeMapmlZoom', () => {
   it('floors, tolerating float error just under a level', () => {
     expect(wholeMapmlZoom(1.23)).toBe(1);
     expect(wholeMapmlZoom(2.9999999998)).toBe(3);
+  });
+});
+
+describe('mapLibreZoomSnap', () => {
+  it('is 1 where MapML levels are whole MapLibre levels, else 0', () => {
+    for (const p of ['OSMTILE', 'GLOBE', 'WGS84', 'APSTILE']) expect(mapLibreZoomSnap(p)).toBe(1);
+    expect(mapLibreZoomSnap('CBMTILE')).toBe(0);
+  });
+});
+
+describe('snapMapLibreZoom / isWholeMapmlLevel', () => {
+  it('snaps CBMTILE onto its resolution table: nearest, up and down', () => {
+    const m3 = toMapLibreZoom('CBMTILE', 3);
+    const m4 = toMapLibreZoom('CBMTILE', 4);
+    const nearM3 = m3 + 0.3 * (m4 - m3);
+    expect(snapMapLibreZoom('CBMTILE', nearM3)).toBeCloseTo(m3, 9);
+    expect(snapMapLibreZoom('CBMTILE', nearM3, 1)).toBeCloseTo(m4, 9);
+    expect(snapMapLibreZoom('CBMTILE', nearM3, -1)).toBeCloseTo(m3, 9);
+    expect(isWholeMapmlLevel('CBMTILE', nearM3)).toBe(false);
+    expect(isWholeMapmlLevel('CBMTILE', m4)).toBe(true);
+  });
+
+  it('a zoom already on a level stays there in every direction', () => {
+    for (const p of ['OSMTILE', 'WGS84', 'CBMTILE', 'APSTILE']) {
+      const m = toMapLibreZoom(p, 5);
+      for (const d of [-1, 0, 1]) expect(snapMapLibreZoom(p, m, d)).toBeCloseTo(m, 9);
+    }
+  });
+
+  it('OSMTILE snaps to whole MapLibre zooms (MapML zoom - 1)', () => {
+    expect(snapMapLibreZoom('OSMTILE', 2.4)).toBe(2);
+    expect(snapMapLibreZoom('OSMTILE', 2.4, 1)).toBe(3);
+    expect(isWholeMapmlLevel('OSMTILE', 0.23)).toBe(false);
+  });
+});
+
+describe('tileZoomOffset', () => {
+  it('is the quad grid level of MapML zoom 0, where MapML tiles are quad tiles', () => {
+    expect(tileZoomOffset('OSMTILE')).toBe(0);
+    expect(tileZoomOffset('APSTILE')).toBe(0);
+    expect(tileZoomOffset('WGS84')).toBe(1);
+    expect(tileZoomOffset('CBMTILE')).toBeNull();
   });
 });

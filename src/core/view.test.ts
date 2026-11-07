@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   isMapmlView,
+  isViewAvailable,
   MAPML_VIEWS,
   nextView,
   viewProfile,
@@ -60,6 +61,28 @@ describe('nextView', () => {
       let v: MapmlView = start;
       for (let i = 0; i < MAPML_VIEWS.length; i++) v = nextView(v);
       expect(v).toBe(start);
+    }
+  });
+
+  it('skips globe outside Web Mercator (map -> perspective -> map)', () => {
+    for (const p of ['WGS84', 'CBMTILE', 'APSTILE']) {
+      expect(nextView('map', p)).toBe('perspective');
+      expect(nextView('perspective', p)).toBe('map');
+      // A globe view left over from OSMTILE moves on to perspective.
+      expect(nextView('globe', p)).toBe('perspective');
+    }
+    expect(nextView('map', 'GLOBE')).toBe('globe');
+  });
+});
+
+describe('isViewAvailable', () => {
+  it('globe is OSMTILE (and its GLOBE alias) only', () => {
+    expect(isViewAvailable('globe', 'OSMTILE')).toBe(true);
+    expect(isViewAvailable('globe', 'GLOBE')).toBe(true);
+    for (const p of ['WGS84', 'CBMTILE', 'APSTILE']) {
+      expect(isViewAvailable('globe', p)).toBe(false);
+      expect(isViewAvailable('map', p)).toBe(true);
+      expect(isViewAvailable('perspective', p)).toBe(true);
     }
   });
 });

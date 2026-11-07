@@ -1,5 +1,5 @@
-import { osmtilePcrsToGcrs, osmtileTilematrixToPcrs } from '../core/crs';
-import { shadowCrossingClosest } from '../core/shadow';
+import { pcrsBoundsToLngLatBox, tilematrixToPcrs } from '../core/crs';
+import { shadowCrossingClosest, shadowCrossingClosestViewer } from '../core/shadow';
 
 /**
  * Something that owns a contiguous run of `<map-tile>` elements and
@@ -48,8 +48,8 @@ export type MapTileGcrsBounds = [number, number, number, number];
  * `HTMLTileElement`, which snapshots them in `connectedCallback` and
  * ignores later writes. Only `src` is mutable.
  *
- * OSMTILE only: `col` / `row` / `zoom` map onto the standard
- * Web-Mercator `x` / `y` / `z` grid.
+ * `col` / `row` / `zoom` are a tile of the viewer's projection's tile
+ * matrix (OSMTILE's is the standard Web-Mercator `x` / `y` / `z` grid).
  */
 export class MapTile extends HTMLElement {
   static readonly observedAttributes = ['row', 'col', 'zoom', 'src'] as const;
@@ -107,7 +107,8 @@ export class MapTile extends HTMLElement {
 
   /**
    * Registry sub-key this tile occupies in the `mapmltile://`
-   * protocol table: `"z/x/y"` (OSMTILE `col`/`row`/`zoom`).
+   * protocol table: its `"zoom/col/row"` (the renderer moves the zoom
+   * onto MapLibre's quad grid where they differ).
    */
   get tileKey(): string {
     return `${this.zoom}/${this.col}/${this.row}`;
@@ -115,19 +116,16 @@ export class MapTile extends HTMLElement {
 
   /**
    * WGS84 bounding box `[west, south, east, north]` of the tile's
-   * footprint. Owners union these across a run to set the raster
-   * source's `bounds`.
+   * footprint, in the viewer's projection (a lng/lat box containing it
+   * outside Web Mercator). Owners union these across a run to set the
+   * raster source's `bounds`.
    */
   get gcrsBounds(): MapTileGcrsBounds {
-    const [westPcrs, northPcrs] = osmtileTilematrixToPcrs(this.col, this.row, this.zoom);
-    const [eastPcrs, southPcrs] = osmtileTilematrixToPcrs(
-      this.col + 1,
-      this.row + 1,
-      this.zoom
-    );
-    const [west, north] = osmtilePcrsToGcrs(westPcrs, northPcrs);
-    const [east, south] = osmtilePcrsToGcrs(eastPcrs, southPcrs);
-    return [west, south, east, north];
+    const viewer = shadowCrossingClosestViewer(this) as { projection?: string } | null;
+    const projection = viewer?.projection ?? 'OSMTILE';
+    const [west, north] = tilematrixToPcrs(projection, this.col, this.row, this.zoom);
+    const [east, south] = tilematrixToPcrs(projection, this.col + 1, this.row + 1, this.zoom);
+    return pcrsBoundsToLngLatBox(projection, { min: [west, south], max: [east, north] });
   }
 
   override getAttribute(name: string): string | null {

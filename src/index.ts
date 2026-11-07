@@ -42,12 +42,11 @@ export type {
   PcrsBounds,
   MapmlCS
 } from './core/crs';
-export type { MapmlProjection, UnsupportedMapmlProjection } from './core/projection';
+export type { MapmlProjection } from './core/projection';
 export {
   MAPML_PROJECTIONS,
-  MAPML_RENDERER_UNSUPPORTED_PROJECTIONS,
   isMapmlProjection,
-  isUnsupportedMapmlProjection
+  isWebMercatorProjection
 } from './core/projection';
 export type {
   MapRenderer,

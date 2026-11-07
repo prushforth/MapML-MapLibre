@@ -1,5 +1,6 @@
 import * as maplibregl from 'maplibre-gl';
-import { osmtilePcrsToGcrs, osmtileTilematrixToPcrs } from '../core/crs';
+import { pcrsToGcrs, tileMatrixRows, tilematrixToPcrs } from '../core/crs';
+import { TRANSPARENT_TILE_PNG } from './mapLibreMapTileProtocol';
 import type { TileCorner } from '../core/template';
 
 /**
@@ -25,6 +26,10 @@ export interface WmsTileRegistryEntry {
   unitsForCorners: 'pcrs' | 'gcrs';
   scheme: 'xyz' | 'tms';
   tileSize: number;
+  /** The MapML CRS the tiles are cut in. */
+  projection: string;
+  /** MapLibre quad tile zoom − MapML tile zoom (`zoomScale.ts` `tileZoomOffset`). */
+  zoomOffset: number;
 }
 
 export const mapmlWmsTileRegistry = new Map<string, WmsTileRegistryEntry>();
@@ -63,14 +68,18 @@ export function ensureMapmlWmsTileProtocol(): void {
       // silently rather than reporting a network error.
       return { data: new ArrayBuffer(0) };
     }
+    // MapLibre's quad tile → MapML's tile; above MapML's zoom 0 there is none.
+    const z = parsed.z - entry.zoomOffset;
+    if (z < 0) return { data: TRANSPARENT_TILE_PNG.slice().buffer };
     const targetUrl = substituteWmsTileCorners(
       entry.templateUrl,
       entry.cornerMap,
       entry.unitsForCorners,
       entry.scheme,
-      parsed.z,
+      z,
       parsed.x,
-      parsed.y
+      parsed.y,
+      entry.projection
     );
     const init: RequestInit = { signal: abortController.signal };
     if (params.credentials !== undefined) {
@@ -104,8 +113,10 @@ function parseWmsTileUrl(
 }
 
 /**
- * Compute tile `(z,x,y)`'s bbox corners and substitute them into a
- * template carrying `{token}` corner placeholders. Shared by the
+ * Compute MapML tile `(z,x,y)`'s bbox corners in `projection` and
+ * substitute them into a template carrying `{token}` corner
+ * placeholders. GCRS corners are the top-left and bottom-right corners
+ * unprojected, as MapML.js's `TemplatedTileLayer` reads them. Shared by the
  * `mapmlwmstile://` raster handler and the `mapmlmetatile://`
  * text/mapml handler (a WMS-bbox `rel="tile" type="text/mapml"` link
  * builds its per-tile document URL the same way a raster tile builds
@@ -118,23 +129,23 @@ export function substituteWmsTileCorners(
   scheme: 'xyz' | 'tms',
   z: number,
   x: number,
-  y: number
+  y: number,
+  projection = 'OSMTILE'
 ): string {
   let row = y;
   if (scheme === 'tms') {
-    const n = Math.pow(2, z);
-    row = n - 1 - y;
+    row = tileMatrixRows(projection, z) - 1 - y;
   }
-  const [westPcrs, northPcrs] = osmtileTilematrixToPcrs(x, row, z);
-  const [eastPcrs, southPcrs] = osmtileTilematrixToPcrs(x + 1, row + 1, z);
+  const [westPcrs, northPcrs] = tilematrixToPcrs(projection, x, row, z);
+  const [eastPcrs, southPcrs] = tilematrixToPcrs(projection, x + 1, row + 1, z);
 
   let west: number;
   let east: number;
   let north: number;
   let south: number;
   if (unitsForCorners === 'gcrs') {
-    [west, north] = osmtilePcrsToGcrs(westPcrs, northPcrs);
-    [east, south] = osmtilePcrsToGcrs(eastPcrs, southPcrs);
+    [west, north] = pcrsToGcrs(projection, westPcrs, northPcrs);
+    [east, south] = pcrsToGcrs(projection, eastPcrs, southPcrs);
   } else {
     west = westPcrs;
     east = eastPcrs;

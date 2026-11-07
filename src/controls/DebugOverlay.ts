@@ -5,12 +5,15 @@ import {
   gcrsToPcrs,
   OSMTILE_TILE_SIZE,
   osmtileGcrsToPcrs,
-  osmtilePcrsToGcrs,
   osmtilePcrsToTcrs,
-  osmtileTilematrixToPcrs,
+  pcrsToGcrs,
   pcrsToTcrs,
-  projectionTileSize
+  projectionPcrsBounds,
+  projectionTileSize,
+  tileMatrixRows,
+  tilematrixToPcrs
 } from '../core/crs';
+import { isWebMercatorProjection } from '../core/projection';
 
 /** GeoJSON source id backing the layer / total / projection-centre boxes. */
 const VECTORS_SOURCE = 'mapml-debug-vectors';
@@ -393,27 +396,45 @@ export class DebugOverlay {
     }
 
     const zoom = this.#osmtileZoom(map);
-    const n = 2 ** zoom;
+    const projection = this.#viewer.projection;
+    let colMin: number;
+    let rowMin: number;
+    let colMax: number;
+    let rowMax: number;
+    let cols: number;
+    let rows: number;
+    if (isWebMercatorProjection(projection)) {
+      const cornerTile = (lng: number, lat: number): [number, number] => {
+        const [x, y] = osmtileGcrsToPcrs(lng, lat);
+        const t = osmtilePcrsToTcrs(x, y, zoom);
+        return [
+          Math.floor(t.horizontal / OSMTILE_TILE_SIZE),
+          Math.floor(t.vertical / OSMTILE_TILE_SIZE)
+        ];
+      };
+      const b = map.getBounds();
+      const clampLat = (v: number): number => Math.max(-85.05, Math.min(85.05, v));
+      [colMin, rowMin] = cornerTile(b.getWest(), clampLat(b.getNorth()));
+      [colMax, rowMax] = cornerTile(b.getEast(), clampLat(b.getSouth()));
+      cols = rows = 2 ** zoom;
+    } else {
+      // The viewport in the CRS's own tile matrix.
+      const pcrs = this.#viewer.renderer.getViewPcrsBounds();
+      if (pcrs === null) return;
+      const size = projectionTileSize(projection);
+      const nw = pcrsToTcrs(projection, pcrs.min[0], pcrs.max[1], zoom);
+      const se = pcrsToTcrs(projection, pcrs.max[0], pcrs.min[1], zoom);
+      [colMin, rowMin] = [Math.floor(nw.horizontal / size), Math.floor(nw.vertical / size)];
+      [colMax, rowMax] = [Math.floor(se.horizontal / size), Math.floor(se.vertical / size)];
+      const max = pcrsToTcrs(projection, ...projectionPcrsBounds(projection).max, zoom);
+      cols = Math.ceil(max.horizontal / size);
+      rows = tileMatrixRows(projection, zoom);
+    }
 
-    const cornerTile = (lng: number, lat: number): [number, number] => {
-      const [x, y] = osmtileGcrsToPcrs(lng, lat);
-      const t = osmtilePcrsToTcrs(x, y, zoom);
-      return [
-        Math.floor(t.horizontal / OSMTILE_TILE_SIZE),
-        Math.floor(t.vertical / OSMTILE_TILE_SIZE)
-      ];
-    };
-
-    const b = map.getBounds();
-    const clampLat = (v: number): number => Math.max(-85.05, Math.min(85.05, v));
-    const [colMin, rowMin] = cornerTile(b.getWest(), clampLat(b.getNorth()));
-    const [colMax, rowMax] = cornerTile(b.getEast(), clampLat(b.getSouth()));
-
-    const lo = (v: number): number => Math.max(0, Math.min(n - 1, v));
-    const c0 = lo(Math.min(colMin, colMax));
-    const c1 = lo(Math.max(colMin, colMax));
-    const r0 = lo(Math.min(rowMin, rowMax));
-    const r1 = lo(Math.max(rowMin, rowMax));
+    const c0 = Math.max(0, Math.min(cols - 1, Math.min(colMin, colMax)));
+    const c1 = Math.max(0, Math.min(cols - 1, Math.max(colMin, colMax)));
+    const r0 = Math.max(0, Math.min(rows - 1, Math.min(rowMin, rowMax)));
+    const r1 = Math.max(0, Math.min(rows - 1, Math.max(rowMin, rowMax)));
 
     let html = '';
     let drawn = 0;
@@ -442,8 +463,9 @@ export class DebugOverlay {
     row: number,
     zoom: number
   ): { x: number; y: number } {
-    const [px, py] = osmtileTilematrixToPcrs(col, row, zoom);
-    const [lng, lat] = osmtilePcrsToGcrs(px, py);
+    const projection = this.#viewer.projection;
+    const [px, py] = tilematrixToPcrs(projection, col, row, zoom);
+    const [lng, lat] = pcrsToGcrs(projection, px, py);
     return map.project([lng, lat]);
   }
 

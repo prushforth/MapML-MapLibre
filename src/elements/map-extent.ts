@@ -1,5 +1,6 @@
 import type { MapInputDef } from '../core/template';
 import {
+  extentPcrsBounds,
   formatPcrsExtent,
   projectionMaxZoom,
   projectionPcrsBounds,
@@ -458,16 +459,10 @@ export class MapExtent extends HTMLElement {
   }
 
   /**
-   * Pan + zoom the viewer to this extent. Reads
-   * {@link MapExtent.extent} and drives MapLibre's `fitBounds`
-   * using the envelope's `topLeft.gcrs` / `bottomRight.gcrs` corners,
-   * clamped to the declared `zoom.minZoom` / `zoom.maxZoom` range.
-   *
-   * MapML.js's `zoomTo` calls `map.setView(center, Util.getMaxZoom(...))`
-   * which picks the tightest zoom that keeps the bbox visible in the
-   * viewport, then clamps to `[minZoom, maxZoom]`. Our MapLibre
-   * equivalent lets `fitBounds` pick the natural zoom (via
-   * `maxZoom`), then bumps up if it lands below `minZoom`.
+   * Pan + zoom the viewer to this extent: MapML.js's
+   * `map.setView(center, Util.getMaxZoom(bounds, map, minZoom, maxZoom))`
+   * — the PCRS box's centre at the deepest whole level that shows it,
+   * clamped to `[minZoom, maxZoom]` (`renderer.fitPcrsBounds`).
    */
   zoomTo(): void {
     const renderer = this.viewer?.renderer;
@@ -475,24 +470,10 @@ export class MapExtent extends HTMLElement {
     if (!renderer || !map) return;
     const ext = this.extent;
     if (ext === null) return;
-    const west = ext.topLeft.gcrs.horizontal;
-    const north = ext.topLeft.gcrs.vertical;
-    const east = ext.bottomRight.gcrs.horizontal;
-    const south = ext.bottomRight.gcrs.vertical;
-    map.fitBounds(
-      [
-        [west, south],
-        [east, north]
-      ],
-      {
-        animate: false,
-        padding: 0,
-        maxZoom: renderer.toNativeZoom(ext.zoom.maxZoom)
-      }
-    );
-    if (renderer.getZoom() < ext.zoom.minZoom) {
-      map.setZoom(renderer.toNativeZoom(ext.zoom.minZoom));
-    }
+    renderer.fitPcrsBounds(extentPcrsBounds(ext), {
+      minZoom: ext.zoom.minZoom,
+      maxZoom: ext.zoom.maxZoom
+    });
   }
 
   /**

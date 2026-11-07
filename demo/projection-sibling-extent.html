@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Projection-degraded sibling extent</title>
+    <title>Sibling extents in two projections</title>
     <style>
       html,
       body {
@@ -20,19 +20,17 @@
   </head>
   <body>
     <!--
-      Graceful degradation via sibling <map-extent>s.
+      Sibling <map-extent>s offering the same content in two projections.
 
-      The viewer requests projection="CBMTILE", which MapLibre can't
-      render, so its effective projection degrades to OSMTILE. The single
-      <map-layer> offers the same content in two projections:
+      The viewer is projection="CBMTILE", so of the single <map-layer>'s
+      two extents:
 
-        - units="CBMTILE" (EPSG:3978 Lambert) — un-renderable here, so it
-          must end up disabled.
-        - units="OSMTILE" (EPSG:3857 Web Mercator) — the drawable fallback,
-          which must stay enabled so the map isn't blank.
+        - units="CBMTILE" (EPSG:3978 Lambert) matches the viewer and is
+          enabled;
+        - units="OSMTILE" (EPSG:3857 Web Mercator) doesn't and is disabled.
     -->
     <mapml-viewer projection="CBMTILE" zoom="3" lat="60" lon="-95" controls>
-      <map-layer data-testid="lyr-cbmt" label="Canada Base Map (projection-negotiated)" checked>
+      <map-layer data-testid="lyr-cbmt" label="Canada Base Map (two projections)" checked>
         <map-link
           rel="license"
           href="https://open.canada.ca/en/open-government-licence-canada"

@@ -2009,10 +2009,9 @@ projection with a console warning — Rm.10's fallthrough).
   the map catches to swap `projection`.
 
 **MapML-MapLibre**:
-- **Out of scope for v1.** Only OSMTILE is supported by the port
-  today; blocked on proj4 wiring + CRS tables. Land the warn-only
-  fallthrough in Slice C; defer this row until a future
-  multi-projection slice.
+- **Not yet.** The viewer draws CBMTILE / WGS84 / APSTILE since
+  phase 3 of the non-OSMTILE projections plan, but swapping its
+  projection needs live projection switching (phase 6).
 
 **Status**:
 | Implementation | Coverage | Notes |

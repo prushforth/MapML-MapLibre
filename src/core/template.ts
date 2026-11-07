@@ -1,4 +1,5 @@
 import type { MapmlProjection } from './projection';
+import { tileZoomOffset } from './zoomScale';
 
 /**
  * Declarative description of a `<map-input>` element.
@@ -107,8 +108,8 @@ export type FeaturesTemplateEvaluationResult =
  * {@link evaluateImageTemplate} so the URL builder can substitute
  * viewport-dependent values (bbox corners, width, height, zoom).
  *
- * `pcrs` and `gcrs` bboxes describe the *same rectangle* — the
- * viewer's current PCRS extent — expressed in each CS. Both are
+ * `pcrs` and `gcrs` bboxes describe the viewer's current PCRS extent,
+ * the `gcrs` one by its bottom-left and top-right corners. Both are
  * axis-aligned (north up, west on the left) and normalised so
  * `west < east` and `south < north`. The renderer builds this
  * snapshot once per `moveend` and hands it to every image link so
@@ -121,6 +122,12 @@ export interface ViewSnapshot {
   zoom: number;
   pcrs: { west: number; south: number; east: number; north: number };
   gcrs: { west: number; south: number; east: number; north: number };
+  /**
+   * The viewport's top-left, top-right, bottom-right and bottom-left
+   * corners in lng/lat, where the PCRS box isn't a lng/lat box (any
+   * CRS but Web Mercator). The image source is placed by these.
+   */
+  gcrsCorners?: [[number, number], [number, number], [number, number], [number, number]];
 }
 
 /**
@@ -217,19 +224,21 @@ export function trefTokens(tref: string): string[] {
  *    The caller wraps the result behind a `mapmlwmstile://` protocol handler
  *    that performs the per-tile bbox substitution on the fly.
  *
- * v1 supports only the OSMTILE / Web Mercator tile pyramid. All other
- * axis/unit combinations are reported as errors so the caller can warn
- * and skip rather than render an incorrect layer.
+ * The tiles must be MapLibre's: OSMTILE, WGS84 and APSTILE, whose tile
+ * matrices are power-of-two quad trees (see `zoomScale.ts`
+ * `tileZoomOffset`). CBMTILE's are reported as errors, as are
+ * unsupported axis/unit combinations, so the caller can warn and skip
+ * rather than render an incorrect layer.
  */
 export function evaluateTileTemplate(
   tref: string,
   inputs: readonly MapInputDef[],
   extentUnits: MapmlProjection
 ): TemplateEvaluationResult {
-  if (extentUnits !== 'OSMTILE') {
+  if (tileZoomOffset(extentUnits) === null) {
     return {
       kind: 'error',
-      reason: `<map-extent units="${extentUnits}"> is not yet supported by the MapLibre renderer; provide a rel="alternate" link in OSMTILE.`
+      reason: `tiles in <map-extent units="${extentUnits}"> are not yet supported by the MapLibre renderer: its zoom levels aren't MapLibre's tile levels.`
     };
   }
 
@@ -391,8 +400,8 @@ function tileCornerRole(input: MapInputDef): TileCorner | null {
  *     type/axis pair \u2192 literal `input.value` substitution (matches
  *     MapML.js's fallback branch that emits `input.getAttribute('value')`).
  *
- * v1 supports OSMTILE only. Non-OSMTILE extents return an error.
- * Cursor-pixel inputs (`axis="i|j"`, `type="location" units="map|tile"`)
+ * Projection-neutral: the view snapshot carries the viewport in the
+ * viewer's projection. Cursor-pixel inputs (`axis="i|j"`, `type="location" units="map|tile"`)
  * are query-flavoured and will be handled by the follow-on
  * `evaluateQueryTemplate` slice.
  */
@@ -402,13 +411,6 @@ export function evaluateImageTemplate(
   extentUnits: MapmlProjection,
   view: ViewSnapshot
 ): ImageTemplateEvaluationResult {
-  if (extentUnits !== 'OSMTILE') {
-    return {
-      kind: 'error',
-      reason: `<map-extent units="${extentUnits}"> is not yet supported by the MapLibre renderer; provide a rel="alternate" link in OSMTILE.`
-    };
-  }
-
   const inputByName = new Map<string, MapInputDef>();
   for (const i of inputs) inputByName.set(i.name, i);
 
@@ -440,7 +442,7 @@ export function evaluateImageTemplate(
   return {
     kind: 'image',
     url,
-    coordinates: [
+    coordinates: view.gcrsCorners ?? [
       [west, north],
       [east, north],
       [east, south],
@@ -564,7 +566,8 @@ function describeUnsupportedImageInput(input: MapInputDef): string {
  * units don't accept `position` in v1 \u2014 those inputs always resolve
  * to the cursor's value regardless.
  *
- * v1 supports OSMTILE only. Non-OSMTILE extents return an error.
+ * Projection-neutral: the view and click snapshots carry the viewport
+ * and cursor in the viewer's projection.
  */
 export function evaluateQueryTemplate(
   tref: string,
@@ -573,13 +576,6 @@ export function evaluateQueryTemplate(
   view: ViewSnapshot,
   click: ClickSnapshot
 ): QueryTemplateEvaluationResult {
-  if (extentUnits !== 'OSMTILE') {
-    return {
-      kind: 'error',
-      reason: `<map-extent units="${extentUnits}"> is not yet supported by the MapLibre renderer; provide a rel="alternate" link in OSMTILE.`
-    };
-  }
-
   const inputByName = new Map<string, MapInputDef>();
   for (const i of inputs) inputByName.set(i.name, i);
 
@@ -695,8 +691,8 @@ function describeUnsupportedQueryInput(input: MapInputDef): string {
  * pinned to viewport corners.
  *
  * Mirrors MapML.js's `TemplatedFeaturesOrTilesLayer._setUpTemplateVars`
- * + `_onMoveEnd` URL-building pipeline. v1 supports OSMTILE only;
- * other extents return an error result.
+ * + `_onMoveEnd` URL-building pipeline. Projection-neutral, like
+ * {@link evaluateImageTemplate}.
  */
 export function evaluateFeaturesTemplate(
   tref: string,
@@ -704,13 +700,6 @@ export function evaluateFeaturesTemplate(
   extentUnits: MapmlProjection,
   view: ViewSnapshot
 ): FeaturesTemplateEvaluationResult {
-  if (extentUnits !== 'OSMTILE') {
-    return {
-      kind: 'error',
-      reason: `<map-extent units="${extentUnits}"> is not yet supported by the MapLibre renderer; provide a rel="alternate" link in OSMTILE.`
-    };
-  }
-
   const inputByName = new Map<string, MapInputDef>();
   for (const i of inputs) inputByName.set(i.name, i);
 

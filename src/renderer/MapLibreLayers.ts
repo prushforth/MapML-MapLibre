@@ -20,6 +20,7 @@ import {
   ensureMapmlMapTileProtocol,
   MAPML_MAP_TILE_PROTOCOL,
   mapmlMapTileRegistry,
+  mapTileKey,
   prefetchMapTiles
 } from './mapLibreMapTileProtocol';
 import {
@@ -29,6 +30,12 @@ import {
   mapmlMetaTileRegistry
 } from './mapLibreMapmlTileProtocol';
 import { ensurePmtilesProtocol } from './mapLibrePmtilesProtocol';
+import {
+  ensureMapmlZxyTileProtocol,
+  MAPML_ZXY_TILE_PROTOCOL,
+  mapmlZxyTileRegistry
+} from './mapLibreZxyProtocol';
+import { tileZoomOffset } from '../core/zoomScale';
 import type {
   MapmlTileRendererLayer,
   MapTileRunRendererLayer
@@ -115,14 +122,32 @@ export class MapLibreRasterTileHandle implements RendererLayer {
       minzoom,
       maxzoom,
       bounds,
-      visible = true
+      visible = true,
+      projection = 'OSMTILE'
     } = options;
+
+    // Where MapLibre's quad tile zoom isn't MapML's (WGS84), the tiles
+    // go through `mapmlzxytile://`, which fills the template with
+    // MapML's zoom (and row, for TMS).
+    const zoomOffset = tileZoomOffset(projection) ?? 0;
+    const wrapped = zoomOffset !== 0 && tiles.length > 0;
+    if (wrapped) {
+      ensureMapmlZxyTileProtocol();
+      mapmlZxyTileRegistry.set(this.id, {
+        template: tiles[0]!,
+        zoomOffset,
+        projection,
+        scheme
+      });
+    }
 
     const source: maplibregl.RasterSourceSpecification = {
       type: 'raster',
-      tiles,
+      tiles: wrapped
+        ? [`${MAPML_ZXY_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/{z}/{x}/{y}`]
+        : tiles,
       tileSize,
-      scheme,
+      scheme: wrapped ? 'xyz' : scheme,
       ...(attribution !== undefined ? { attribution } : {}),
       ...(minzoom !== undefined ? { minzoom } : {}),
       ...(maxzoom !== undefined ? { maxzoom } : {}),
@@ -164,6 +189,7 @@ export class MapLibreRasterTileHandle implements RendererLayer {
   remove(): void {
     if (this.#map.getLayer(this.id)) this.#map.removeLayer(this.id);
     if (this.#map.getSource(this.id)) this.#map.removeSource(this.id);
+    mapmlZxyTileRegistry.delete(this.id);
   }
 }
 
@@ -193,16 +219,25 @@ export class MapLibreWmsTileHandle implements RendererLayer {
       minzoom,
       maxzoom,
       bounds,
-      visible = true
+      visible = true,
+      projection = 'OSMTILE'
     } = options;
 
+    const zoomOffset = tileZoomOffset(projection) ?? 0;
+    // A bbox is the tile's place on screen, so a TMS `y` MapLibre flips
+    // is flipped back by the handler. Where MapLibre's quad grid has
+    // more rows than MapML's matrix (WGS84) the two flips wouldn't
+    // cancel, so neither is made.
+    const flipScheme = zoomOffset === 0 ? scheme : 'xyz';
     ensureMapmlWmsTileProtocol();
     mapmlWmsTileRegistry.set(this.id, {
       templateUrl,
       cornerMap,
       unitsForCorners,
-      scheme,
-      tileSize
+      scheme: flipScheme,
+      tileSize,
+      projection,
+      zoomOffset
     });
 
     // MapLibre expands `{z}/{x}/{y}` (and `{-y}` for tms schemes) in
@@ -217,7 +252,7 @@ export class MapLibreWmsTileHandle implements RendererLayer {
       type: 'raster',
       tiles: wrappedTiles,
       tileSize,
-      scheme,
+      scheme: flipScheme,
       ...(attribution !== undefined ? { attribution } : {}),
       ...(minzoom !== undefined ? { minzoom } : {}),
       ...(maxzoom !== undefined ? { maxzoom } : {}),
@@ -280,6 +315,8 @@ export class MapLibreMapTileRunHandle implements MapTileRunRendererLayer {
   readonly kind = 'map-tile-run' as const;
   readonly topStackingId: string;
   #map: MapLibreMapLike;
+  /** MapLibre quad tile zoom − the `<map-tile>`s' zoom. */
+  #zoomOffset: number;
 
   constructor(map: MapLibreMapLike, options: MapTileRunLayerOptions) {
     this.#map = map;
@@ -292,13 +329,15 @@ export class MapLibreMapTileRunHandle implements MapTileRunRendererLayer {
       minzoom,
       maxzoom,
       bounds,
-      visible = true
+      visible = true,
+      projection = 'OSMTILE'
     } = options;
+    this.#zoomOffset = tileZoomOffset(projection) ?? 0;
 
     ensureMapmlMapTileProtocol();
-    // Clone so later external mutation of the caller's Map doesn't
-    // silently change what the protocol handler resolves.
-    mapmlMapTileRegistry.set(this.id, new Map(tiles));
+    // Re-keyed (so cloned: later external mutation of the caller's Map
+    // doesn't silently change what the protocol handler resolves).
+    mapmlMapTileRegistry.set(this.id, this.#quadKeyed(tiles));
     // Warm the tile bodies now, in parallel, so the protocol handler
     // serves them from memory instead of opening a fresh connection
     // when MapLibre's scheduler asks for each cell (the port's analog
@@ -352,8 +391,23 @@ export class MapLibreMapTileRunHandle implements MapTileRunRendererLayer {
     if (src) src.roundZoom = false;
   }
 
+  /**
+   * `tiles` keyed by the MapLibre quad tile each `<map-tile>` is: its
+   * `zoom/col/row` with the zoom moved onto MapLibre's (WGS84's quad
+   * grid starts a level above its tile matrix).
+   */
+  #quadKeyed(tiles: Map<string, string>): Map<string, string> {
+    if (this.#zoomOffset === 0) return new Map(tiles);
+    const out = new Map<string, string>();
+    for (const [key, src] of tiles) {
+      const [z, x, y] = key.split('/').map(Number) as [number, number, number];
+      out.set(mapTileKey(z + this.#zoomOffset, x, y), src);
+    }
+    return out;
+  }
+
   setTiles(tiles: Map<string, string>): void {
-    mapmlMapTileRegistry.set(this.id, new Map(tiles));
+    mapmlMapTileRegistry.set(this.id, this.#quadKeyed(tiles));
     // Warm the new bodies up front (see the constructor) so the
     // re-request below resolves from memory.
     prefetchMapTiles(tiles.values());
@@ -452,7 +506,8 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
       onTileParsed,
       cornerMap,
       unitsForCorners,
-      scheme
+      scheme,
+      projection = 'OSMTILE'
     } = options;
     this.#tileSize = tileSize;
     this.#attribution = attribution;
@@ -467,7 +522,9 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
       ...(cornerMap ? { cornerMap } : {}),
       ...(unitsForCorners ? { unitsForCorners } : {}),
       ...(scheme ? { scheme } : {}),
-      ...(onTileParsed ? { onTileParsed } : {})
+      ...(onTileParsed ? { onTileParsed } : {}),
+      projection,
+      zoomOffset: tileZoomOffset(projection) ?? 0
     });
 
     // At least one run source so MapLibre starts fetching immediately;

@@ -1,10 +1,12 @@
 import {
+  extentPcrsBounds,
   formatPcrsExtent,
   gcrsToPcrs,
   MAX_MERCATOR_LATITUDE,
   osmtileGcrsToPcrs,
-  osmtilePcrsToGcrs,
   pcrsBoundsOverlap,
+  pcrsBoundsToLngLatBox,
+  pcrsToGcrs,
   pcrsToTcrs,
   projectionMaxZoom,
   projectionPcrsBounds,
@@ -46,7 +48,8 @@ import type {
   MapTileRunRendererLayer
 } from '../core/RendererHandles';
 import type * as GeoJSON from 'geojson';
-import { wholeMapmlZoom } from '../core/zoomScale';
+import { tileZoomOffset, wholeMapmlZoom } from '../core/zoomScale';
+import { isWebMercatorProjection } from '../core/projection';
 
 let nextLinkId = 0;
 
@@ -734,11 +737,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * has no `tref` (there's no CRS context in which to compute the
    * envelope) or isn't inside a `<map-extent>`.
    *
-   * Uses the same `fitBounds` + zoom-range clamp pattern as
-   * {@link MapExtent.zoomTo} / {@link MapLayer.zoomTo}: MapLibre picks
-   * the natural zoom that fits the bbox, capped at
-   * `.extent.zoom.maxZoom`, then bumped up to `.zoom.minZoom` if it
-   * lands below. Mirrors MapML.js's `<map-link>.zoomTo()` via
+   * Fits the link's PCRS bounds like {@link MapExtent.zoomTo} /
+   * {@link MapLayer.zoomTo} (`renderer.fitPcrsBounds`, clamped to
+   * `.extent.zoom`). Mirrors MapML.js's `<map-link>.zoomTo()` via
    * `Util.getMaxZoom(bounds, map, minZoom, maxZoom)`.
    */
   zoomTo(): void {
@@ -747,24 +748,10 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     if (!renderer || !map) return;
     const ext = this.extent;
     if (ext === null) return;
-    const west = ext.topLeft.gcrs.horizontal;
-    const north = ext.topLeft.gcrs.vertical;
-    const east = ext.bottomRight.gcrs.horizontal;
-    const south = ext.bottomRight.gcrs.vertical;
-    map.fitBounds(
-      [
-        [west, south],
-        [east, north]
-      ],
-      {
-        animate: false,
-        padding: 0,
-        maxZoom: renderer.toNativeZoom(ext.zoom.maxZoom)
-      }
-    );
-    if (renderer.getZoom() < ext.zoom.minZoom) {
-      map.setZoom(renderer.toNativeZoom(ext.zoom.minZoom));
-    }
+    renderer.fitPcrsBounds(extentPcrsBounds(ext), {
+      minZoom: ext.zoom.minZoom,
+      maxZoom: ext.zoom.maxZoom
+    });
   }
 
   connectedCallback(): void {
@@ -1060,6 +1047,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
         unitsForCorners,
         scheme: this.tms ? 'tms' : 'xyz',
         visible: extent.renders,
+        projection: extent.units,
         ...(attribution !== undefined ? { attribution } : {}),
         ...spec
       });
@@ -1073,6 +1061,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
         tiles: [this.#resolveAgainstBase(result.url)],
         scheme: this.tms ? 'tms' : 'xyz',
         visible: extent.renders,
+        projection: extent.units,
         ...(attribution !== undefined ? { attribution } : {}),
         ...spec
       });
@@ -1186,6 +1175,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       id,
       template,
       visible: extent.renders,
+      projection: extent.units,
       ...(attribution !== undefined ? { attribution } : {}),
       ...(wmsCorners ?? {}),
       ...spec,
@@ -1267,8 +1257,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * WITHOUT connecting it to the live tree. Each feature is imported
    * into the host document (so its custom element upgrades) and
    * converted via {@link MapFeature.toGeoJsonFeatures}, which needs only
-   * the detached subtree plus the OSMTILE projection default — no
-   * re-parenting into the shadow root.
+   * the detached subtree plus the viewer's projection (a detached
+   * feature can't reach the viewer itself) — no re-parenting into the
+   * shadow root.
    */
   #harvestFeatures(doc: XMLDocument): GeoJSON.Feature[] {
     const out: GeoJSON.Feature[] = [];
@@ -1279,6 +1270,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // Copy the head value onto each geometry so the conversion is right.
     const csMeta = doc.querySelector('map-meta[name="cs"]');
     const cs = csMeta?.getAttribute('content')?.trim() ?? '';
+    const projection = this.viewer?.projection ?? 'OSMTILE';
     for (const el of doc.querySelectorAll('map-feature')) {
       const imported = document.importNode(el, true);
       customElements.upgrade(imported);
@@ -1289,7 +1281,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
             geom.setAttribute('cs', cs);
           }
         }
-        out.push(...imported.toGeoJsonFeatures());
+        out.push(...imported.toGeoJsonFeatures({ projection }));
       }
     }
     return out;
@@ -1347,14 +1339,37 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // floor of the MapML zoom.
     const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom()) ?? NaN);
     if (!Number.isFinite(z) || z < 0) return;
-    const bounds = map.getBounds();
-    const [nwX, nwY] = lngLatToTile(bounds.getWest(), bounds.getNorth(), z);
-    const [seX, seY] = lngLatToTile(bounds.getEast(), bounds.getSouth(), z);
+    const [nwX, nwY, seX, seY] = this.#viewTileRange(map, z);
     for (let x = nwX; x <= seX; x++) {
       for (let y = nwY; y <= seY; y++) {
         void harvestMetaTile(id, z, x, y);
       }
     }
+  }
+
+  /**
+   * The `[minCol, minRow, maxCol, maxRow]` of the view's tiles at MapML
+   * zoom `z`, in the viewer's tile matrix.
+   */
+  #viewTileRange(map: MapLibreMap, z: number): [number, number, number, number] {
+    const viewer = this.viewer!;
+    const projection = viewer.projection;
+    if (isWebMercatorProjection(projection)) {
+      const bounds = map.getBounds();
+      const [nwX, nwY] = lngLatToTile(bounds.getWest(), bounds.getNorth(), z);
+      const [seX, seY] = lngLatToTile(bounds.getEast(), bounds.getSouth(), z);
+      return [nwX, nwY, seX, seY];
+    }
+    const pcrs = viewer.renderer.getViewPcrsBounds()!;
+    const size = projectionTileSize(projection);
+    const nw = pcrsToTcrs(projection, pcrs.min[0], pcrs.max[1], z);
+    const se = pcrsToTcrs(projection, pcrs.max[0], pcrs.min[1], z);
+    return [
+      Math.max(0, Math.floor(nw.horizontal / size)),
+      Math.max(0, Math.floor(nw.vertical / size)),
+      Math.floor(se.horizontal / size),
+      Math.floor(se.vertical / size)
+    ];
   }
 
   /**
@@ -1369,9 +1384,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // moveend and would otherwise anchor the prune to a stale z.
     const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom()) ?? NaN);
     if (!Number.isFinite(z) || z < 0) return;
-    const bounds = map.getBounds();
-    const [nwX, nwY] = lngLatToTile(bounds.getWest(), bounds.getNorth(), z);
-    const [seX, seY] = lngLatToTile(bounds.getEast(), bounds.getSouth(), z);
+    const [nwX, nwY, seX, seY] = this.#viewTileRange(map, z);
     const x0 = nwX - 1;
     const x1 = seX + 1;
     const y0 = nwY - 1; // north → smaller y
@@ -1727,7 +1740,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // (missing input, unsupported axis, non-OSMTILE), warn and bail out
     // — we don't want to register a listener that will fail on every
     // moveend.
-    const first = evaluateImageTemplate(tref, inputs, units, buildViewSnapshot(map, viewer.renderer.getZoom()));
+    const first = evaluateImageTemplate(tref, inputs, units, buildViewSnapshot(viewer, map));
     if (first.kind === 'error') {
       console.warn(`<map-link rel="image">: ${first.reason}`);
       return;
@@ -1761,7 +1774,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       if (this.#registeredId !== id) return;
       const currentMap = viewer.renderer.map;
       if (!currentMap) return;
-      const view = buildViewSnapshot(currentMap, viewer.renderer.getZoom());
+      const view = buildViewSnapshot(viewer, currentMap);
       const next = evaluateImageTemplate(tref, extent.getInputs(), extent.units, view);
       if (next.kind === 'error') {
         // Author changed inputs live and the template no longer
@@ -2052,7 +2065,8 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     this.#tileRunHandle = viewer.renderer.createMapTileRunLayer({
       id,
       tiles,
-      visible: extent.renders
+      visible: extent.renders,
+      projection: extent.units
     });
     extent.group.addLayer(this.#tileRunHandle);
     viewer.notifyLayersChanged();
@@ -2118,7 +2132,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       return;
     }
 
-    const view = buildViewSnapshot(map, this.viewer!.renderer.getZoom());
+    const view = buildViewSnapshot(this.viewer!, map);
     const resolved = evaluateFeaturesTemplate(
       tref,
       extent.getInputs(),
@@ -2238,7 +2252,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     const extent = this.parentExtent ?? this.#owningExtent;
     if (tref === '' || extent === null) return [];
 
-    const view = buildViewSnapshot(map, viewer.renderer.getZoom());
+    const view = buildViewSnapshot(viewer, map);
     const click = buildClickSnapshot(e, view, viewer.projection);
     const resolved = evaluateQueryTemplate(
       tref,
@@ -2919,29 +2933,27 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       out.minzoom = inputZ.minZoom;
       out.maxzoom = inputZ.maxZoom;
     }
+    // A source's zoom range is in MapLibre's tile zooms: WGS84's quad
+    // grid starts a level above its tile matrix.
+    const zoomOffset = tileZoomOffset(parent.units) ?? 0;
+    if (out.minzoom !== undefined) out.minzoom += zoomOffset;
+    if (out.maxzoom !== undefined) out.maxzoom += zoomOffset;
 
     // Bounds: prefer `<map-input type="location">` min/max
     // (interpreted at the sibling zoom input's `value` for
-    // tilematrix / tcrs axes \u2014 the "z binds x/y" contract) \u2192
-    // extent-meta \u2192 layer-meta. Skip the projection default.
-    const pcrs = inputsToPcrsBounds(referenced, parent.units);
+    // tilematrix / tcrs axes — the "z binds x/y" contract) →
+    // extent-meta → layer-meta. Skip OSMTILE's projection default,
+    // which is no constraint. A registered CRS's quad grid is bigger
+    // than its tile matrix (WGS84's bottom half is no tiles), so
+    // there the projection's bounds are the default.
+    const pcrs =
+      inputsToPcrsBounds(referenced, parent.units) ??
+      parent.extentMeta?.bounds ??
+      this.parentLayer?.extentMeta?.bounds ??
+      (isWebMercatorProjection(parent.units) ? null : projectionPcrsBounds(parent.units));
     if (pcrs !== null) {
-      // Convert PCRS \u2192 GCRS (WGS84 degrees) for MapLibre's
-      // source-spec `bounds` field.
-      const gcrs = pcrsBoundsToGcrs(pcrs, parent.units);
-      if (gcrs !== null) out.bounds = gcrs;
-    } else {
-      const em = parent.extentMeta;
-      if (em !== null) {
-        const gcrs = pcrsBoundsToGcrs(em.bounds, parent.units);
-        if (gcrs !== null) out.bounds = gcrs;
-      } else {
-        const lm = this.parentLayer?.extentMeta ?? null;
-        if (lm !== null) {
-          const gcrs = pcrsBoundsToGcrs(lm.bounds, parent.units);
-          if (gcrs !== null) out.bounds = gcrs;
-        }
-      }
+      // MapLibre's source-spec `bounds` is a lng/lat box.
+      out.bounds = pcrsBoundsToLngLatBox(parent.units, pcrs);
     }
     return out;
   }
@@ -3041,28 +3053,6 @@ function sanitizeHttpUrl(raw: string): string {
   return '';
 }
 
-/**
- * Convert a PCRS bbox (projection meters) to a MapLibre-shaped
- * `[west, south, east, north]` GCRS bbox (WGS84 degrees) for the
- * `bounds` field on a source spec.
- *
- * Returns `null` for non-OSMTILE projections \u2014 the port doesn't
- * carry the pcrs\u2192gcrs transforms for other projections yet. Same
- * v1 block as everywhere else; the caller silently omits `bounds`
- * in that case (matches "no useful constraint").
- */
-function pcrsBoundsToGcrs(
-  bounds: PcrsBounds,
-  projection: string
-): [number, number, number, number] | null {
-  if (projection !== 'OSMTILE') return null;
-  const [minX, minY] = bounds.min;
-  const [maxX, maxY] = bounds.max;
-  const [west, south] = osmtilePcrsToGcrs(minX, minY);
-  const [east, north] = osmtilePcrsToGcrs(maxX, maxY);
-  return [west, south, east, north];
-}
-
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
@@ -3084,9 +3074,33 @@ function escapeHtml(s: string): string {
  * integer to match MapML semantics (`<map-input type="zoom">` values are
  * integers).
  */
-function buildViewSnapshot(map: MapLibreMap, zoom: number): ViewSnapshot {
-  const b = map.getBounds();
+function buildViewSnapshot(viewer: MapmlViewer, map: MapLibreMap): ViewSnapshot {
+  const zoom = viewer.renderer.getZoom();
   const container = map.getContainer();
+  const projection = viewer.projection;
+  if (!isWebMercatorProjection(projection)) {
+    // MapML.js's view bounds (`Util.pixelToPCRSBounds` of the map's
+    // pixel bounds): MapLibre's `getBounds()` is the lng/lat box around
+    // the viewport's corners, which in a conic or polar CRS isn't it.
+    const pcrs = viewer.renderer.getViewPcrsBounds()!;
+    const [west, south] = pcrsToGcrs(projection, pcrs.min[0], pcrs.min[1]);
+    const [east, north] = pcrsToGcrs(projection, pcrs.max[0], pcrs.max[1]);
+    const corner = (x: number, y: number): [number, number] => pcrsToGcrs(projection, x, y);
+    return {
+      widthPx: container.clientWidth,
+      heightPx: container.clientHeight,
+      zoom: Math.round(zoom),
+      pcrs: { west: pcrs.min[0], south: pcrs.min[1], east: pcrs.max[0], north: pcrs.max[1] },
+      gcrs: { west, south, east, north },
+      gcrsCorners: [
+        corner(pcrs.min[0], pcrs.max[1]),
+        corner(pcrs.max[0], pcrs.max[1]),
+        corner(pcrs.max[0], pcrs.min[1]),
+        corner(pcrs.min[0], pcrs.min[1])
+      ]
+    };
+  }
+  const b = map.getBounds();
   // Clamp latitudes to the Web Mercator range: globe view (and very
   // zoomed-out mercator) reports bounds past ±85.05°, which would push a
   // mercator image source's coordinates to an out-of-bounds tile and
