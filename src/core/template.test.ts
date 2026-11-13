@@ -30,8 +30,7 @@ describe('evaluateTileTemplate', () => {
   it('rewrites z/x/y inputs to MapLibre-native tokens for an OSM-style tref', () => {
     const result = evaluateTileTemplate(
       'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-      [zoom, col, row],
-      OSMTILE
+      [zoom, col, row]
     );
     expect(result).toEqual({
       kind: 'maplibre-tile',
@@ -46,8 +45,7 @@ describe('evaluateTileTemplate', () => {
         { name: 'level', type: 'zoom', min: 0, max: 19 },
         { name: 'col', type: 'location', axis: 'column', units: 'tilematrix' },
         { name: 'row', type: 'location', axis: 'row', units: 'tilematrix' }
-      ],
-      OSMTILE
+      ]
     );
     expect(result).toEqual({
       kind: 'maplibre-tile',
@@ -58,8 +56,7 @@ describe('evaluateTileTemplate', () => {
   it('errors when a referenced {token} has no matching <map-input>', () => {
     const result = evaluateTileTemplate(
       'https://example.com/{z}/{x}/{y}.png',
-      [zoom, col], // no row input
-      OSMTILE
+      [zoom, col] // no row input
     );
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
@@ -75,8 +72,7 @@ describe('evaluateTileTemplate', () => {
         zoom,
         { name: 'lon', type: 'location', axis: 'longitude', units: 'gcrs' },
         { name: 'lat', type: 'location', axis: 'latitude', units: 'gcrs' }
-      ],
-      OSMTILE
+      ]
     );
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
@@ -84,35 +80,10 @@ describe('evaluateTileTemplate', () => {
     }
   });
 
-  it('accepts the CRSs whose tiles are MapLibre quad tiles', () => {
-    for (const units of ['OSMTILE', 'GLOBE', 'WGS84', 'APSTILE'] as const) {
-      const result = evaluateTileTemplate(
-        'https://example.com/{z}/{x}/{y}.png',
-        [zoom, col, row],
-        units
-      );
-      expect(result.kind, units).toBe('maplibre-tile');
-    }
-  });
-
-  it('errors for CBMTILE extents, whose levels are not MapLibre tile levels', () => {
-    const result = evaluateTileTemplate(
-      'https://example.com/{z}/{x}/{y}.png',
-      [zoom, col, row],
-      'CBMTILE'
-    );
-    expect(result.kind).toBe('error');
-    if (result.kind === 'error') {
-      expect(result.reason).toMatch(/CBMTILE/);
-      expect(result.reason).toMatch(/not yet supported/);
-    }
-  });
-
   it('errors when the tref has no variable tokens at all', () => {
     const result = evaluateTileTemplate(
       'https://example.com/single.png',
-      [zoom, col, row],
-      OSMTILE
+      [zoom, col, row]
     );
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
@@ -154,8 +125,7 @@ describe('evaluateTileTemplate', () => {
     ];
     const result = evaluateTileTemplate(
       'https://wms.example/wms?BBOX={txmin},{tymin},{txmax},{tymax}',
-      inputs,
-      OSMTILE
+      inputs
     );
     expect(result.kind).toBe('wms-tile');
     if (result.kind === 'wms-tile') {
@@ -206,8 +176,7 @@ describe('evaluateTileTemplate', () => {
     ];
     const result = evaluateTileTemplate(
       'https://wms.example/wms?FORMAT={fmt}&ZOOM={z}&BBOX={w},{s},{e},{n}',
-      inputs,
-      OSMTILE
+      inputs
     );
     expect(result.kind).toBe('wms-tile');
     if (result.kind === 'wms-tile') {

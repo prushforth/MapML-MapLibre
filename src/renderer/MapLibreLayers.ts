@@ -20,6 +20,7 @@ import {
   ensureMapmlMapTileProtocol,
   MAPML_MAP_TILE_PROTOCOL,
   mapmlMapTileRegistry,
+  mapmlMapTileRegridRegistry,
   mapTileKey,
   prefetchMapTiles
 } from './mapLibreMapTileProtocol';
@@ -36,6 +37,7 @@ import {
   mapmlZxyTileRegistry
 } from './mapLibreZxyProtocol';
 import { tileZoomOffset } from '../core/zoomScale';
+import { createRegridContext, regridIsStale, type RegridContext } from './regrid';
 import type {
   MapmlTileRendererLayer,
   MapTileRunRendererLayer
@@ -83,6 +85,31 @@ function beforeIdForMoveAbove(
 }
 
 /**
+ * Have a re-gridded source re-request its tiles when the view settles
+ * on a level other than the one its cached tiles were drawn from
+ * (`regrid.ts` {@link regridIsStale}). `setTiles` with the same URLs
+ * reloads every tile in view while the old ones stay on screen until
+ * they're replaced. Returns the unsubscribe.
+ */
+function watchRegridLevel(
+  map: MapLibreMapLike,
+  ctx: RegridContext,
+  sourceTiles: () => Array<[id: string, tiles: string[]]>
+): () => void {
+  const onMoveEnd = (): void => {
+    if (!regridIsStale(ctx)) return;
+    for (const [id, tiles] of sourceTiles()) {
+      const source = map.getSource(id) as
+        | (maplibregl.Source & { setTiles?: (tiles: string[]) => void })
+        | undefined;
+      source?.setTiles?.(tiles);
+    }
+  };
+  map.on('moveend', onMoveEnd);
+  return () => map.off('moveend', onMoveEnd);
+}
+
+/**
  * Handle-class family that owns per-layer MapLibre state. Extracted
  * from `MapLibreRenderer`'s id-keyed methods so the tree-owning code
  * in `<map-extent>` / `<map-layer>` (Stages 6–8) can retain a handle
@@ -109,6 +136,7 @@ export class MapLibreRasterTileHandle implements RendererLayer {
   readonly kind = 'raster-tile' as const;
   readonly topStackingId: string;
   #map: MapLibreMapLike;
+  #unwatchRegrid: (() => void) | undefined;
 
   constructor(map: MapLibreMapLike, options: RasterTileLayerOptions) {
     this.#map = map;
@@ -126,26 +154,33 @@ export class MapLibreRasterTileHandle implements RendererLayer {
       projection = 'OSMTILE'
     } = options;
 
-    // Where MapLibre's quad tile zoom isn't MapML's (WGS84), the tiles
-    // go through `mapmlzxytile://`, which fills the template with
-    // MapML's zoom (and row, for TMS).
+    // Where MapLibre's quad tile zoom isn't MapML's (WGS84), or its
+    // quad tiles aren't MapML's tiles at all (CBMTILE), the tiles go
+    // through `mapmlzxytile://`, which fills the template with MapML's
+    // zoom (and row, for TMS), composing CBMTILE's (`regrid.ts`).
     const zoomOffset = tileZoomOffset(projection) ?? 0;
-    const wrapped = zoomOffset !== 0 && tiles.length > 0;
+    const regrid = createRegridContext(map, projection, { tileSize });
+    const wrapped = (regrid !== null || zoomOffset !== 0) && tiles.length > 0;
+    const wrappedTiles = [
+      `${MAPML_ZXY_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/{z}/{x}/{y}`
+    ];
     if (wrapped) {
       ensureMapmlZxyTileProtocol();
       mapmlZxyTileRegistry.set(this.id, {
         template: tiles[0]!,
         zoomOffset,
         projection,
-        scheme
+        scheme,
+        ...(regrid ? { regrid } : {})
       });
+      if (regrid) {
+        this.#unwatchRegrid = watchRegridLevel(map, regrid, () => [[this.id, wrappedTiles]]);
+      }
     }
 
     const source: maplibregl.RasterSourceSpecification = {
       type: 'raster',
-      tiles: wrapped
-        ? [`${MAPML_ZXY_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/{z}/{x}/{y}`]
-        : tiles,
+      tiles: wrapped ? wrappedTiles : tiles,
       tileSize,
       scheme: wrapped ? 'xyz' : scheme,
       ...(attribution !== undefined ? { attribution } : {}),
@@ -190,6 +225,8 @@ export class MapLibreRasterTileHandle implements RendererLayer {
     if (this.#map.getLayer(this.id)) this.#map.removeLayer(this.id);
     if (this.#map.getSource(this.id)) this.#map.removeSource(this.id);
     mapmlZxyTileRegistry.delete(this.id);
+    this.#unwatchRegrid?.();
+    this.#unwatchRegrid = undefined;
   }
 }
 
@@ -204,6 +241,7 @@ export class MapLibreWmsTileHandle implements RendererLayer {
   readonly kind = 'wms-tile' as const;
   readonly topStackingId: string;
   #map: MapLibreMapLike;
+  #unwatchRegrid: (() => void) | undefined;
 
   constructor(map: MapLibreMapLike, options: WmsTileLayerOptions) {
     this.#map = map;
@@ -224,11 +262,12 @@ export class MapLibreWmsTileHandle implements RendererLayer {
     } = options;
 
     const zoomOffset = tileZoomOffset(projection) ?? 0;
+    const regrid = createRegridContext(map, projection, { tileSize });
     // A bbox is the tile's place on screen, so a TMS `y` MapLibre flips
     // is flipped back by the handler. Where MapLibre's quad grid has
-    // more rows than MapML's matrix (WGS84) the two flips wouldn't
-    // cancel, so neither is made.
-    const flipScheme = zoomOffset === 0 ? scheme : 'xyz';
+    // more rows than MapML's matrix (WGS84), or isn't MapML's tiles at
+    // all (CBMTILE), the two flips wouldn't cancel, so neither is made.
+    const flipScheme = zoomOffset === 0 && regrid === null ? scheme : 'xyz';
     ensureMapmlWmsTileProtocol();
     mapmlWmsTileRegistry.set(this.id, {
       templateUrl,
@@ -237,7 +276,8 @@ export class MapLibreWmsTileHandle implements RendererLayer {
       scheme: flipScheme,
       tileSize,
       projection,
-      zoomOffset
+      zoomOffset,
+      ...(regrid ? { regrid } : {})
     });
 
     // MapLibre expands `{z}/{x}/{y}` (and `{-y}` for tms schemes) in
@@ -247,6 +287,9 @@ export class MapLibreWmsTileHandle implements RendererLayer {
     const wrappedTiles = [
       `${MAPML_WMS_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/{z}/{x}/{y}`
     ];
+    if (regrid) {
+      this.#unwatchRegrid = watchRegridLevel(map, regrid, () => [[this.id, wrappedTiles]]);
+    }
 
     const source: maplibregl.RasterSourceSpecification = {
       type: 'raster',
@@ -295,6 +338,8 @@ export class MapLibreWmsTileHandle implements RendererLayer {
     if (this.#map.getLayer(this.id)) this.#map.removeLayer(this.id);
     if (this.#map.getSource(this.id)) this.#map.removeSource(this.id);
     mapmlWmsTileRegistry.delete(this.id);
+    this.#unwatchRegrid?.();
+    this.#unwatchRegrid = undefined;
   }
 }
 
@@ -317,6 +362,7 @@ export class MapLibreMapTileRunHandle implements MapTileRunRendererLayer {
   #map: MapLibreMapLike;
   /** MapLibre quad tile zoom − the `<map-tile>`s' zoom. */
   #zoomOffset: number;
+  #unwatchRegrid: (() => void) | undefined;
 
   constructor(map: MapLibreMapLike, options: MapTileRunLayerOptions) {
     this.#map = map;
@@ -333,8 +379,18 @@ export class MapLibreMapTileRunHandle implements MapTileRunRendererLayer {
       projection = 'OSMTILE'
     } = options;
     this.#zoomOffset = tileZoomOffset(projection) ?? 0;
+    // Floors MapLibre's zoom (see `roundZoom` below).
+    const regrid = createRegridContext(map, projection, { tileSize, roundZoom: false });
 
     ensureMapmlMapTileProtocol();
+    if (regrid) {
+      // Tables stay keyed by the `<map-tile>`s' own zoom/col/row; the
+      // handler composes each quad tile out of the level on screen's.
+      mapmlMapTileRegridRegistry.set(this.id, regrid);
+      this.#unwatchRegrid = watchRegridLevel(map, regrid, () => [
+        [this.id, [`${MAPML_MAP_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/{z}/{x}/{y}`]]
+      ]);
+    }
     // Re-keyed (so cloned: later external mutation of the caller's Map
     // doesn't silently change what the protocol handler resolves).
     mapmlMapTileRegistry.set(this.id, this.#quadKeyed(tiles));
@@ -451,6 +507,9 @@ export class MapLibreMapTileRunHandle implements MapTileRunRendererLayer {
     if (this.#map.getLayer(this.id)) this.#map.removeLayer(this.id);
     if (this.#map.getSource(this.id)) this.#map.removeSource(this.id);
     mapmlMapTileRegistry.delete(this.id);
+    mapmlMapTileRegridRegistry.delete(this.id);
+    this.#unwatchRegrid?.();
+    this.#unwatchRegrid = undefined;
   }
 }
 
@@ -489,6 +548,7 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
   #visible: boolean;
   #opacity = 1;
   #runCount = 0;
+  #unwatchRegrid: (() => void) | undefined;
 
   constructor(map: MapLibreMapLike, options: MapmlTileLayerOptions) {
     this.#map = map;
@@ -516,6 +576,8 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
     this.#bounds = bounds;
     this.#visible = visible;
 
+    // Floors MapLibre's zoom (see `roundZoom` in `#addRunSource`).
+    const regrid = createRegridContext(map, projection, { tileSize, roundZoom: false });
     ensureMapmlMetaTileProtocol();
     mapmlMetaTileRegistry.set(this.id, {
       template,
@@ -524,8 +586,14 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
       ...(scheme ? { scheme } : {}),
       ...(onTileParsed ? { onTileParsed } : {}),
       projection,
-      zoomOffset: tileZoomOffset(projection) ?? 0
+      zoomOffset: tileZoomOffset(projection) ?? 0,
+      ...(regrid ? { regrid } : {})
     });
+    if (regrid) {
+      this.#unwatchRegrid = watchRegridLevel(map, regrid, () =>
+        Array.from({ length: this.#runCount }, (_, k) => [this.#runId(k), [this.#runTiles(k)]])
+      );
+    }
 
     // At least one run source so MapLibre starts fetching immediately;
     // the first parsed tile calls back with the real run count.
@@ -537,13 +605,18 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
     return `${this.id}::run${k}`;
   }
 
+  /**
+   * Run `k`'s tile URL. MapLibre expands `{z}/{x}/{y}` before invoking
+   * the handler, so it receives concrete numeric coordinates plus the
+   * run index.
+   */
+  #runTiles(k: number): string {
+    return `${MAPML_META_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/${k}/{z}/{x}/{y}`;
+  }
+
   #addRunSource(k: number, beforeId?: string): void {
     const runId = this.#runId(k);
-    // MapLibre expands `{z}/{x}/{y}` before invoking the handler, so it
-    // receives concrete numeric coordinates plus the run index.
-    const wrappedTiles = [
-      `${MAPML_META_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/${k}/{z}/{x}/{y}`
-    ];
+    const wrappedTiles = [this.#runTiles(k)];
     const source: maplibregl.RasterSourceSpecification = {
       type: 'raster',
       tiles: wrappedTiles,
@@ -642,6 +715,8 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
     this.#runCount = 0;
     mapmlMetaTileRegistry.delete(this.id);
     clearMetaTileCache(this.id);
+    this.#unwatchRegrid?.();
+    this.#unwatchRegrid = undefined;
   }
 }
 
@@ -991,22 +1066,29 @@ export function featureSubLayerIds(
 }
 
 /**
+ * Global-state property holding the whole MapML zoom level on screen
+ * ({@link wholeMapmlZoom}); the renderer keeps it current.
+ */
+export const MAPML_ZOOM_STATE = 'mapmlZoom';
+
+/**
  * Wrap a geometry-role filter with per-feature zoom gating. Each
  * `<map-feature>` bakes its resolved `min` / `max` into its GeoJSON
  * `properties`, so a data-driven filter reproduces MapML.js's
- * per-feature `_checkRender` gate. MapLibre re-evaluates filters that
- * reference `["zoom"]` at every integer zoom crossing.
+ * per-feature `_checkRender` gate. MapLibre evaluates `["zoom"]` in a
+ * filter at the tile's integer zoom, which can't tell MapML levels
+ * apart where they sit at fractional MapLibre zooms (CBMTILE: two
+ * levels can even share a tile zoom), so the gate compares the MapML
+ * level kept in global state instead.
  */
 function featureZoomFilter(
-  geomFilter: maplibregl.ExpressionSpecification,
-  toNativeZoom: (zoom: unknown[]) => unknown[] = (zoom) => zoom
+  geomFilter: maplibregl.ExpressionSpecification
 ): maplibregl.ExpressionSpecification {
-  // `min` / `max` are MapML zooms; `["zoom"]` is MapLibre's.
   return [
     'all',
     geomFilter,
-    ['>=', ['zoom'], toNativeZoom(['get', 'min'])],
-    ['<=', ['zoom'], toNativeZoom(['get', 'max'])]
+    ['>=', ['global-state', MAPML_ZOOM_STATE], ['get', 'min']],
+    ['<=', ['global-state', MAPML_ZOOM_STATE], ['get', 'max']]
   ] as unknown as maplibregl.ExpressionSpecification;
 }
 
@@ -1019,12 +1101,6 @@ const EMPTY_OVERRIDES: PaintOverrides = { fill: {}, line: {}, circle: {} };
  * the owning renderer without importing it.
  */
 export interface FeatureHandleEnvironment {
-  /**
-   * Turn an expression yielding a MapML zoom into one yielding the
-   * MapLibre zoom that shows it (see `core/zoomScale.ts`). Optional so
-   * unit tests can treat the two scales as one.
-   */
-  toNativeZoomExpression?: (zoom: unknown[]) => unknown[];
   onFeatureEnter: (e: maplibregl.MapLayerMouseEvent) => void;
   onFeatureMove: (e: maplibregl.MapLayerMouseEvent) => void;
   onFeatureLeave: (e: maplibregl.MapLayerMouseEvent) => void;
@@ -1120,7 +1196,7 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
         'in',
         ['geometry-type'],
         ['literal', ['Polygon', 'MultiPolygon']]
-      ], env.toNativeZoomExpression),
+      ]),
       paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.2 },
       layout: visLayout
     });
@@ -1141,7 +1217,7 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
           ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]],
           ['!', ['coalesce', ['get', 'boundaryEmitted'], false]]
         ]
-      ], env.toNativeZoomExpression),
+      ]),
       paint: { 'line-color': '#3388ff', 'line-width': 3, 'line-opacity': 1 },
       layout: { ...visLayout, 'line-join': 'round', 'line-cap': 'round' }
     });
@@ -1153,7 +1229,7 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
         'in',
         ['geometry-type'],
         ['literal', ['Point', 'MultiPoint']]
-      ], env.toNativeZoomExpression),
+      ]),
       paint: {
         'circle-color': '#3388ff',
         'circle-radius': 5,

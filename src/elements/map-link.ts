@@ -49,6 +49,8 @@ import type {
 } from '../core/RendererHandles';
 import type * as GeoJSON from 'geojson';
 import { tileZoomOffset, wholeMapmlZoom } from '../core/zoomScale';
+import { tiledCrs } from '../core/projections';
+import { quadZoomForLevel } from '../renderer/regrid';
 import { isWebMercatorProjection } from '../core/projection';
 
 let nextLinkId = 0;
@@ -115,7 +117,8 @@ const MVT_TILE_TYPE = 'application/vnd.mapbox-vector-tile';
  * handler serves the raster runs while the link harvests the features
  * into its own GeoJSON source. See {@link MapLink.#applyMapmlTile}.
  *
- * OSMTILE only for now. The dispatch is a `type`-keyed branch so the
+ * Works in every CRS (CBMTILE's quad tiles are composed out of MapML's,
+ * `renderer/regrid.ts`). The dispatch is a `type`-keyed branch so the
  * same `rel="tile"` machinery can later serve other document media
  * types (e.g. JSON tiles).
  */
@@ -1018,7 +1021,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       return;
     }
 
-    const result = evaluateTileTemplate(tref, extent.getInputs(), extent.units);
+    const result = evaluateTileTemplate(tref, extent.getInputs());
     if (result.kind === 'error') {
       console.warn(`<map-link rel="tile">: ${result.reason}`);
       return;
@@ -1106,8 +1109,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * wasteful-to-graft reason, and a link-owned source keeps them off
    * the enclosing `<map-layer>`'s aggregated source.
    *
-   * OSMTILE only. The dispatch is `type`-keyed so the same machinery
-   * can later serve other document media types (e.g. JSON tiles).
+   * Works in every CRS. The dispatch is `type`-keyed so the same
+   * machinery can later serve other document media types (e.g. JSON
+   * tiles).
    */
   async #applyMapmlTile(viewer: MapmlViewer): Promise<void> {
     const tref = this.tref;
@@ -1126,7 +1130,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       return;
     }
 
-    const result = evaluateTileTemplate(tref, extent.getInputs(), extent.units);
+    const result = evaluateTileTemplate(tref, extent.getInputs());
     if (result.kind === 'error') {
       console.warn(`<map-link rel="tile" type="text/mapml">: ${result.reason}`);
       return;
@@ -1515,7 +1519,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     let resolvedUrl: string;
     const hasTokens = /\{[A-Za-z_][\w-]*\}/.test(tref);
     if (hasTokens) {
-      const result = evaluateTileTemplate(tref, extent.getInputs(), extent.units);
+      const result = evaluateTileTemplate(tref, extent.getInputs());
       if (result.kind === 'error') {
         console.warn(
           `<map-link rel="tile" type="${linkType}">: ${result.reason}`
@@ -2934,10 +2938,24 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       out.maxzoom = inputZ.maxZoom;
     }
     // A source's zoom range is in MapLibre's tile zooms: WGS84's quad
-    // grid starts a level above its tile matrix.
-    const zoomOffset = tileZoomOffset(parent.units) ?? 0;
-    if (out.minzoom !== undefined) out.minzoom += zoomOffset;
-    if (out.maxzoom !== undefined) out.maxzoom += zoomOffset;
+    // grid starts a level above its tile matrix, and CBMTILE's levels
+    // are requested at the quad zooms nearest their scale. Its range
+    // spans both roundings (raster sources round MapLibre's zoom,
+    // `<map-tile>` / `text/mapml` sources floor it).
+    const zoomOffset = tileZoomOffset(parent.units);
+    if (zoomOffset !== null) {
+      if (out.minzoom !== undefined) out.minzoom += zoomOffset;
+      if (out.maxzoom !== undefined) out.maxzoom += zoomOffset;
+    } else {
+      const last = tiledCrs(parent.units).resolutions.length - 1;
+      const clamp = (z: number): number => Math.min(last, Math.max(0, z));
+      if (out.minzoom !== undefined) {
+        out.minzoom = quadZoomForLevel(parent.units, clamp(out.minzoom), 256, false);
+      }
+      if (out.maxzoom !== undefined) {
+        out.maxzoom = quadZoomForLevel(parent.units, clamp(out.maxzoom), 256, true);
+      }
+    }
 
     // Bounds: prefer `<map-input type="location">` min/max
     // (interpreted at the sibling zoom input's `value` for

@@ -104,9 +104,103 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   when the element is defined fetches its `src` twice (the upgrade's
   `attributeChangedCallback('src')` passes the `isConnected` gate, then
   `connectedCallback` loads again; the load token discards the first).
-- Phase 5 — CBMTILE tile re-gridding; Phase 6 — live projection switching
-  (below); Phase 7 — `defineCustomProjection`; Phase 8 — cross-port tests
-  (`customTCRS`, `CustomProjectionLayers`, etc.).
+- Phase 5 — CBMTILE tile re-gridding *(in progress)*.
+  Step 1 *(done)*: `renderer/regrid.ts`, the shared helper that composes
+  a MapLibre quad tile out of one MapML level's tiles (scale + translate
+  only, same CRS). The level drawn is the one on screen, passed as a hint
+  — MapML.js draws level z's own tiles at z, and CBMT's cartography
+  (labels, generalisation) belongs to its level; two adjacent CBMTILE
+  levels can share a quad zoom, so the quad tile alone can't tell them
+  apart. Without a usable hint (MapLibre filling tiles mid-animation) it
+  takes the nearest level. The composite is drawn at that level's
+  resolution, so at a whole level native pixels reach the screen 1:1.
+  `loadTileImage` decodes each MapML tile once for all the quad tiles it
+  straddles (MapML.js's request count).
+  Step 2 *(done)*: all four tile handlers re-grid where the CRS needs it
+  (`createRegridContext` is null for power-of-two pyramids, so OSMTILE /
+  WGS84 / APSTILE are untouched): `mapmlzxytile://` (`{z}/{x}/{y}`),
+  `mapmlwmstile://` (`{bbox}`), `mapmltile://` (`<map-tile>` runs, tables
+  kept in MapML's `zoom/col/row`, the prefetch warm-up still consumed once)
+  and `mapmlmetatile://` (`text/mapml`, documents parsed and features
+  harvested per MapML tile). Each loads "MapML tile z/col/row" its own way
+  and `regridQuadTile` composes. `{bbox}` is re-gridded too rather than
+  asking for the quad box: the WMS then gets MapML.js's GetMap boxes at
+  MapML.js's scales (scale-dependent WMS styling stays equivalent). The
+  hint is read live off the handle's map (`level()`); each handle watches
+  `moveend` and, when the quad zoom on screen was drawn from another level
+  (`regridIsStale`), re-requests its sources with `setTiles` (old tiles
+  stay on screen until replaced — no flash). `MapLibreMapLike` gained
+  `getZoom()` and map-level `on/off`. A CBMTILE source's `minzoom` /
+  `maxzoom` are the quad zooms its MapML range is requested at.
+  `evaluateTileTemplate` no longer takes the CRS (nothing depends on it).
+  Request set: the view's MapML tiles at the level on screen, plus the
+  ring under the fringe quad tiles (a quad tile is 0.7–1.35 MapML tiles
+  wide and is drawn whole) — 25 vs Leaflet's 12 for a 640×480 CBMTILE
+  view at zoom 3. Leaving the off-screen tiles out would mean holes while
+  dragging, so the prefetch ring stays.
+  Tests: `regrid.test.ts` (context, stale detection),
+  `MapLibreLayers.test.ts` (CBMTILE raster handle), and a CBMTILE block in
+  `projection-layers.spec.ts` (every layer type; requests ⊇ the view's
+  tiles and ⊆ the tiles under the quad tiles drawing it; zoom 2→3, which
+  share quad zoom 5, re-requests from level 3).
+  Step 3 *(done)*: verified the rest of the Phase 4 checklist in CBMTILE
+  by hand, side by side with MapML.js on mapml-test's CBMTILE fixtures
+  and real CBMT tiles (`mapml-viewer`, `templatedImageLayer`,
+  `multipleExtents`, `mixedLayer`, `map-extent`, `map-layer`,
+  `layer-extent`, `axisInferring`, `metaDefault`, `queryLink`,
+  `templatedFeaturesOrTiles`, `static-features`, `debugMode`, plus
+  `rel=alternate` both ways between `us_pop_density` (CBMTILE) and
+  `vector-tile-test` (WGS84)). Re-gridded CBMT rasters match MapML.js
+  at zooms 0–3; view state, extents and `disabled` match. Fixed:
+  - `<map-feature>` `cs="tcrs"` / `"tilematrix"` (any CRS — they fell
+    back to gcrs): `parseFeatureCS`, a `zoom` through the feature
+    conversions, and `zoom` ported from MapML.js (attribute; under a
+    `<map-link>` the `map-meta` zoom `value` / `max`; else the zoom at
+    connect, not the live zoom). A gcrs feature's PCRS box is now
+    upstream's two projected lon/lat corners (`boundsToPCRSBounds`),
+    identical in OSMTILE / WGS84 but not in a conic or polar CRS.
+  - Per-feature `min` / `max`: MapLibre evaluates `["zoom"]` in a filter
+    at the tile's integer zoom, which can't express a CBMTILE level, so
+    no feature with a zoom range drew. The filters now read the whole
+    MapML level from global state (`mapmlZoom`, kept by the renderer).
+  - Debug boxes: drawn from the extent's PCRS corners (they mixed the
+    two gcrs corners into a lon/lat box), edges densified outside Web
+    Mercator dropping points that don't round-trip (CBMTILE's origin
+    corner); projection centre at PCRS 0,0. The overlay waits for the
+    renderer: a GeoJSON source added before the workers' projection
+    handler loads stays misplaced (toggling debug right after load).
+    The coordinate panel locates the pointer through `viewer.extent`'s
+    PCRS bounds outside Web Mercator, as MapML.js's panel does, so it
+    agrees with the extent (Leaflet's whole-pixel origin, which
+    MapLibre draws up to half a pixel away from).
+  - `whenReady()` / `whenLayersReady()` now settle after the initial
+    view: in a registered CRS the renderer is ready later than
+    OSMTILE's, and the authored `lat` / `lon` / `zoom` were re-applied
+    over a `zoomTo` made after `whenLayersReady()`.
+  Differences kept: the scale bar is measured across the map's centre
+  (MapLibre's `ScaleControl`), MapML.js's from its left edge — equal in
+  OSMTILE, different at CBMTILE zoom 0 (3000 vs 2000 km); `<map-tile
+  src>` in a fetched document resolves against the document, MapML.js's
+  against the page (`templatedFeaturesOrTiles` 404s here); MapML.js
+  substitutes PCRS numbers for `units="gcrs"` `rel=features` inputs.
+  Trial run of mapml-test's converted specs with `CBMTILE` added to
+  MapML-MapLibre's capabilities (not committed there): 153 of 161 pass
+  (2 skipped); failing are `map-projectionchange` (2, Phase 6) and
+  domApi's "no failed requests" (4: the re-grid prefetch ring asks for
+  tiles outside the view that the fixture data lacks — 404s MapML.js
+  never requests).
+  Step 4: TODO / docs.
+
+  **Testing policy for this projections work.** It is a side quest to
+  improve compatibility with MapML.js before returning to the
+  `cross-port-tests` branches of all three projects. Keep tests internal
+  to MapML-MapLibre minimal; systematic coverage of non-OSMTILE
+  projections belongs in the cross-port suite in the mapml-test project
+  (Phase 8), where one spec exercises MapML.js, MapML-OpenLayers and
+  MapML-MapLibre.
+- Phase 6 — live projection switching (below); Phase 7 —
+  `defineCustomProjection`; Phase 8 — cross-port tests (`customTCRS`,
+  `CustomProjectionLayers`, etc.).
 
 ## ReloadButton / navigation history  *(done; gaps below)*
 

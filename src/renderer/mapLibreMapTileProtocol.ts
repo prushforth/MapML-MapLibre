@@ -1,4 +1,5 @@
 import * as maplibregl from 'maplibre-gl';
+import { loadTileImage, regridQuadTile, type RegridContext } from './regrid';
 
 /**
  * Shared plumbing for `<map-tile>` rendering. A contiguous run of
@@ -24,9 +25,10 @@ import * as maplibregl from 'maplibre-gl';
  * so their per-run entries live in the same table. Keys stay unique
  * because run ids come from a monotonic counter.
  *
- * OSMTILE only (the only projection the port ships): the `<map-tile>`
- * `col`/`row`/`zoom` map directly onto the standard Web-Mercator
- * `x`/`y`/`z` tile grid, so no CRS transform is needed here.
+ * The `<map-tile>` `col`/`row`/`zoom` are MapML's tile matrix:
+ * MapLibre's quad tiles where MapML's levels halve (the handle re-keys
+ * them by quad zoom), composed out of MapML's tiles otherwise
+ * ({@link mapmlMapTileRegridRegistry}).
  */
 
 /** Scheme name for the static-tile protocol handler. */
@@ -37,6 +39,14 @@ export const MAPML_MAP_TILE_PROTOCOL = 'mapmltile';
  * live {@link MapLibreMapTileRunHandle}, keyed by the handle's id.
  */
 export const mapmlMapTileRegistry = new Map<string, Map<string, string>>();
+
+/**
+ * Re-gridded runs (CBMTILE), keyed like {@link mapmlMapTileRegistry}.
+ * Their tables stay keyed by the `<map-tile>`s' own `zoom/col/row`, and
+ * each quad tile is composed out of the level on screen's tiles
+ * (`regrid.ts`).
+ */
+export const mapmlMapTileRegridRegistry = new Map<string, RegridContext>();
 
 /** Build the registry sub-key MapLibre's `{z}/{x}/{y}` resolves to. */
 export function mapTileKey(z: number, x: number, y: number): string {
@@ -343,6 +353,21 @@ export function ensureMapmlMapTileProtocol(): void {
       throw new Error(`Malformed ${MAPML_MAP_TILE_PROTOCOL}:// URL: ${params.url}`);
     }
     const table = mapmlMapTileRegistry.get(parsed.id);
+    const regrid = mapmlMapTileRegridRegistry.get(parsed.id);
+    if (table && regrid) {
+      const image = await regridQuadTile(
+        regrid,
+        parsed.z,
+        parsed.x,
+        parsed.y,
+        async (z, col, row) => {
+          const src = table.get(mapTileKey(z, col, row));
+          return src === undefined ? null : loadTileImage(src, {}, takeTileImage);
+        },
+        abortController.signal
+      );
+      return { data: image ?? (await decodeBlankTile()) };
+    }
     const src = table?.get(mapTileKey(parsed.z, parsed.x, parsed.y));
     if (src === undefined) {
       // No `<map-tile>` authored at this coordinate (or the run was
@@ -388,6 +413,18 @@ export function ensureMapmlMapTileProtocol(): void {
     }
     return { data };
   });
+}
+
+/**
+ * A `<map-tile src>`'s bytes: its warm-up if {@link prefetchMapTiles}
+ * started one (consumed, as the handler's fast path consumes it), else
+ * a fresh fetch.
+ */
+function takeTileImage(src: string, init: RequestInit): Promise<ArrayBuffer | null> {
+  const prefetched = prefetchCache.get(src);
+  if (prefetched === undefined) return fetchTileImage(src, init);
+  prefetchCache.delete(src);
+  return prefetched;
 }
 
 function parseMapTileUrl(

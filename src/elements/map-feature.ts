@@ -7,7 +7,7 @@ import {
   type PcrsBounds
 } from '../core/crs';
 import {
-  parseGeometryCS,
+  parseFeatureCS,
   shapesFromGeometry,
   shapesFromGeometryWithSource,
   shapesToGeoJson,
@@ -23,7 +23,7 @@ import {
   type Mapml2GeojsonFeature,
   type Mapml2GeojsonOptions
 } from '../core/mapml2geojson';
-import { parseZoomMeta } from '../core/mapMeta';
+import { parseMetaContent, parseZoomMeta } from '../core/mapMeta';
 import {
   findAncestorMeta,
   shadowCrossingClosest,
@@ -67,6 +67,8 @@ export class MapFeature extends HTMLElement {
   #owningViewer: MapmlViewer | null = null;
   #owningLayer: MapLayer | null = null;
   #connected = false;
+  /** The viewer's zoom when this feature connected (MapML.js `_initialZoom`). */
+  #initialZoom: number | undefined;
   /**
    * Watches this feature's own subtree for changes to `<map-geometry>`,
    * `<map-coordinates>`, and `<map-featurecaption>`. Any change nudges
@@ -98,12 +100,12 @@ export class MapFeature extends HTMLElement {
   }
 
   /**
-   * Native render zoom. Attribute takes precedence; otherwise falls
-   * back to the layer's `<map-meta name="zoom">` `value` field (not
-   * yet parsed — MapML.js's `_metaContentToObject` recognises `value=`
-   * but our port only reads `min` / `max` today) and finally to the
-   * viewer's current zoom, matching MapML.js's static-feature fallback
-   * (`this._initialZoom`).
+   * Native zoom: what `tcrs` / `tilematrix` coordinates are scaled by.
+   * Ported from MapML.js `get zoom()`: the `zoom` attribute; for a
+   * templated feature (under a `<map-link>`) then the `<map-meta
+   * name="zoom">` `value`, else its `max`; otherwise the viewer's zoom
+   * when the feature connected (`_initialZoom`), so that a static
+   * feature's coordinates don't move as the map zooms.
    */
   get zoom(): number {
     const attr = this.getAttribute('zoom');
@@ -111,7 +113,14 @@ export class MapFeature extends HTMLElement {
       const n = Number(attr);
       if (Number.isFinite(n)) return n;
     }
-    return this.viewer?.renderer.getZoom() ?? 0;
+    const parent = this.parentNode instanceof ShadowRoot ? this.parentNode.host : this.parentNode;
+    if (parent?.nodeName === 'MAP-LINK') {
+      const meta = parseMetaContent(findAncestorMeta(this, 'zoom')?.getAttribute('content') ?? null);
+      for (const v of [meta['value'], meta['max']]) {
+        if (v !== undefined && v !== '' && Number.isFinite(Number(v))) return Number(v);
+      }
+    }
+    return this.#initialZoom ?? this.viewer?.zoom ?? 0;
   }
 
   set zoom(value: number) {
@@ -207,8 +216,8 @@ export class MapFeature extends HTMLElement {
    * Resolved coordinate system for this feature's `<map-geometry>`.
    *
    * Priority (matches MapML.js's `_getFallbackCS`):
-   *   1. `<map-geometry cs="…">` attribute (only `gcrs` / `pcrs` are
-   *      accepted in v1; unknown values fall through).
+   *   1. `<map-geometry cs="…">` attribute (`gcrs`, `pcrs`, `tcrs` or
+   *      `tilematrix`; unknown values fall through).
    *   2. Closest ancestor `<map-meta name="cs">` — walk crosses
    *      shadow-root boundaries so a grafted `<map-head>`
    *      `<map-meta>` inside `<map-link rel="features">.shadowRoot`
@@ -218,11 +227,11 @@ export class MapFeature extends HTMLElement {
    */
   get cs(): FeatureCS {
     const geom = this.geometryEl;
-    const fromGeom = parseGeometryCS(geom?.getAttribute('cs'));
+    const fromGeom = parseFeatureCS(geom?.getAttribute('cs'));
     if (fromGeom !== null) return fromGeom;
     const meta = findAncestorMeta(this, 'cs');
     if (meta !== null) {
-      const parsed = parseGeometryCS(meta.getAttribute('content'));
+      const parsed = parseFeatureCS(meta.getAttribute('content'));
       if (parsed !== null) return parsed;
     }
     return 'gcrs';
@@ -292,7 +301,8 @@ export class MapFeature extends HTMLElement {
     // Bake the feature's centroid (in GCRS) so the click-popup's
     // "Zoom to here" link can pan without re-reading the DOM.
     const shapes = shapesWithSource.map((s) => s.shape);
-    const pcrs = shapesToPcrsBounds(shapes, this.cs, projection);
+    const zoom = this.zoom;
+    const pcrs = shapesToPcrsBounds(shapes, this.cs, projection, zoom);
     if (pcrs !== null) {
       const cx = (pcrs.min[0] + pcrs.max[0]) / 2;
       const cy = (pcrs.min[1] + pcrs.max[1]) / 2;
@@ -351,9 +361,9 @@ export class MapFeature extends HTMLElement {
         const isPolygon = shape.kind === 'Polygon' || shape.kind === 'MultiPolygon';
         if (isPolygon) {
           const fillProps = { ...perShape, boundaryEmitted: true };
-          out.push(...shapesToGeoJson([shape], this.cs, projection, fillProps));
+          out.push(...shapesToGeoJson([shape], this.cs, projection, fillProps, zoom));
         }
-        for (const seg of boundarySegmentsFromElement(source, this.cs, projection)) {
+        for (const seg of boundarySegmentsFromElement(source, this.cs, projection, zoom)) {
           const segProps: Record<string, unknown> = { ...perShape };
           if (seg.className !== null) {
             const segTokens = seg.className.trim().split(/\s+/).filter((t) => t !== '');
@@ -371,7 +381,7 @@ export class MapFeature extends HTMLElement {
         }
         continue;
       }
-      out.push(...shapesToGeoJson([shape], this.cs, projection, perShape));
+      out.push(...shapesToGeoJson([shape], this.cs, projection, perShape, zoom));
     }
     return out;
   }
@@ -386,7 +396,7 @@ export class MapFeature extends HTMLElement {
     const shapes = this.shapes;
     if (shapes.length === 0) return null;
     const projection = this.viewer?.projection ?? 'OSMTILE';
-    const bounds = shapesToPcrsBounds(shapes, this.cs, projection);
+    const bounds = shapesToPcrsBounds(shapes, this.cs, projection, this.zoom);
     if (bounds === null) return null;
     // MapML.js gives a lone <map-point> a tile-sized box centred on the
     // point rather than the empty one its coordinates describe; `|| max`
@@ -492,6 +502,7 @@ export class MapFeature extends HTMLElement {
     // inside `<map-layer>`'s shadow root, so `Element.closest` alone
     // would stop at the shadow boundary and return null.
     this.#owningViewer = shadowCrossingClosestViewer(this) as MapmlViewer | null;
+    this.#initialZoom = this.#owningViewer?.zoom;
     this.#owningLayer = shadowCrossingClosestByTag(
       this,
       'map-layer'

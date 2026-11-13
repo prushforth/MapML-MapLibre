@@ -2,6 +2,7 @@ import type * as maplibregl from 'maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { MapmlViewer } from '../elements/mapml-viewer';
 import {
+  extentPcrsBounds,
   gcrsToPcrs,
   OSMTILE_TILE_SIZE,
   osmtileGcrsToPcrs,
@@ -11,7 +12,9 @@ import {
   projectionPcrsBounds,
   projectionTileSize,
   tileMatrixRows,
-  tilematrixToPcrs
+  tilematrixToPcrs,
+  unionPcrsBounds,
+  type PcrsBounds
 } from '../core/crs';
 import { isWebMercatorProjection } from '../core/projection';
 
@@ -71,6 +74,7 @@ export class DebugOverlay {
   #rows: Record<string, HTMLTableRowElement> = {};
   #grid: HTMLDivElement | null = null;
   #enabled = false;
+  #rendererReady = false;
 
   #onMouseMove: (e: maplibregl.MapMouseEvent) => void;
   #onMove: () => void;
@@ -156,6 +160,17 @@ export class DebugOverlay {
   #refreshBounds(): void {
     const map = this.#viewer.renderer.map;
     if (!map || !this.#enabled) return;
+    // Under a registered CRS a GeoJSON source added before the workers'
+    // projection handler has loaded is tiled with no projection and
+    // stays misplaced, so wait for the renderer (debug mode is often
+    // toggled straight after load).
+    if (!this.#rendererReady) {
+      void this.#viewer.whenReady().then(() => {
+        this.#rendererReady = true;
+        this.#refreshBounds();
+      });
+      return;
+    }
     if (!map.isStyleLoaded()) {
       map.once('idle', () => this.#refreshBounds());
       return;
@@ -222,79 +237,91 @@ export class DebugOverlay {
 
   #buildBoundsFeatures(): GeoJSON.FeatureCollection {
     const features: GeoJSON.Feature[] = [];
-    let west = Infinity;
-    let south = Infinity;
-    let east = -Infinity;
-    let north = -Infinity;
+    const projection = this.#viewer.projection;
+    let total: PcrsBounds | null = null;
     let colorIndex = 0;
 
     for (const layer of this.#viewer.layers) {
       if (!layer.checked || layer.disabled) continue;
       const extent = layer.extent;
       if (!extent) continue;
-      const w = extent.topLeft.gcrs.horizontal;
-      const n = extent.topLeft.gcrs.vertical;
-      const e = extent.bottomRight.gcrs.horizontal;
-      const s = extent.bottomRight.gcrs.vertical;
+      const bounds = extentPcrsBounds(extent);
 
       features.push(
-        this.#rectangle(w, s, e, n, {
+        this.#rectangle(projection, bounds, {
           kind: 'layer',
           color: BOX_COLORS[colorIndex % BOX_COLORS.length]!,
           label: layer.label
         })
       );
       colorIndex += 1;
-
-      west = Math.min(west, w);
-      east = Math.max(east, e);
-      south = Math.min(south, s);
-      north = Math.max(north, n);
+      total = total === null ? bounds : unionPcrsBounds(total, bounds);
     }
 
     // Grey union-of-all-checked-layers box, matching MapML.js's
     // `map.totalLayerBounds` outline.
-    if (colorIndex > 0 && Number.isFinite(west)) {
+    if (total !== null) {
       features.push(
-        this.#rectangle(west, south, east, north, {
+        this.#rectangle(projection, total, {
           kind: 'total',
           color: '#808080'
         })
       );
     }
 
-    // Projection centre at PCRS 0,0 (GCRS 0,0 for OSMTILE).
+    // Projection centre at PCRS 0,0.
     features.push({
       type: 'Feature',
       properties: { kind: 'center', color: '#3388ff' },
-      geometry: { type: 'Point', coordinates: [0, 0] }
+      geometry: { type: 'Point', coordinates: pcrsToGcrs(projection, 0, 0) }
     });
 
     return { type: 'FeatureCollection', features };
   }
 
+  /**
+   * A PCRS box as a lon/lat polygon. MapML.js's `ProjectedExtent` draws
+   * the box in PCRS, so it stays a rectangle in a conic or polar CRS,
+   * where its corners don't share meridians and parallels: each point
+   * is converted on its own. Outside Web Mercator the edges are
+   * densified and points that don't survive the lon/lat round trip
+   * (beyond where the CRS is defined, e.g. CBMTILE's origin corner) are
+   * left out, as no lon/lat can draw them.
+   */
   #rectangle(
-    west: number,
-    south: number,
-    east: number,
-    north: number,
+    projection: string,
+    { min: [xmin, ymin], max: [xmax, ymax] }: PcrsBounds,
     properties: Record<string, unknown>
   ): GeoJSON.Feature {
+    const corners: [number, number][] = [
+      [xmin, ymax],
+      [xmax, ymax],
+      [xmax, ymin],
+      [xmin, ymin]
+    ];
+    const ring: [number, number][] = [];
+    if (isWebMercatorProjection(projection)) {
+      for (const [x, y] of corners) ring.push(pcrsToGcrs(projection, x, y));
+    } else {
+      const steps = 32;
+      corners.forEach(([x0, y0], i) => {
+        const [x1, y1] = corners[(i + 1) % corners.length]!;
+        for (let k = 0; k < steps; k++) {
+          const x = x0 + ((x1 - x0) * k) / steps;
+          const y = y0 + ((y1 - y0) * k) / steps;
+          const ll = pcrsToGcrs(projection, x, y);
+          const [bx, by] = gcrsToPcrs(projection, ll[0], ll[1]);
+          if (Math.hypot(bx - x, by - y) <= 1e-6 * (Math.abs(x) + Math.abs(y) + 1)) {
+            ring.push(ll);
+          }
+        }
+      });
+    }
+    if (ring.length > 0) ring.push(ring[0]!);
     return {
       type: 'Feature',
       properties,
-      geometry: {
-        type: 'Polygon',
-        coordinates: [
-          [
-            [west, north],
-            [east, north],
-            [east, south],
-            [west, south],
-            [west, north]
-          ]
-        ]
-      }
+      geometry: { type: 'Polygon', coordinates: [ring] }
     };
   }
 
@@ -473,11 +500,24 @@ export class DebugOverlay {
     if (!this.#panel) return;
     if (this.#viewer.contextMenuOpen) return;
 
-    const { lng, lat } = e.lngLat;
+    let { lng, lat } = e.lngLat;
     const projection = this.#viewer.projection;
     const tileSize = projectionTileSize(projection);
     const zoom = this.#osmtileZoom(e.target as MapLibreMap);
-    const [x, y] = gcrsToPcrs(projection, lng, lat);
+    let [x, y] = gcrsToPcrs(projection, lng, lat);
+    // Outside Web Mercator `viewer.extent` is MapML.js's pixel bounds,
+    // whose origin Leaflet rounds to a whole pixel: locate the pointer
+    // through them, as MapML.js's panel does, so the panel agrees with
+    // the extent (MapLibre draws up to half a pixel from it).
+    const view = isWebMercatorProjection(projection)
+      ? null
+      : this.#viewer.renderer.getViewPcrsBounds();
+    if (view !== null) {
+      const { clientWidth: w, clientHeight: h } = (e.target as MapLibreMap).getContainer();
+      x = view.min[0] + (e.point.x / w) * (view.max[0] - view.min[0]);
+      y = view.max[1] - (e.point.y / h) * (view.max[1] - view.min[1]);
+      [lng, lat] = pcrsToGcrs(projection, x, y);
+    }
     const tcrs = pcrsToTcrs(projection, x, y, zoom);
 
     let tileI = tcrs.horizontal % tileSize;

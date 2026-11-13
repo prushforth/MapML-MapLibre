@@ -1,9 +1,10 @@
 import { expect, test, type Page, type Route } from './hermetic-test';
 
 /**
- * Phase 4 of the non-OSMTILE projections plan: every templated layer
- * type in the CRSs whose tiles are MapLibre's quad tiles — WGS84 (whose
- * quad grid starts a level above its 2×1 zoom-0 matrix) and APSTILE.
+ * Phases 4 and 5 of the non-OSMTILE projections plan: every templated
+ * layer type in WGS84 (whose quad grid starts a level above its 2×1
+ * zoom-0 matrix), APSTILE (whose tiles are MapLibre's quad tiles) and
+ * CBMTILE (whose quad tiles are composed out of MapML's, renderer/regrid.ts).
  *
  * The fixture has one layer per type, its endpoints answered here, so
  * each test checks what the layer asked for against MapML's own tile
@@ -20,7 +21,18 @@ interface Crs {
   cols0: number;
   origin: [number, number];
   resolutions: number[];
+  /** `[cols, rows]` of zoom `z`'s matrix, where it isn't `cols0·2^z` by `2^z`. */
+  matrix?: (z: number) => [number, number];
+  /**
+   * Where MapLibre's quad tiles are composed out of MapML's (CBMTILE):
+   * the side of MapLibre's zoom-0 quad tile, in PCRS units. A quad tile
+   * the view only partly covers still draws (so requests) every MapML
+   * tile under it.
+   */
+  quadExtentAtZoom0?: number;
 }
+
+const CBMTILE_RESOLUTIONS = [38364.660062653464, 22489.62831258996, 13229.193125052918, 7937.5158750317505];
 
 const CRSS: Record<string, Crs> = {
   WGS84: {
@@ -36,6 +48,21 @@ const CRSS: Record<string, Crs> = {
     cols0: 1,
     origin: [-2.8567784109255e7, 3.2567784109255e7],
     resolutions: [238810.813354, 119405.406677, 59702.7033384999, 29851.3516692501]
+  },
+  CBMTILE: {
+    // Level 3 shares MapLibre quad zoom 5 with level 2: drawn from level
+    // 3's own tiles only because the handlers are told the level on screen.
+    query: 'projection=CBMTILE&lat=60&lon=-95&zoom=3',
+    zoom: 3,
+    cols0: 5,
+    origin: [-34655800, 39310000],
+    resolutions: CBMTILE_RESOLUTIONS,
+    // core/zoomScale.ts quadGrid: tile 0/0/0 is CBMTILE tile 0/0/0 eight times over.
+    quadExtentAtZoom0: 256 * CBMTILE_RESOLUTIONS[0]! * 8,
+    matrix: (z) => {
+      const size = 256 * CBMTILE_RESOLUTIONS[z]!;
+      return [Math.ceil((10000000 + 34655800) / size - 1e-9), Math.ceil((39310000 + 39000000) / size - 1e-9)];
+    }
   }
 };
 
@@ -153,11 +180,44 @@ async function viewTiles(page: Page, crs: Crs): Promise<Set<string>> {
   const extent = await extentOf(page);
   const tl = extent.topLeft.tilematrix[crs.zoom]!;
   const br = extent.bottomRight.tilematrix[crs.zoom]!;
-  const rows = 2 ** crs.zoom;
-  const cols = crs.cols0 * rows;
+  const [cols, rows] = crs.matrix?.(crs.zoom) ?? [crs.cols0 * 2 ** crs.zoom, 2 ** crs.zoom];
   const keys = new Set<string>();
   for (let col = Math.max(0, Math.floor(tl.horizontal)); col < Math.min(cols, Math.ceil(br.horizontal)); col++) {
     for (let row = Math.max(0, Math.floor(tl.vertical)); row < Math.min(rows, Math.ceil(br.vertical)); row++) {
+      keys.add(`${col}/${row}`);
+    }
+  }
+  return keys;
+}
+
+/**
+ * The `col/row` keys of the MapML tiles at `crs.zoom` a layer may ask
+ * for: the view's own where MapML's tiles are MapLibre's; where quad
+ * tiles are composed out of MapML's, every MapML tile under the quad
+ * tiles MapLibre draws the view with (each a little over one MapML tile
+ * wide, at the quad zoom MapLibre's 256 px raster tiles are requested
+ * at: its zoom + 1, rounded).
+ */
+async function coverTiles(page: Page, crs: Crs): Promise<Set<string>> {
+  if (crs.quadExtentAtZoom0 === undefined) return viewTiles(page, crs);
+  const { extent, zoom } = await viewer(page).evaluate((el) => ({
+    extent: (el as Probe).extent,
+    zoom: (el as unknown as { renderer: { map: { getZoom(): number } } }).renderer.map.getZoom()
+  }));
+  const side = crs.quadExtentAtZoom0 / 2 ** Math.round(zoom + 1);
+  const [ox, oy] = crs.origin;
+  const tl = extent.topLeft.pcrs;
+  const br = extent.bottomRight.pcrs;
+  // The quad tiles under the view, as a PCRS box.
+  const west = ox + Math.floor((tl.horizontal - ox) / side) * side;
+  const east = ox + Math.ceil((br.horizontal - ox) / side) * side;
+  const north = oy - Math.floor((oy - tl.vertical) / side) * side;
+  const south = oy - Math.ceil((oy - br.vertical) / side) * side;
+  const span = 256 * crs.resolutions[crs.zoom]!;
+  const [cols, rows] = crs.matrix?.(crs.zoom) ?? [crs.cols0 * 2 ** crs.zoom, 2 ** crs.zoom];
+  const keys = new Set<string>();
+  for (let col = Math.max(0, Math.floor((west - ox) / span)); col < Math.min(cols, Math.ceil((east - ox) / span)); col++) {
+    for (let row = Math.max(0, Math.floor((oy - north) / span)); row < Math.min(rows, Math.ceil((oy - south) / span)); row++) {
       keys.add(`${col}/${row}`);
     }
   }
@@ -172,7 +232,9 @@ for (const [name, crs] of Object.entries(CRSS)) {
       expect(requested.length).toBeGreaterThan(0);
       expect(new Set(requested.map(([z]) => z))).toEqual(new Set([crs.zoom]));
       const keys = new Set(requested.map(([, x, y]) => `${x}/${y}`));
-      expect([...keys].sort()).toEqual([...(await viewTiles(page, crs))].sort());
+      for (const key of await viewTiles(page, crs)) expect(keys.has(key), key).toBe(true);
+      const cover = await coverTiles(page, crs);
+      for (const key of keys) expect(cover.has(key), key).toBe(true);
     });
 
     test('per-tile bbox requests are the boxes of the view tiles', async ({ page }) => {
@@ -189,7 +251,7 @@ for (const [name, crs] of Object.entries(CRSS)) {
         return `${Math.round(col)}/${Math.round(row)}`;
       });
       expect(tiles.length).toBeGreaterThan(0);
-      const expected = await viewTiles(page, crs);
+      const expected = await coverTiles(page, crs);
       for (const key of tiles) expect(expected.has(key), key).toBe(true);
     });
 
@@ -247,7 +309,7 @@ for (const [name, crs] of Object.entries(CRSS)) {
       const docs = (await requests(page, seen, 'mapml')).map((u) => u.pathname.split('/').slice(3).map((v) => parseInt(v, 10)));
       expect(docs.length).toBeGreaterThan(0);
       expect(new Set(docs.map(([z]) => z))).toEqual(new Set([crs.zoom]));
-      const expected = await viewTiles(page, crs);
+      const expected = await coverTiles(page, crs);
       for (const [, col, row] of docs) expect(expected.has(`${col}/${row}`), `${col}/${row}`).toBe(true);
       // The feature of the tile under the view centre is drawn there.
       const extent = await extentOf(page);
@@ -315,22 +377,29 @@ for (const [name, crs] of Object.entries(CRSS)) {
   });
 }
 
-test('CBMTILE tile links still warn (re-gridding is phase 5); its image link works', async ({ page }) => {
-  const warnings: string[] = [];
-  page.on('console', (m) => {
-    if (m.type() === 'warning') warnings.push(m.text());
-  });
-  const seen = await open(page, {
-    query: 'projection=CBMTILE&lat=60&lon=-95&zoom=3',
-    zoom: 3,
-    cols0: 1,
-    origin: [-34655800, 39310000],
-    resolutions: [38364.660062653464, 22489.62831258996, 13229.193125052918, 7937.5158750317505]
-  });
-  expect(warnings.some((w) => /tiles in <map-extent units="CBMTILE"> are not yet supported/.test(w))).toBe(true);
-  expect(seen.get('tiles')).toBeUndefined();
-  const extent = await extentOf(page);
-  const [w, , e] = (seen.get('image') ?? []).at(-1)!.searchParams.get('bbox')!.split(',').map(Number);
-  expect(w).toBeCloseTo(extent.topLeft.pcrs.horizontal, 6);
-  expect(e).toBeCloseTo(extent.bottomRight.pcrs.horizontal, 6);
+test('CBMTILE: zooming between two levels drawn at one quad zoom redraws from the new level', async ({ page }) => {
+  // Levels 2 and 3 are both MapLibre quad zoom 5: MapLibre would keep
+  // serving level 2's composites from its cache.
+  const at2 = { ...CRSS.CBMTILE!, query: 'projection=CBMTILE&lat=60&lon=-95&zoom=2', zoom: 2 };
+  const seen = await open(page, at2);
+  const zooms = (urls: URL[]) => new Set(urls.map((u) => parseInt(u.pathname.split('/')[3]!, 10)));
+  expect(zooms(await requests(page, seen, 'tiles'))).toEqual(new Set([2]));
+  expect(zooms(await requests(page, seen, 'mapml'))).toEqual(new Set([2]));
+  for (const kind of ['tiles', 'wms', 'mapml']) seen.delete(kind);
+
+  await viewer(page).evaluate((el) => (el as unknown as { zoomTo(lat: number, lon: number, z: number): void }).zoomTo(60, -95, 3));
+  await expect.poll(() => viewer(page).evaluate((el) => (el as Probe).zoom)).toBe(3);
+  const at3 = CRSS.CBMTILE!;
+  const tiles = (await requests(page, seen, 'tiles')).map((u) => u.pathname.split('/').slice(3).map((v) => parseInt(v, 10)));
+  expect(new Set(tiles.map(([z]) => z))).toEqual(new Set([3]));
+  const expected = await viewTiles(page, at3);
+  for (const key of expected) expect(tiles.some(([, x, y]) => `${x}/${y}` === key), key).toBe(true);
+  // The per-tile WMS boxes are level 3's.
+  const size = 256 * at3.resolutions[3]!;
+  await expect.poll(() => (seen.get('wms') ?? []).length).toBeGreaterThan(0);
+  for (const u of seen.get('wms')!) {
+    const [w, , e] = u.searchParams.get('bbox')!.split(',').map(Number) as [number, number, number];
+    expect(e - w).toBeCloseTo(size, 3);
+  }
+  expect(zooms(await requests(page, seen, 'mapml'))).toEqual(new Set([3]));
 });

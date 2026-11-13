@@ -111,24 +111,6 @@ export function toMapLibreZoom(projection: Projection, z: number): number {
 }
 
 /**
- * {@link toMapLibreZoom} as a MapLibre expression over `zoom`, for
- * filters that compare a feature's MapML `min` / `max` with the
- * camera's `["zoom"]`. Exact at whole MapML levels.
- */
-export function toMapLibreZoomExpression(
-  projection: Projection,
-  zoom: unknown[]
-): unknown[] {
-  const grid = quadGrid(projection);
-  if (grid.native) return ['+', zoom, grid.zoomOffset];
-  const stops: number[] = [];
-  tiledCrs(projection).resolutions.forEach((_, z) => {
-    stops.push(z, toMapLibreZoom(projection, z));
-  });
-  return ['interpolate', ['linear'], zoom, ...stops];
-}
-
-/**
  * The whole MapML zoom level a fractional one is at — the zoom MapML.js
  * would report. Leaflet snaps to whole levels; MapLibre's zoom is
  * continuous, and MapLibre also raises it until the world fills the

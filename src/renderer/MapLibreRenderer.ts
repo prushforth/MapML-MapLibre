@@ -31,8 +31,8 @@ import {
   mapLibreResolution,
   mapLibreZoomSnap,
   toMapLibreZoom,
-  toMapLibreZoomExpression,
-  toMapmlZoom
+  toMapmlZoom,
+  wholeMapmlZoom
 } from '../core/zoomScale';
 import { installZoomSnap, type ZoomSnap } from './zoomSnap';
 import {
@@ -55,6 +55,7 @@ import {
   MapLibreRasterTileHandle,
   MapLibreVectorTileHandle,
   MapLibreWmsTileHandle,
+  MAPML_ZOOM_STATE,
   type FeatureHandleEnvironment
 } from './MapLibreLayers';
 
@@ -266,7 +267,12 @@ export class MapLibreRenderer implements MapRenderer {
       // Set the projection through the initial style — calling
       // `map.setProjection` before the style has loaded throws
       // "Style is not done loading".
-      style: { ...EMPTY_STYLE, projection: { type: profile.projection } },
+      style: {
+        ...EMPTY_STYLE,
+        projection: { type: profile.projection },
+        // Read by the per-feature zoom filters (MapLibreLayers.ts).
+        state: { [MAPML_ZOOM_STATE]: { default: wholeMapmlZoom(zoom) } }
+      },
       center,
       zoom: this.toNativeZoom(zoom),
       // MapLibre's own defaults (0..22) cut the projection's zoom range
@@ -303,6 +309,7 @@ export class MapLibreRenderer implements MapRenderer {
     // Before anyone else listens for `zoomend`, so `isSettlingZoom()` is
     // current when they run.
     this.#zoomSnap = installZoomSnap(map, projection);
+    this.#syncMapmlZoomState(map);
     // Projection is already set via the initial style; apply only the
     // interaction locks (drag-rotate / touch-pitch) for this view, which
     // don't require the style to be loaded.
@@ -371,8 +378,6 @@ export class MapLibreRenderer implements MapRenderer {
     // that retracts shared hover / content popups. Reused by every
     // feature handle the factory produces.
     this.#featureEnv = {
-      toNativeZoomExpression: (zoom) =>
-        toMapLibreZoomExpression(this.#projection, zoom),
       onFeatureEnter: this.#onFeatureEnter,
       onFeatureMove: this.#onFeatureMove,
       onFeatureLeave: this.#onFeatureLeave,
@@ -428,6 +433,27 @@ export class MapLibreRenderer implements MapRenderer {
 
   toNativeZoom(zoom: number): number {
     return toMapLibreZoom(this.#projection, zoom);
+  }
+
+  /**
+   * Keep {@link MAPML_ZOOM_STATE} at the whole MapML level on screen,
+   * as the zoom crosses levels. The style refuses global state until it
+   * has loaded; its `state` default covers the initial zoom until then.
+   */
+  #syncMapmlZoomState(map: MapLibreMap): void {
+    let styleLoaded = false;
+    const sync = (): void => {
+      if (!styleLoaded) return;
+      const level = wholeMapmlZoom(toMapmlZoom(this.#projection, map.getZoom()));
+      if (map.getGlobalState()[MAPML_ZOOM_STATE] !== level) {
+        map.setGlobalStateProperty(MAPML_ZOOM_STATE, level);
+      }
+    };
+    map.once('style.load', () => {
+      styleLoaded = true;
+      sync();
+    });
+    map.on('zoom', sync);
   }
 
   toMapmlZoom(nativeZoom: number): number {

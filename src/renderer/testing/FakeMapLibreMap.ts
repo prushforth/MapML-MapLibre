@@ -104,6 +104,14 @@ export class FakeMapLibreMap implements MapLibreMapLike {
         }
       } as unknown as maplibregl.Source;
     }
+    if (entry.spec.type === 'raster') {
+      return {
+        type: 'raster',
+        setTiles(tiles: string[]) {
+          log('raster.setTiles', tiles);
+        }
+      } as unknown as maplibregl.Source;
+    }
     return { type: entry.spec.type } as unknown as maplibregl.Source;
   }
 
@@ -199,25 +207,64 @@ export class FakeMapLibreMap implements MapLibreMapLike {
 
   // ── events ──────────────────────────────────────────────────────
 
+  /** Map-level listeners (`on(type, listener)`), by event type. */
+  readonly mapListeners = new Map<string, Array<() => void>>();
+  /** What {@link getZoom} answers. */
+  zoom = 0;
+
+  on(type: string, listener: () => void): void;
   on(
     type: string,
     layer: string,
     listener: (e: maplibregl.MapLayerMouseEvent) => void
+  ): void;
+  on(
+    type: string,
+    layerOrListener: string | (() => void),
+    listener?: (e: maplibregl.MapLayerMouseEvent) => void
   ): void {
-    this.#log('on', type, layer);
-    this.hoverBindings.push({ type, layerId: layer, listener });
+    if (typeof layerOrListener === 'function') {
+      this.#log('on', type);
+      this.mapListeners.set(type, [...(this.mapListeners.get(type) ?? []), layerOrListener]);
+      return;
+    }
+    this.#log('on', type, layerOrListener);
+    this.hoverBindings.push({ type, layerId: layerOrListener, listener: listener! });
   }
 
+  off(type: string, listener: () => void): void;
   off(
     type: string,
     layer: string,
     listener: (e: maplibregl.MapLayerMouseEvent) => void
+  ): void;
+  off(
+    type: string,
+    layerOrListener: string | (() => void),
+    listener?: (e: maplibregl.MapLayerMouseEvent) => void
   ): void {
-    this.#log('off', type, layer);
+    if (typeof layerOrListener === 'function') {
+      this.#log('off', type);
+      this.mapListeners.set(
+        type,
+        (this.mapListeners.get(type) ?? []).filter((l) => l !== layerOrListener)
+      );
+      return;
+    }
+    this.#log('off', type, layerOrListener);
     const idx = this.hoverBindings.findIndex(
-      (b) => b.type === type && b.layerId === layer && b.listener === listener
+      (b) => b.type === type && b.layerId === layerOrListener && b.listener === listener
     );
     if (idx >= 0) this.hoverBindings.splice(idx, 1);
+  }
+
+  /** Call the map-level listeners for `type`. */
+  fire(type: string): void {
+    for (const l of this.mapListeners.get(type) ?? []) l();
+  }
+
+  getZoom(): number {
+    return this.zoom;
   }
 
   getStyle(): { layers: Array<{ id: string }> } {

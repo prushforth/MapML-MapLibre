@@ -1,7 +1,8 @@
 import * as maplibregl from 'maplibre-gl';
 import { pcrsToGcrs, tileMatrixRows, tilematrixToPcrs } from '../core/crs';
-import { TRANSPARENT_TILE_PNG } from './mapLibreMapTileProtocol';
+import { TRANSPARENT_TILE_PNG, decodeBlankTile } from './mapLibreMapTileProtocol';
 import type { TileCorner } from '../core/template';
+import { loadTileImage, regridQuadTile, type RegridContext } from './regrid';
 
 /**
  * Shared WMS-per-tile plumbing extracted from `MapLibreRenderer.ts`
@@ -30,6 +31,12 @@ export interface WmsTileRegistryEntry {
   projection: string;
   /** MapLibre quad tile zoom − MapML tile zoom (`zoomScale.ts` `tileZoomOffset`). */
   zoomOffset: number;
+  /**
+   * Present where quad tiles are composed out of MapML's (CBMTILE): the
+   * WMS is asked for the boxes of MapML's tiles at the level on screen,
+   * the requests MapML.js makes, rather than for the quad tile's box.
+   */
+  regrid?: RegridContext;
 }
 
 export const mapmlWmsTileRegistry = new Map<string, WmsTileRegistryEntry>();
@@ -67,6 +74,34 @@ export function ensureMapmlWmsTileProtocol(): void {
       // an empty response so the raster source drops the tile
       // silently rather than reporting a network error.
       return { data: new ArrayBuffer(0) };
+    }
+    if (entry.regrid) {
+      const init: RequestInit = {};
+      if (params.credentials !== undefined) {
+        init.credentials = params.credentials as RequestCredentials;
+      }
+      const image = await regridQuadTile(
+        entry.regrid,
+        parsed.z,
+        parsed.x,
+        parsed.y,
+        (z, col, row) =>
+          loadTileImage(
+            substituteWmsTileCorners(
+              entry.templateUrl,
+              entry.cornerMap,
+              entry.unitsForCorners,
+              'xyz',
+              z,
+              col,
+              row,
+              entry.projection
+            ),
+            init
+          ),
+        abortController.signal
+      );
+      return { data: image ?? (await decodeBlankTile()) };
     }
     // MapLibre's quad tile → MapML's tile; above MapML's zoom 0 there is none.
     const z = parsed.z - entry.zoomOffset;

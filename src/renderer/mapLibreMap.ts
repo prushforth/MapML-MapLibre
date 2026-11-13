@@ -25,18 +25,23 @@ export interface MapLibreMapLike {
   /**
    * Feature-composite hover / click handlers are bound per-sub-layer.
    * The real MapLibre API accepts a rich event object; the handles
-   * pass caller-supplied listener functions unchanged.
+   * pass caller-supplied listener functions unchanged. The two-argument
+   * form is a map-level event (`moveend`, for re-gridded tile sources).
    */
+  on(type: string, listener: () => void): void;
   on(
     type: string,
     layer: string,
     listener: (e: maplibregl.MapLayerMouseEvent) => void
   ): void;
+  off(type: string, listener: () => void): void;
   off(
     type: string,
     layer: string,
     listener: (e: maplibregl.MapLayerMouseEvent) => void
   ): void;
+  /** MapLibre's zoom; re-gridded tile sources read the MapML level from it. */
+  getZoom(): number;
   /**
    * Used by `MapLibreFeatureHandle.remove()`'s cleanup-if-empty
    * heuristic (retract the shared hover / content popups when the

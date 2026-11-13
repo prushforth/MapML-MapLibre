@@ -231,6 +231,8 @@ class extends Base {
    * (MapML.js only binds its `layeradd`/`layerremove` handler at that point).
    */
   #zoomRangeFromLayers = false;
+  /** {@link #initialView} for the current connection; see {@link whenReady}. */
+  #viewReady: Promise<void> | null = null;
   #layers: MapLayer[] = [];
   #controls: ControlsBag = {};
   /** Set once {@link #createControls} has run for the current map. */
@@ -639,7 +641,7 @@ ${debugOverlayCss}`;
     this.#applySizeAttribute('width');
     this.#applySizeAttribute('height');
 
-    void this.#initialView();
+    this.#viewReady = this.#initialView();
 
     // Attribution is *sacred* — installed once on connect regardless of the
     // `controls` attribute, and only torn down on disconnect. Authors who
@@ -724,6 +726,7 @@ ${debugOverlayCss}`;
     this.#trackedCaption = null;
     this.#lastWrittenAriaLabel = null;
     this.#renderer.destroy();
+    this.#viewReady = null;
     this.#history = [];
     this.#historyIndex = -1;
     this.#traversalCall = 0;
@@ -961,17 +964,25 @@ ${debugOverlayCss}`;
     }
   }
 
-  /** Resolves once the underlying MapLibre map has finished loading. */
+  /**
+   * Resolves once the underlying MapLibre map has finished loading and
+   * the initial view is applied — so a camera change made after it
+   * (e.g. `zoomTo`) isn't overwritten by the authored `lat` / `lon` /
+   * `zoom`, as MapML.js's synchronously-built map can't be either.
+   */
   whenReady(): Promise<void> {
-    return this.#renderer.whenReady();
+    return this.#viewReady ?? this.#renderer.whenReady();
   }
 
   /**
    * Resolves once every `<map-layer>` has settled (fulfilled or
-   * rejected). Ports MapML.js's `whenLayersReady()`.
+   * rejected) and the map is ready (see {@link whenReady}). Ports
+   * MapML.js's `whenLayersReady()`.
    */
-  whenLayersReady(): Promise<PromiseSettledResult<void>[]> {
-    return Promise.allSettled(this.layers.map((layer) => layer.whenReady()));
+  async whenLayersReady(): Promise<PromiseSettledResult<void>[]> {
+    const settled = Promise.allSettled(this.layers.map((layer) => layer.whenReady()));
+    await this.#viewReady?.catch(() => undefined);
+    return settled;
   }
 
   /**

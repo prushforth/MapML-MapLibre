@@ -313,6 +313,49 @@ describe('shapesToPcrsBounds', () => {
     expect(b!.min[0]).toBeCloseTo(-b!.max[0], 6);
     expect(b!.min[1]).toBeCloseTo(-b!.max[1], 6);
   });
+
+  // Expected values are MapML.js's `<map-feature>.extent` for the
+  // features of mapml-test's features-tiles-extents.mapml (CBMTILE).
+  const ring = (pts: [number, number][]) => [
+    { kind: 'Polygon' as const, coordinates: [[...pts, pts[0]!]] }
+  ];
+
+  it('scales tcrs and tilematrix by the zoom', () => {
+    const tcrs = shapesToPcrsBounds(
+      ring([[2771, 3106], [2946, 3113], [2954, 3210], [2815, 3192]]),
+      'tcrs',
+      'CBMTILE',
+      0
+    )!;
+    expect(tcrs.min[0]).toBeCloseTo(71652673.03361274, 3);
+    expect(tcrs.min[1]).toBeCloseTo(-83840558.80111761, 3);
+    expect(tcrs.max[0]).toBeCloseTo(78673405.82507832, 3);
+    expect(tcrs.max[1]).toBeCloseTo(-79850634.15460165, 3);
+    const tilematrix = shapesToPcrsBounds(
+      ring([[11, 11], [12, 11], [12, 12], [11, 12]]),
+      'tilematrix',
+      'CBMTILE',
+      0
+    )!;
+    expect(tilematrix.min[0]).toBeCloseTo(73379082.73643215, 3);
+    expect(tilematrix.min[1]).toBeCloseTo(-78546235.71247144, 3);
+    expect(tilematrix.max[0]).toBeCloseTo(83200435.71247144, 3);
+    expect(tilematrix.max[1]).toBeCloseTo(-68724882.73643215, 3);
+  });
+
+  it('projects the two corners of a gcrs box, as MapML.js, in a conic CRS', () => {
+    // Alabama's lon/lat box: projecting every vertex would give a wider
+    // PCRS box in CBMTILE (Lambert conformal conic).
+    const b = shapesToPcrsBounds(
+      ring([[-88.471115, 30.247195], [-84.889196, 30.247195], [-84.889196, 35.00118], [-88.471115, 35.00118]]),
+      'gcrs',
+      'CBMTILE'
+    )!;
+    expect(b.min[0]).toBeCloseTo(701116.2467996374, 3);
+    expect(b.min[1]).toBeCloseTo(-2152280.5359893898, 3);
+    expect(b.max[0]).toBeCloseTo(991498.3059199754, 3);
+    expect(b.max[1]).toBeCloseTo(-1530624.7301433962, 3);
+  });
 });
 
 describe('shapesFromGeometry — <map-multipoint>', () => {

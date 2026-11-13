@@ -7,7 +7,6 @@ import {
   snapMapLibreZoom,
   tileZoomOffset,
   toMapLibreZoom,
-  toMapLibreZoomExpression,
   toMapmlZoom,
   wholeMapmlZoom
 } from './zoomScale';
@@ -75,20 +74,6 @@ describe('toMapLibreZoom / toMapmlZoom', () => {
   it('extrapolates past the ends of the CBMTILE table', () => {
     const m0 = toMapLibreZoom('CBMTILE', 0);
     expect(toMapmlZoom('CBMTILE', m0 - 1)).toBeCloseTo(-1, 9);
-  });
-});
-
-describe('toMapLibreZoomExpression', () => {
-  it('is an offset for power-of-two pyramids', () => {
-    expect(toMapLibreZoomExpression('OSMTILE', ['get', 'min'])).toEqual(['+', ['get', 'min'], -1]);
-  });
-
-  it('interpolates the CBMTILE table, exact at whole levels', () => {
-    const e = toMapLibreZoomExpression('CBMTILE', ['get', 'min']) as unknown[];
-    expect(e.slice(0, 3)).toEqual(['interpolate', ['linear'], ['get', 'min']]);
-    expect(e[3]).toBe(0);
-    expect(e[4]).toBeCloseTo(toMapLibreZoom('CBMTILE', 0), 12);
-    expect(e).toHaveLength(3 + 2 * 26);
   });
 });
 

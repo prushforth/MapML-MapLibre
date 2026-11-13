@@ -1,5 +1,4 @@
 import type { MapmlProjection } from './projection';
-import { tileZoomOffset } from './zoomScale';
 
 /**
  * Declarative description of a `<map-input>` element.
@@ -224,24 +223,16 @@ export function trefTokens(tref: string): string[] {
  *    The caller wraps the result behind a `mapmlwmstile://` protocol handler
  *    that performs the per-tile bbox substitution on the fly.
  *
- * The tiles must be MapLibre's: OSMTILE, WGS84 and APSTILE, whose tile
- * matrices are power-of-two quad trees (see `zoomScale.ts`
- * `tileZoomOffset`). CBMTILE's are reported as errors, as are
- * unsupported axis/unit combinations, so the caller can warn and skip
- * rather than render an incorrect layer.
+ * Every CRS's tiles work: the renderer's protocol handlers shift a
+ * power-of-two pyramid's zoom onto MapLibre's quad grid (WGS84) or
+ * compose quad tiles out of MapML's (CBMTILE, `renderer/regrid.ts`).
+ * Unsupported axis/unit combinations are reported as errors, so the
+ * caller can warn and skip rather than render an incorrect layer.
  */
 export function evaluateTileTemplate(
   tref: string,
-  inputs: readonly MapInputDef[],
-  extentUnits: MapmlProjection
+  inputs: readonly MapInputDef[]
 ): TemplateEvaluationResult {
-  if (tileZoomOffset(extentUnits) === null) {
-    return {
-      kind: 'error',
-      reason: `tiles in <map-extent units="${extentUnits}"> are not yet supported by the MapLibre renderer: its zoom levels aren't MapLibre's tile levels.`
-    };
-  }
-
   const inputByName = new Map<string, MapInputDef>();
   for (const i of inputs) inputByName.set(i.name, i);
 

@@ -431,10 +431,11 @@ test.describe('<map-feature>', () => {
       const f = filters[key] as unknown[];
       expect(Array.isArray(f)).toBe(true);
       expect(f[0]).toBe('all');
-      // Two zoom gates riding alongside the geometry-type filter. `min`
-      // / `max` are MapML zooms; OSMTILE's MapLibre zoom is one less.
-      expect(f).toContainEqual(['>=', ['zoom'], ['+', ['get', 'min'], -1]]);
-      expect(f).toContainEqual(['<=', ['zoom'], ['+', ['get', 'max'], -1]]);
+      // Two zoom gates riding alongside the geometry-type filter: the
+      // MapML `min` / `max` against the whole MapML level the renderer
+      // keeps in global state.
+      expect(f).toContainEqual(['>=', ['global-state', 'mapmlZoom'], ['get', 'min']]);
+      expect(f).toContainEqual(['<=', ['global-state', 'mapmlZoom'], ['get', 'max']]);
     }
 
     // Verify the two zoom-gated features carry their attribute min/max

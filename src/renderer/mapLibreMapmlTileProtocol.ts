@@ -5,6 +5,7 @@ import {
   fetchTileImage
 } from './mapLibreMapTileProtocol';
 import { substituteWmsTileCorners } from './mapLibreWmsProtocol';
+import { loadTileImage, regridQuadTile, type RegridContext } from './regrid';
 import type { TileCorner } from '../core/template';
 
 /**
@@ -45,9 +46,9 @@ import type { TileCorner } from '../core/template';
  * link-owned GeoJSON source and grow its raster-run source set if the
  * document revealed more runs than currently modelled.
  *
- * OSMTILE only: the tref's `<map-input units="tilematrix">` `col`/`row`
- * map directly onto the Web-Mercator `x`/`y` grid, so no CRS transform
- * is needed here.
+ * The tref's `<map-input units="tilematrix">` `col`/`row` are MapML's
+ * tile matrix: MapLibre's quad tiles where MapML's levels halve
+ * (`zoomOffset`), composed out of MapML's otherwise (`regrid`).
  */
 
 /** Scheme name for the templated-MapML-tile protocol handler. */
@@ -105,6 +106,13 @@ export interface MetaTileConfig {
    * tile matrix.
    */
   zoomOffset?: number;
+  /**
+   * Present where quad tiles are composed out of MapML's (CBMTILE):
+   * each run's quad tile is drawn from the documents of the MapML tiles
+   * of the level on screen that it covers, which are fetched, parsed
+   * and harvested per MapML tile as MapML.js does.
+   */
+  regrid?: RegridContext;
 }
 
 /**
@@ -348,6 +356,25 @@ export function ensureMapmlMetaTileProtocol(): void {
       return { data: await decodeBlankTile() };
     }
 
+    const init: RequestInit = {};
+    if (params.credentials !== undefined) {
+      init.credentials = params.credentials as RequestCredentials;
+    }
+    if (config.regrid) {
+      const image = await regridQuadTile(
+        config.regrid,
+        parsed.z,
+        parsed.x,
+        parsed.y,
+        async (z, col, row) => {
+          const tile = await ensureMetaTileParse(parsed.id, config, z, col, row).pending;
+          const src = tile.runs[parsed.run];
+          return src === undefined ? null : loadTileImage(src, init);
+        },
+        abortController.signal
+      );
+      return { data: image ?? (await decodeBlankTile()) };
+    }
     // MapLibre's quad tile → MapML's tile; above MapML's zoom 0 there is none.
     const z = parsed.z - (config.zoomOffset ?? 0);
     if (z < 0) return { data: await decodeBlankTile() };
@@ -360,11 +387,7 @@ export function ensureMapmlMetaTileProtocol(): void {
       // or a run source above the document's run count). Blank cell.
       return { data: await decodeBlankTile() };
     }
-    const init: RequestInit = { signal: abortController.signal };
-    if (params.credentials !== undefined) {
-      init.credentials = params.credentials as RequestCredentials;
-    }
-    const data = await fetchTileImage(src, init);
+    const data = await fetchTileImage(src, { ...init, signal: abortController.signal });
     return data !== null
       ? { data: await decodeTileImage(data) }
       : { data: await decodeBlankTile() };

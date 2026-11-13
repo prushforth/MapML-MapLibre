@@ -11,7 +11,8 @@
  * `_calculateBounds()`.
  *
  * v1 support:
- *   - Coordinate systems: `gcrs` and `pcrs` (OSMTILE Web Mercator).
+ *   - Coordinate systems: `gcrs`, `pcrs`, and the zoom-scaled `tcrs` /
+ *     `tilematrix`, in any MapML CRS.
  *   - Geometry types: `<map-point>`, `<map-linestring>`, `<map-polygon>`,
  *     `<map-multipoint>`, `<map-multilinestring>`, `<map-multipolygon>`.
  *   - Inner rings (holes) on polygons — each `<map-coordinates>` after
@@ -26,12 +27,16 @@ import {
   pcrsToTcrs,
   projectionTileSize,
   tcrsToPcrs,
+  tilematrixToPcrs,
   type AnyProjection,
   type PcrsBounds
 } from './crs';
 
-/** Coordinate systems supported by `<map-feature>` geometry in v1. */
-export type FeatureCS = 'gcrs' | 'pcrs';
+/**
+ * Coordinate systems of `<map-feature>` geometry. `tcrs` and
+ * `tilematrix` are scaled by a zoom (the feature's native zoom).
+ */
+export type FeatureCS = 'gcrs' | 'pcrs' | 'tcrs' | 'tilematrix';
 
 export interface FeaturePointShape {
   kind: 'Point';
@@ -96,11 +101,21 @@ export type FeatureShape =
  * back to a `<map-meta name="cs">` or the ultimate `gcrs` default,
  * matching MapML.js's `_getFallbackCS()`.
  */
-export function parseGeometryCS(raw: string | null | undefined): FeatureCS | null {
+export function parseGeometryCS(raw: string | null | undefined): 'gcrs' | 'pcrs' | null {
   if (raw === null || raw === undefined) return null;
   const v = raw.trim().toLowerCase();
   if (v === 'gcrs' || v === 'pcrs') return v;
   return null;
+}
+
+/**
+ * {@link parseGeometryCS} plus the zoom-scaled `tcrs` and `tilematrix`
+ * that MapML.js's `Util.pointToPCRSPoint` accepts — for a rendered
+ * `<map-feature>`, which knows its native zoom.
+ */
+export function parseFeatureCS(raw: string | null | undefined): FeatureCS | null {
+  const v = raw?.trim().toLowerCase();
+  return v === 'tcrs' || v === 'tilematrix' ? v : parseGeometryCS(raw);
 }
 
 /**
@@ -300,27 +315,47 @@ function shapeFromElement(el: Element, tag: string): FeatureShape | null {
   return null;
 }
 
+/**
+ * A non-GCRS pair → PCRS, ported from MapML.js `Util.pointToPCRSPoint`
+ * (`tcrs` / `tilematrix` are at `zoom`).
+ */
+function toPcrsPoint(
+  x: number,
+  y: number,
+  cs: Exclude<FeatureCS, 'gcrs'>,
+  projection: AnyProjection,
+  zoom: number
+): [number, number] {
+  if (cs === 'tcrs') return tcrsToPcrs(projection, x, y, zoom);
+  if (cs === 'tilematrix') return tilematrixToPcrs(projection, x, y, zoom);
+  return [x, y];
+}
+
 /** Convert a source-CS pair to GCRS `[lon, lat]` in `projection`. */
 function toGcrsPoint(
   x: number,
   y: number,
   cs: FeatureCS,
-  projection: AnyProjection
+  projection: AnyProjection,
+  zoom = 0
 ): [number, number] {
   if (cs === 'gcrs') return [x, y];
-  return pcrsToGcrs(projection, x, y);
+  const [px, py] = toPcrsPoint(x, y, cs, projection, zoom);
+  return pcrsToGcrs(projection, px, py);
 }
 
 /**
  * Convert typed shapes to GeoJSON `Feature`s in GCRS (WGS84 lon/lat).
  * The `properties` argument is copied verbatim onto every emitted
  * feature (typically `{ caption }` from `<map-featurecaption>`).
+ * `zoom` scales `tcrs` / `tilematrix` coordinates.
  */
 export function shapesToGeoJson(
   shapes: readonly FeatureShape[],
   cs: FeatureCS,
   projection: AnyProjection,
-  properties: Record<string, unknown> = {}
+  properties: Record<string, unknown> = {},
+  zoom = 0
 ): GeoJSON.Feature[] {
   const out: GeoJSON.Feature[] = [];
   for (const s of shapes) {
@@ -328,7 +363,7 @@ export function shapesToGeoJson(
       const [x, y] = s.coordinates;
       out.push({
         type: 'Feature',
-        geometry: { type: 'Point', coordinates: toGcrsPoint(x, y, cs, projection) },
+        geometry: { type: 'Point', coordinates: toGcrsPoint(x, y, cs, projection, zoom) },
         properties: { ...properties }
       });
     } else if (s.kind === 'LineString') {
@@ -336,7 +371,7 @@ export function shapesToGeoJson(
         type: 'Feature',
         geometry: {
           type: 'LineString',
-          coordinates: s.coordinates.map(([x, y]) => toGcrsPoint(x, y, cs, projection))
+          coordinates: s.coordinates.map(([x, y]) => toGcrsPoint(x, y, cs, projection, zoom))
         },
         properties: { ...properties }
       });
@@ -346,7 +381,7 @@ export function shapesToGeoJson(
         geometry: {
           type: 'Polygon',
           coordinates: s.coordinates.map((ring) =>
-            ring.map(([x, y]) => toGcrsPoint(x, y, cs, projection))
+            ring.map(([x, y]) => toGcrsPoint(x, y, cs, projection, zoom))
           )
         },
         properties: { ...properties }
@@ -356,7 +391,7 @@ export function shapesToGeoJson(
         type: 'Feature',
         geometry: {
           type: 'MultiPoint',
-          coordinates: s.coordinates.map(([x, y]) => toGcrsPoint(x, y, cs, projection))
+          coordinates: s.coordinates.map(([x, y]) => toGcrsPoint(x, y, cs, projection, zoom))
         },
         properties: { ...properties }
       });
@@ -366,7 +401,7 @@ export function shapesToGeoJson(
         geometry: {
           type: 'MultiLineString',
           coordinates: s.coordinates.map((line) =>
-            line.map(([x, y]) => toGcrsPoint(x, y, cs, projection))
+            line.map(([x, y]) => toGcrsPoint(x, y, cs, projection, zoom))
           )
         },
         properties: { ...properties }
@@ -377,7 +412,7 @@ export function shapesToGeoJson(
         geometry: {
           type: 'MultiPolygon',
           coordinates: s.coordinates.map((poly) =>
-            poly.map((ring) => ring.map(([x, y]) => toGcrsPoint(x, y, cs, projection)))
+            poly.map((ring) => ring.map(([x, y]) => toGcrsPoint(x, y, cs, projection, zoom)))
           )
         },
         properties: { ...properties }
@@ -420,14 +455,15 @@ export function elementHasCoordinateSpans(el: Element): boolean {
 export function boundarySegmentsFromElement(
   el: Element,
   cs: FeatureCS,
-  projection: AnyProjection
+  projection: AnyProjection,
+  zoom = 0
 ): BoundarySegment[] {
   const segments: BoundarySegment[] = [];
   const toGcrs = (flat: number[], className: string | null): void => {
     const pts = pairs(flat);
     if (pts.length < 2) return;
     segments.push({
-      coordinates: pts.map(([x, y]) => toGcrsPoint(x, y, cs, projection)),
+      coordinates: pts.map(([x, y]) => toGcrsPoint(x, y, cs, projection, zoom)),
       className
     });
   };
@@ -461,36 +497,30 @@ export function boundarySegmentsFromElement(
 
 /**
  * Compute the PCRS bounding box that covers every coordinate in the
- * given shapes. Returns `null` when no coordinates were seen. For
- * `gcrs` inputs the PCRS box is derived by projecting each vertex; for
- * `pcrs` inputs the box is the min/max of the raw values.
+ * given shapes. Returns `null` when no coordinates were seen.
  *
- * The result mirrors the shape MapML.js's `<map-feature>.extent`
- * ultimately produces via `Util.boundsToPCRSBounds` +
- * `Util._convertAndFormatPCRS`.
+ * Ported from MapML.js `<map-feature>` `_memoizeExtent`: the box is
+ * taken in the source `cs` and its two corners are converted with
+ * `Util.boundsToPCRSBounds` (`zoom` scales `tcrs` / `tilematrix`).
+ * For `gcrs` that is the projected lon/lat box — the vertices' own
+ * PCRS box in OSMTILE and WGS84, where x depends on lon alone and y
+ * on lat alone, but not in a conic or polar CRS (CBMTILE, APSTILE).
  */
 export function shapesToPcrsBounds(
   shapes: readonly FeatureShape[],
   cs: FeatureCS,
-  projection: AnyProjection
+  projection: AnyProjection,
+  zoom = 0
 ): PcrsBounds | null {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
   const visit = (x: number, y: number): void => {
-    let px: number;
-    let py: number;
-    if (cs === 'gcrs') {
-      [px, py] = gcrsToPcrs(projection, x, y);
-    } else {
-      px = x;
-      py = y;
-    }
-    if (px < minX) minX = px;
-    if (py < minY) minY = py;
-    if (px > maxX) maxX = px;
-    if (py > maxY) maxY = py;
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
   };
   for (const s of shapes) {
     if (s.kind === 'Point') {
@@ -508,7 +538,15 @@ export function shapesToPcrsBounds(
     }
   }
   if (!Number.isFinite(minX)) return null;
-  return { min: [minX, minY], max: [maxX, maxY] };
+  if (cs === 'pcrs') return { min: [minX, minY], max: [maxX, maxY] };
+  const [ax, ay] =
+    cs === 'gcrs' ? gcrsToPcrs(projection, minX, minY) : toPcrsPoint(minX, minY, cs, projection, zoom);
+  const [bx, by] =
+    cs === 'gcrs' ? gcrsToPcrs(projection, maxX, maxY) : toPcrsPoint(maxX, maxY, cs, projection, zoom);
+  return {
+    min: [Math.min(ax, bx), Math.min(ay, by)],
+    max: [Math.max(ax, bx), Math.max(ay, by)]
+  };
 }
 
 /**

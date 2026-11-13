@@ -18,6 +18,8 @@ import {
   type FeatureHandleEnvironment
 } from './MapLibreLayers';
 import { mapmlMapTileRegistry } from './mapLibreMapTileProtocol';
+import { mapmlZxyTileRegistry } from './mapLibreZxyProtocol';
+import { toMapLibreZoom } from '../core/zoomScale';
 import {
   DEFAULT_FEATURE_PAINT,
   type PaintOverrides
@@ -31,6 +33,7 @@ import {
 afterEach(() => {
   mapmlWmsTileRegistry.clear();
   mapmlMapTileRegistry.clear();
+  mapmlZxyTileRegistry.clear();
 });
 
 // ─── MapLibreRasterTileHandle ───────────────────────────────────────
@@ -146,6 +149,53 @@ describe('MapLibreRasterTileHandle — mutation', () => {
     expect(map.getSource('r1')).toBeUndefined();
     // Second remove must not throw.
     expect(() => h.remove()).not.toThrow();
+  });
+});
+
+describe('MapLibreRasterTileHandle — CBMTILE re-gridding', () => {
+  /** A fake map showing CBMTILE level `z`. */
+  function mapAt(z: number): FakeMapLibreMap {
+    const map = new FakeMapLibreMap();
+    map.zoom = toMapLibreZoom('CBMTILE', z);
+    return map;
+  }
+
+  it('composes its quad tiles through mapmlzxytile://, the level read off the map', () => {
+    const map = mapAt(3);
+    new MapLibreRasterTileHandle(map, rasterOptions({ projection: 'CBMTILE', scheme: 'tms' }));
+    const src = map.sources.get('r1')!.spec as { tiles: string[]; scheme: string };
+    expect(src.tiles).toEqual(['mapmlzxytile://r1/{z}/{x}/{y}']);
+    // The handler counts TMS rows in MapML's matrix, not MapLibre's.
+    expect(src.scheme).toBe('xyz');
+    const entry = mapmlZxyTileRegistry.get('r1')!;
+    expect(entry.scheme).toBe('tms');
+    expect(entry.regrid!.level()).toBe(3);
+  });
+
+  it('re-requests its tiles when the view settles on another level of the same quad zoom', () => {
+    const map = mapAt(2);
+    new MapLibreRasterTileHandle(map, rasterOptions({ projection: 'CBMTILE' }));
+    // Its tiles at quad zoom 5 were drawn from level 2 ...
+    mapmlZxyTileRegistry.get('r1')!.regrid!.drawn.set(5, new Set([2]));
+    // ... and the view settles on level 3, also drawn at quad zoom 5.
+    map.zoom = toMapLibreZoom('CBMTILE', 3);
+    map.fire('moveend');
+    expect(map.calls('raster.setTiles').map((c) => c.args)).toEqual([['r1', ['mapmlzxytile://r1/{z}/{x}/{y}']]]);
+  });
+
+  it('stops watching the view once removed', () => {
+    const map = mapAt(2);
+    const h = new MapLibreRasterTileHandle(map, rasterOptions({ projection: 'CBMTILE' }));
+    h.remove();
+    expect(map.mapListeners.get('moveend')).toEqual([]);
+    expect(mapmlZxyTileRegistry.has('r1')).toBe(false);
+  });
+
+  it('a WGS84 source is shifted, not re-gridded', () => {
+    const map = new FakeMapLibreMap();
+    new MapLibreRasterTileHandle(map, rasterOptions({ projection: 'WGS84' }));
+    expect(mapmlZxyTileRegistry.get('r1')!.regrid).toBeUndefined();
+    expect(map.mapListeners.get('moveend')).toBeUndefined();
   });
 });
 
