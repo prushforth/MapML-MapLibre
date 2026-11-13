@@ -2029,6 +2029,11 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       if (src === '') continue;
       // Iteration is registration (== graft-append == DOM) order; a
       // later duplicate cell wins, matching a re-declared tile.
+      // Resolved against the document, as every other relative URL in
+      // a fetched MapML document. DIVERGES from MapML.js, which sets
+      // `img.src = mapTile.src` (page-relative); see TODO.md Phase 5
+      // step 3 and mapml-test porting.json
+      // (layers/templatedFeaturesOrTilesLayer.test.js).
       tiles.set(tile.tileKey, this.#resolveAgainstBase(src));
     }
 

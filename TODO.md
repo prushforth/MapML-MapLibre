@@ -104,7 +104,7 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   when the element is defined fetches its `src` twice (the upgrade's
   `attributeChangedCallback('src')` passes the `isConnected` gate, then
   `connectedCallback` loads again; the load token discards the first).
-- Phase 5 — CBMTILE tile re-gridding *(in progress)*.
+- Phase 5 — CBMTILE tile re-gridding *(done)*.
   Step 1 *(done)*: `renderer/regrid.ts`, the shared helper that composes
   a MapLibre quad tile out of one MapML level's tiles (scale + translate
   only, same CRS). The level drawn is the one on screen, passed as a hint
@@ -189,7 +189,16 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   domApi's "no failed requests" (4: the re-grid prefetch ring asks for
   tiles outside the view that the fixture data lacks — 404s MapML.js
   never requests).
-  Step 4: TODO / docs.
+  Step 4 *(done)*: README and tests-migration.md no longer call the
+  port Web-Mercator-only; the specs that were skipped as non-OSMTILE are
+  deferred to Phases 6 / 7 or marked portable. In mapml-test: domApi's
+  "no failed requests" now excuses tiles outside the view (helper
+  `failedInView`), and porting.json notes the `<map-tile src>` base and
+  scale-bar divergences on the specs that will meet them
+  (`layers/templatedFeaturesOrTilesLayer`, `mapml-viewer/mapml-viewerScale`).
+  mapml-test's capabilities still list MapML-MapLibre as OSMTILE-only:
+  the projection work is on `custom-projections`, and the suite builds
+  `cross-port-tests` — add CBMTILE (and WGS84 / APSTILE) when they merge.
 
   **Testing policy for this projections work.** It is a side quest to
   improve compatibility with MapML.js before returning to the
@@ -1062,8 +1071,9 @@ starting" \u2192 "further out".
     into ONE raster source beneath its aggregated feature source,
     mirroring `MapLink.#rebuildTiles` almost verbatim. Unblocks
     script-generated tile content. Limitation: tiles always paint below
-    features; no DOM-order interleaving. OSMTILE-only, as `<map-tile>`
-    already is.
+    features; no DOM-order interleaving. Any CRS: the `<map-tile>`-run
+    protocol (`mapmltile://`) takes MapML's `zoom/col/row` in every
+    projection and re-grids CBMTILE (projections Phases 4–5).
   - **Tier 2 (parity)** — partition a layer's children into contiguous
     runs by DOM order so paint order follows document order, the way
     MapML.js and the OL port do. Requires replacing `MapLayer`'s flat
@@ -1081,6 +1091,9 @@ starting" \u2192 "further out".
   - **Blocks** `templatedMapMLTileLayer` (below) only for the fetch
     plumbing, not the element: a `text/mapml` tile response's body IS a
     `<map-tile>` payload, and the element now exists to materialise it.
+  - **Upstream renders it**: mapml-test's `staticTileLayer.html` (two
+    CBMTILE layers of inline `<map-tile>`s) draws its tiles in MapML.js
+    and nothing in MapML-MapLibre (seen in Phase 5 step 3).
   - Upstream tests:
     [../MapML.js/test/e2e/elements/map-tile/map-tile.test.js](../MapML.js/test/e2e/elements/map-tile/map-tile.test.js)
     + `map-tile-row-col-zoom-immutable.test.js`.
