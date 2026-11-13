@@ -43,6 +43,14 @@ tests-migration.md). Disposition of the previously-remaining items:
    `controlslist` token. Distinct from the
    [FeatureFocusIndex](src/renderer/FeatureFocusIndex.ts) arrow-key
    focus proxies; this is the visible/AT results list.
+   **Note — not yet reconciled across ports:** the feature-index
+   implementations in MapML.js, MapML-OpenLayers and MapML-MapLibre look
+   different and behave slightly differently. The three can be compared
+   side by side in the experiment at
+   `http://localhost:8080/screenreader/feature-index/inline/`
+   (`experiments/screenreader/feature-index/inline/{leaflet,ol,maplibre}/`).
+   Reconcile them while writing the mapml-test cross-port tests for this
+   feature, with MapML.js as the reference.
 2. **`static` control** — *done.* Toolbar button toggling the
    `static` attribute (`#toggleStatic`), gated by the `static`
    `controlslist` token, rendered `top-right` below the ViewControl.
@@ -941,6 +949,28 @@ projections wait on the broader proj4 + CRS tables unlock.
 
 Not blocked, just not started yet. Ordered roughly by "close to
 starting" \u2192 "further out".
+
+- **`<map-a>` link-preview toast** *(gap vs MapML.js + MapML-OpenLayers)* —
+  hovering (or keyboard-focusing) a linked feature should show the
+  resolved destination URL in a `.mapml-link-preview > p` box at the
+  bottom-left of the map, as MapML.js's `attachLinkHandler` does
+  (mapml.js `src/mapml/features/path.js`, `mouseenter keyup` →
+  `resolver.href`; styles in `src/mapml.css`). MapML-MapLibre shows
+  nothing; [src/elements/map-a.ts](src/elements/map-a.ts) still lists
+  the toast as "out of scope for the first slice". Wire it from the
+  renderer's feature hover and from `FeatureFocusIndex` focus, and show
+  it *instead of* the caption tooltip for linked features. Seen on
+  `experiments/tms/painting/` (Girl/Boy/Parents).
+- **Linked features are announced as buttons, not links** —
+  `FeatureFocusIndex.#createProxy` makes every proxy a plain `<button>`
+  with no `role`, so a feature whose geometry is wrapped in `<map-a>`
+  reads as "button". MapML.js sets `role="link"` on the feature's `<g>`
+  (`features/geometry.js`), and MapML-OpenLayers sets `role="link"` on
+  the proxy when its entry has a link (re-applied on every refresh since
+  proxies are reused). Upstream's
+  `test/e2e/elements/map-a/*` specs find features with
+  `getByRole('link', { name })`, so they cannot pass here until this is
+  fixed. Seen on `experiments/tms/painting/`.
 
 - **Vector-tile support (PMTiles + XYZ MVT)**  *(done first-pass; gaps below)* —
   `<map-link rel="tile" type="application/pmtiles">` (pmtiles archive
