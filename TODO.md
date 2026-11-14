@@ -60,15 +60,6 @@ tests-migration.md). Disposition of the previously-remaining items:
 4. **Touch-device layer-control expand** — *unverified*; not yet tested
    on a real touch device.
 
-Won't-do for v1 (renderer targets Mercator / Globe only):
-
-- **Live projection switching** — not going to implement. The
-  `map-projectionchange` event still fires on attribute mutation (unit
-  tests cover that), but nothing re-renders across projections.
-  Cascading deferrals: `map-projection.test.js`,
-  `projectionChange.test.js`, `zoomChangeProjection.test.js`,
-  projection-flip `matchMedia`.
-
 ## Non-OSMTILE projections (WGS84 / CBMTILE / APSTILE / custom)  *(in progress)*
 
 Reopened now that MapLibre 6.15+ has `addProjection` (see the
@@ -204,9 +195,10 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   `failedInView`), and porting.json notes the `<map-tile src>` base and
   scale-bar divergences on the specs that will meet them
   (`layers/templatedFeaturesOrTilesLayer`, `mapml-viewer/mapml-viewerScale`).
-  mapml-test's capabilities still list MapML-MapLibre as OSMTILE-only:
-  the projection work is on `custom-projections`, and the suite builds
-  `cross-port-tests` — add CBMTILE (and WGS84 / APSTILE) when they merge.
+  `custom-projections` was fast-forwarded into `cross-port-tests`, and
+  mapml-test now lists CBMTILE, WGS84 and APSTILE among MapML-MapLibre's
+  capabilities: 157 of 161 converted specs pass, 2 skipped (custom
+  projection), 2 failing (`map-projectionchange`, Phase 6).
 
   **Testing policy for this projections work.** It is a side quest to
   improve compatibility with MapML.js before returning to the
@@ -215,9 +207,33 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   projections belongs in the cross-port suite in the mapml-test project
   (Phase 8), where one spec exercises MapML.js, MapML-OpenLayers and
   MapML-MapLibre.
-- Phase 6 — live projection switching (below); Phase 7 —
-  `defineCustomProjection`; Phase 8 — cross-port tests (`customTCRS`,
-  `CustomProjectionLayers`, etc.).
+- Phase 6 — live projection switching *(done)*. Setting `projection` on
+  a connected viewer redraws the map in the new CRS, ported from the
+  `projection` case of MapML.js's `attributeChangedCallback`: keep
+  lat / lon / MapML zoom, switch the CRS (`renderer.setProjection`:
+  MapLibre projection, zoom scale and snapping, the projection's zoom
+  range, the camera re-centred before anything draws), re-attach every
+  `<map-layer>`, re-apply the layers' zoom range and the view, start
+  the history over, rebuild debug mode, and dispatch
+  `map-projectionchange` on a timer, once each extent's `disabled` has
+  settled. A value naming no CRS, or the CRS already drawn, changes
+  nothing and dispatches nothing (MapML.js). The layers come off the
+  map *before* the CRS changes: MapLibre reloads the sources on the map
+  when its projection changes, so the old CRS's tiles were requested
+  again. Re-attached layers wait (through `whenReady()`) for the
+  workers' projection handler, as at connect. AnnounceMovement is quiet
+  during the switch. `ZoomSnap.setProjection` swaps the snapping without
+  moving its listeners, which must stay first on `zoomend`.
+  Tests: mapml-test `api/events/map-projectionchange` (now 3/3) and the
+  projection flips in `api/matchMedia/*`; converted specs 159 of 161
+  (2 skipped: custom projection).
+  Not done: layer-driven switching, MapML.js's
+  `selectAlternateOrChangeProjection` path B (a lone `<map-layer>` whose
+  CRS differs from the map's, with no alternate, switches the map to
+  its CRS) — `#selectAlternate` still warns and leaves the layer
+  disabled.
+- Phase 7 — `defineCustomProjection`; Phase 8 — cross-port tests
+  (`customTCRS`, `CustomProjectionLayers`, etc.).
 
 ## ReloadButton / navigation history  *(done; gaps below)*
 

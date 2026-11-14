@@ -516,6 +516,18 @@ export interface MapRenderer {
    * and enables or disables interactive rotation + tilt for the given view.
    */
   applyViewMode(view: MapmlView): void;
+  /**
+   * Draw the map in another MapML projection (a live `projection`
+   * change), centred on `center` (lng/lat) at MapML zoom `zoom`. Layers
+   * are not converted; the viewer re-attaches them. Resolves when the
+   * map can load sources in the new projection.
+   */
+  setProjection(
+    projection: MapmlProjection,
+    view: MapmlView,
+    center: [number, number],
+    zoom: number
+  ): Promise<void>;
   destroy(): void;
 
   /** Resolves once the underlying map is ready to accept sources/layers. */

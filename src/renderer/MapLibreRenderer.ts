@@ -552,6 +552,39 @@ export class MapLibreRenderer implements MapRenderer {
   }
 
   /**
+   * Draw the map in another MapML projection: MapLibre's projection, the
+   * zoom scale and snapping, and the zoom range (the new projection's
+   * whole range; the viewer narrows it to its layers'), with the camera
+   * on `center` at MapML zoom `zoom` before anything is drawn. Layers
+   * already on the map are not converted — the viewer re-attaches them,
+   * as MapML.js does when it swaps Leaflet's CRS. Resolves when the map
+   * can load sources in the new projection.
+   */
+  setProjection(
+    projection: MapmlProjection,
+    view: MapmlView,
+    center: [number, number],
+    zoom: number
+  ): Promise<void> {
+    const map = this.#map;
+    if (!map || projection === this.#projection) return Promise.resolve();
+    this.#projection = projection;
+    const profile = this.#profileFor(view);
+    this.#zoomSnap?.setProjection(projection);
+    map.setZoomSnap(mapLibreZoomSnap(projection));
+    // MapLibre refuses a minimum above the current maximum, so open the
+    // range all the way (-2 is MapLibre's floor) before setting it.
+    map.setMinZoom(-2);
+    map.setMaxZoom(this.toNativeZoom(projectionMaxZoom(projection)));
+    map.setMinZoom(this.toNativeZoom(0));
+    map.setProjection({ type: profile.projection });
+    map.jumpTo({ center, zoom: this.toNativeZoom(zoom) });
+    this.#applyViewInteraction(profile);
+    map.setGlobalStateProperty(MAPML_ZOOM_STATE, wholeMapmlZoom(this.getZoom()));
+    return whenProjectionReady(projection);
+  }
+
+  /**
    * Enable / disable interactive rotation + tilt for a view profile.
    * Split out from {@link applyViewMode} because these handlers (unlike
    * `setProjection`) don't require the style to be loaded, so `init` can

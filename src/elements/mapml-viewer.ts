@@ -233,6 +233,12 @@ class extends Base {
   #zoomRangeFromLayers = false;
   /** {@link #initialView} for the current connection; see {@link whenReady}. */
   #viewReady: Promise<void> | null = null;
+  /** The projection the map is drawn in; trails `projection` during a switch. */
+  #drawnProjection: MapmlProjection = 'OSMTILE';
+  /** Live projection switches, run one after another. */
+  #projectionSwitch: Promise<void> = Promise.resolve();
+  /** True while {@link #switchProjection} re-attaches the layers. */
+  #switchingProjection = false;
   #layers: MapLayer[] = [];
   #controls: ControlsBag = {};
   /** Set once {@link #createControls} has run for the current map. */
@@ -586,6 +592,7 @@ ${debugOverlayCss}`;
     const bearingAttr = this.getAttribute('bearing');
     const initialBearing = bearingAttr !== null ? Number(bearingAttr) : 0;
 
+    this.#drawnProjection = projection;
     const initOptions: RendererInitOptions = {
       container: this.#container!,
       projection,
@@ -727,6 +734,7 @@ ${debugOverlayCss}`;
     this.#lastWrittenAriaLabel = null;
     this.#renderer.destroy();
     this.#viewReady = null;
+    this.#switchingProjection = false;
     this.#history = [];
     this.#historyIndex = -1;
     this.#traversalCall = 0;
@@ -771,13 +779,10 @@ ${debugOverlayCss}`;
       this.#toggleControls();
     } else if (name === 'projection') {
       if (newValue !== null) this.#warnIfBadProjection(newValue);
-      // Live projection switching is not supported in v1; the warning is
-      // the only behaviour. We still dispatch `map-projectionchange`
-      // so `viewer.matchMedia('(map-projection: …)')` matchers
-      // re-evaluate — matches MapML.js's own dispatch site in
-      // `src/mapml-viewer.js`.
       if (oldValue !== newValue) {
-        this.dispatchEvent(new CustomEvent('map-projectionchange'));
+        this.#projectionSwitch = this.#projectionSwitch
+          .then(() => this.#switchProjection())
+          .catch((err: unknown) => console.error(err));
       }
     } else if (name === 'view') {
       // `view` is a discrete mode selector (like `projection`), not the
@@ -1410,6 +1415,58 @@ ${debugOverlayCss}`;
   #warnIfBadProjection(value: string): void {
     if (isMapmlProjection(value)) return;
     console.warn(`Undefined projection: ${value}`);
+  }
+
+  /**
+   * Redraw the map in the CRS `projection` now names. Ports the
+   * `projection` case of MapML.js's `attributeChangedCallback`
+   * (`src/mapml-viewer.js`): keep the location and MapML zoom, switch the
+   * map's CRS, re-attach every `<map-layer>` so it rebuilds in the new
+   * CRS, wait for them, re-apply the layers' zoom range and the view,
+   * start the history over, rebuild the debug overlay, and only then
+   * dispatch `map-projectionchange` — on a timer, so each extent's
+   * `disabled` has settled by the time listeners read it. A value that
+   * names no CRS (drawn as OSMTILE) or the projection already drawn
+   * changes nothing and dispatches nothing, as in MapML.js.
+   */
+  async #switchProjection(): Promise<void> {
+    await this.whenReady();
+    const projection = this.projection;
+    if (!this.#connected || projection === this.#drawnProjection) return;
+    const { lat, lon, zoom } = this;
+    this.#drawnProjection = projection;
+    this.#switchingProjection = true;
+    try {
+      // Take the layers off the map before switching its CRS: MapLibre
+      // reloads the sources on the map when its projection changes, and
+      // theirs would be requested again in a CRS they weren't built for.
+      const layers = this.layers.filter((layer) => layer.parentNode !== null);
+      const parents = layers.map((layer) => layer.parentNode!);
+      for (const layer of layers) {
+        layer.removeAttribute('disabled');
+        layer.parentNode!.removeChild(layer);
+      }
+      const projectionReady = this.#renderer.setProjection(projection, this.#view, [lon, lat], zoom);
+      // Re-attached layers wait for the new projection, as at connect.
+      this.#viewReady = projectionReady;
+      layers.forEach((layer, i) => parents[i]!.appendChild(layer));
+      await projectionReady;
+      await Promise.allSettled(layers.map((layer) => layer.whenReady()));
+      if (!this.#connected) return;
+      if (this.#zoomRangeFromLayers) this.#setMapMinAndMaxZoom();
+      this.zoomTo(lat, lon, zoom);
+    } finally {
+      this.#switchingProjection = false;
+    }
+    if (this.#debug?.enabled) {
+      this.#debug.disable();
+      this.#debug.enable();
+    }
+    this.#history = [this.#captureCurrentView()];
+    this.#historyIndex = 0;
+    this.#traversalCall = 0;
+    this.#dispatchHistoryChanged();
+    setTimeout(() => this.dispatchEvent(new CustomEvent('map-projectionchange')), 0);
   }
 
   /**
@@ -2192,9 +2249,10 @@ ${debugOverlayCss}`;
    * Restores the full camera state: the `view` regime (projection +
    * tilt locks, via {@link MapRenderer.applyViewMode}) plus centre /
    * zoom / bearing / pitch. `projection` (the CRS) is captured on the
-   * entry but not re-applied — live CRS switching isn't supported in v1
-   * (see {@link attributeChangedCallback}'s `projection` branch); the
-   * `view` camera regime is separate and *is* restored.
+   * entry but not re-applied: a projection switch starts the history
+   * over (see {@link #switchProjection}), so every entry is in the
+   * projection on screen. The `view` camera regime is separate and *is*
+   * restored.
    */
   #applyHistoryEntry(entry: HistoryEntry): void {
     const map = this.#renderer.map;
@@ -2439,7 +2497,9 @@ ${debugOverlayCss}`;
     // actually moved. Bounces the map back to the previous history
     // entry when the new view falls outside the aggregate layer
     // bounds.
-    if (this.#announceMovementOutput) {
+    // MapML.js disables AnnounceMovement while a projection switch
+    // rebuilds the layers.
+    if (this.#announceMovementOutput && !this.#switchingProjection) {
       this.#announceMovement(isDuplicate);
     }
   };

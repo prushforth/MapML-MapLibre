@@ -41,6 +41,11 @@ const EPSILON = 1e-9;
 export interface ZoomSnap {
   /** True from a between-levels `zoomend` until its settling animation starts. */
   isSettling(): boolean;
+  /**
+   * Snap to another projection's levels from now on (a live projection
+   * switch). The listeners stay where they are, so they still run first.
+   */
+  setProjection(projection: string): void;
   destroy(): void;
 }
 
@@ -52,9 +57,12 @@ type CameraOptionsWithZoom = { zoom?: number };
  * other `zoomend` listener is added, so {@link ZoomSnap.isSettling} is
  * current when the others run.
  */
-export function installZoomSnap(map: maplibregl.Map, projection: string): ZoomSnap {
-  const restoreSteps = snapZoomSteps(map, projection);
-  const restoreCamera = mapLibreZoomSnap(projection) ? () => {} : snapCameraMethods(map, projection);
+export function installZoomSnap(map: maplibregl.Map, initialProjection: string): ZoomSnap {
+  let projection = initialProjection;
+  const restoreSteps = snapZoomSteps(map, () => projection);
+  const cameraSnap = (p: string): (() => void) =>
+    mapLibreZoomSnap(p) ? () => {} : snapCameraMethods(map, p);
+  let restoreCamera = cameraSnap(projection);
 
   let settling = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -95,6 +103,12 @@ export function installZoomSnap(map: maplibregl.Map, projection: string): ZoomSn
 
   return {
     isSettling: () => settling,
+    setProjection: (next) => {
+      if (next === projection) return;
+      restoreCamera();
+      projection = next;
+      restoreCamera = cameraSnap(next);
+    },
     destroy: () => {
       map.off('zoomstart', onZoomStart);
       map.off('zoomend', onZoomEnd);
@@ -115,7 +129,7 @@ export function installZoomSnap(map: maplibregl.Map, projection: string): ZoomSn
  * snap rounds back to the first click's level. Returns a function that
  * removes the wrappers.
  */
-function snapZoomSteps(map: maplibregl.Map, projection: string): () => void {
+function snapZoomSteps(map: maplibregl.Map, projectionOf: () => string): () => void {
   let target: number | null = null;
   let stepping = false;
   // Any other movement (a drag, the wheel, a fly-to) supersedes the target.
@@ -123,6 +137,7 @@ function snapZoomSteps(map: maplibregl.Map, projection: string): () => void {
     if (!stepping) target = null;
   };
   const step = (direction: number, options?: maplibregl.AnimationOptions, eventData?: unknown) => {
+    const projection = projectionOf();
     const from =
       target !== null && map.isMoving() ? target : Math.round(toMapmlZoom(projection, map.getZoom()));
     target = from + direction;
