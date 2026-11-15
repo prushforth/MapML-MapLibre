@@ -945,7 +945,9 @@ ${debugOverlayCss}`;
     const map = this.#renderer.map;
     const host = this.#renderer.featureIndexHost;
     if (!map || !host || this.#featureIndexOverlay) return;
-    this.#featureIndexOverlay = new FeatureIndexOverlay(map, host, this.locale);
+    this.#featureIndexOverlay = new FeatureIndexOverlay(map, host, this.locale, () =>
+      this.#renderer.getViewPcrsBounds()
+    );
     this.#renderer.featureIndexOverlayActive = this.featureIndex;
     if (this.featureIndex) this.#featureIndexOverlay.enable();
   }

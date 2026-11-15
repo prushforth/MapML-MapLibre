@@ -5,6 +5,7 @@ import type {
   FeatureIndexHost
 } from './FeatureIndexOverlay';
 import { wholeMapmlZoom } from '../core/zoomScale';
+import type { PcrsBounds } from '../core/crs';
 
 /**
  * Descriptor for a single `<map-feature>` that participates in the
@@ -53,6 +54,13 @@ export interface FeatureFocusItem {
   bboxSouth: number;
   bboxEast: number;
   bboxNorth: number;
+  /**
+   * PCRS box of the feature's vertices (MapML.js's path `_bounds`), which
+   * the feature index overlay tests against its reticle. Absent for items
+   * that aren't `<map-feature>`s (e.g. `<area>`s), which fall back to
+   * the GCRS box.
+   */
+  pcrsBounds?: PcrsBounds | null;
   /** Native render zoom (feature's `zoom`), used by keyboard-triggered zooms. */
   zoom: number;
   /** Zoom-visibility gate — feature is skipped in the index outside `[min, max]`. */
@@ -388,6 +396,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
         bboxSouth: item.bboxSouth,
         bboxEast: item.bboxEast,
         bboxNorth: item.bboxNorth,
+        pcrsBounds: item.pcrsBounds ?? null,
         activate: () => {
           if (item.hasPopup) {
             this.#openPopup(

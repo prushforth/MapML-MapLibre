@@ -1,6 +1,7 @@
 import type { Map as MapLibreMap } from 'maplibre-gl';
 
 import type { Locale } from '../i18n/locale';
+import type { PcrsBounds } from '../core/crs';
 
 /**
  * One feature that can appear in the {@link FeatureIndexOverlay}. Supplied
@@ -24,6 +25,11 @@ export interface FeatureIndexEntry {
   bboxSouth: number;
   bboxEast: number;
   bboxNorth: number;
+  /**
+   * PCRS box of the feature's vertices (MapML.js's path `_bounds`). When
+   * present, the reticle is tested against it in PCRS, as in MapML.js.
+   */
+  pcrsBounds?: PcrsBounds | null;
   /** Open the feature's popup, or focus it when it has none. */
   activate(): void;
 }
@@ -84,10 +90,10 @@ interface PagedFeature {
  * Faithful port of MapML.js's
  * {@link https://github.com/Maps4HTML/MapML.js/blob/main/src/mapml/layers/FeatureIndexOverlay.js FeatureIndexOverlay},
  * adapted from Leaflet to MapLibre + TypeScript:
- *   - The reticle bounds are computed by projecting the map centre ± half
- *     the reticle box directly to `LngLat` (GCRS), rather than going
- *     through PCRS — the overlap test then runs against each entry's GCRS
- *     bbox.
+ *   - The reticle bounds are the viewport's PCRS centre ± half the
+ *     reticle box, and the overlap test runs in PCRS against each
+ *     entry's vertex box, as in MapML.js. Entries without a PCRS box
+ *     (e.g. `<area>`s) are tested against GCRS boxes instead.
  *   - The in-viewport feature set + per-feature activation are abstracted
  *     behind {@link FeatureIndexHost} / {@link FeatureIndexEntry} instead
  *     of reaching into Leaflet's `map.featureIndex.inBoundFeatures`.
@@ -148,11 +154,24 @@ export class FeatureIndexOverlay {
   /** Whether the canvas had focus at the last focus change. */
   #mapFocused = false;
   #ariaTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The viewport's PCRS bounds (MapML.js's `_mapPCRSBounds`), if known. */
+  #viewPcrsBounds: () => PcrsBounds | null;
 
-  constructor(map: MapLibreMap, host: FeatureIndexHost, locale: Locale) {
+  /**
+   * `viewPcrsBounds` lets the reticle test run in PCRS, as MapML.js's
+   * does; without it (or before the map has a view) the overlay falls
+   * back to testing GCRS boxes.
+   */
+  constructor(
+    map: MapLibreMap,
+    host: FeatureIndexHost,
+    locale: Locale,
+    viewPcrsBounds: () => PcrsBounds | null = () => null
+  ) {
     this.#map = map;
     this.#host = host;
     this.#locale = locale;
+    this.#viewPcrsBounds = viewPcrsBounds;
 
     const container = map.getContainer();
 
@@ -261,9 +280,15 @@ export class FeatureIndexOverlay {
     return root.activeElement === this.#map.getCanvas();
   }
 
-  /** focusin follows the focus change, so the state is already current. */
+  /**
+   * focusin follows the focus change, so the state is already current. A
+   * focusin that leaves the map is read a tick later, as focusout is:
+   * MapLibre's `focusAfterOpen` focuses into a popup before the popup's
+   * `open` fires, and a blur into a popup keeps the results list.
+   */
   #onFocusIn = (): void => {
-    this.#onMapFocusChange(this.#hasMapFocus());
+    if (this.#hasMapFocus()) this.#onMapFocusChange(true);
+    else this.#onFocusOut();
   };
 
   /** focusout precedes it; read the state once focus has landed. */
@@ -312,10 +337,27 @@ export class FeatureIndexOverlay {
   }
 
   /**
-   * Reticle bounds in GCRS degrees: project the map centre to pixels,
-   * expand by half the reticle box size on each axis, and unproject the
-   * corners back to `LngLat`. Ports MapML.js's `_calculateReticleBounds`
-   * (which does the same in PCRS via `pixelToPCRSBounds`).
+   * Reticle bounds in PCRS, MapML.js's `_calculateReticleBounds`: the
+   * viewport's PCRS centre ± half the reticle box. Null until the
+   * viewport's PCRS bounds are known.
+   */
+  #calculateReticlePcrsBounds(): PcrsBounds | null {
+    const view = this.#viewPcrsBounds();
+    if (!view) return null;
+    const width = this.#map.getContainer().clientWidth;
+    if (!(width > 0)) return null;
+    let reticlePx = this.#box.getBoundingClientRect().width;
+    if (!(reticlePx > 0)) reticlePx = width * RETICLE_FRACTION;
+    const half = ((view.max[0] - view.min[0]) / width) * (reticlePx / 2);
+    const cx = (view.min[0] + view.max[0]) / 2;
+    const cy = (view.min[1] + view.max[1]) / 2;
+    return { min: [cx - half, cy - half], max: [cx + half, cy + half] };
+  }
+
+  /**
+   * Fallback reticle bounds in GCRS degrees, for when the viewport's PCRS
+   * bounds aren't available: project the map centre to pixels, expand by
+   * half the reticle box size on each axis, and unproject the corners.
    */
   #calculateReticleBounds(): {
     west: number;
@@ -340,6 +382,7 @@ export class FeatureIndexOverlay {
    * only those whose bbox overlaps the reticle. Ports `_checkOverlap`.
    */
   #checkOverlap = (): void => {
+    const reticlePcrs = this.#calculateReticlePcrsBounds();
     const reticle = this.#calculateReticleBounds();
     const entries = this.#host.getInboundEntries();
 
@@ -349,11 +392,19 @@ export class FeatureIndexOverlay {
 
     let index = 1;
     for (const entry of entries) {
+      const b = entry.pcrsBounds;
+      // Leaflet's Bounds.overlaps, which MapML.js uses: strict, so a box
+      // that only touches the reticle's edge doesn't count.
       const overlaps =
-        reticle.west <= entry.bboxEast &&
-        reticle.east >= entry.bboxWest &&
-        reticle.south <= entry.bboxNorth &&
-        reticle.north >= entry.bboxSouth;
+        reticlePcrs && b
+          ? b.max[0] > reticlePcrs.min[0] &&
+            b.min[0] < reticlePcrs.max[0] &&
+            b.max[1] > reticlePcrs.min[1] &&
+            b.min[1] < reticlePcrs.max[1]
+          : reticle.west <= entry.bboxEast &&
+            reticle.east >= entry.bboxWest &&
+            reticle.south <= entry.bboxNorth &&
+            reticle.north >= entry.bboxSouth;
       if (!overlaps) continue;
 
       if (index <= PAGE_SIZE) {

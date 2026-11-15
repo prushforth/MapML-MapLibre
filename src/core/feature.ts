@@ -512,16 +512,69 @@ export function shapesToPcrsBounds(
   projection: AnyProjection,
   zoom = 0
 ): PcrsBounds | null {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  const visit = (x: number, y: number): void => {
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
+  const box = boxBuilder();
+  forEachVertex(shapes, box.visit);
+  const { minX, minY, maxX, maxY } = box;
+  if (!Number.isFinite(minX)) return null;
+  if (cs === 'pcrs') return { min: [minX, minY], max: [maxX, maxY] };
+  const [ax, ay] =
+    cs === 'gcrs' ? gcrsToPcrs(projection, minX, minY) : toPcrsPoint(minX, minY, cs, projection, zoom);
+  const [bx, by] =
+    cs === 'gcrs' ? gcrsToPcrs(projection, maxX, maxY) : toPcrsPoint(maxX, maxY, cs, projection, zoom);
+  return {
+    min: [Math.min(ax, bx), Math.min(ay, by)],
+    max: [Math.max(ax, bx), Math.max(ay, by)]
   };
+}
+
+/**
+ * The PCRS bounding box of the shapes' vertices, each converted to PCRS
+ * before it is boxed. Returns `null` when no coordinates were seen.
+ *
+ * Ported from MapML.js `features/path.js` `_coordinateToArrays`, which
+ * builds each rendered path's `_bounds` this way; the feature index
+ * overlay tests those against its reticle. Unlike
+ * {@link shapesToPcrsBounds} (the feature's `.extent`), it is the true
+ * box of the drawn shape in a conic or polar CRS, and a lone point
+ * stays a point.
+ */
+export function shapesToVertexPcrsBounds(
+  shapes: readonly FeatureShape[],
+  cs: FeatureCS,
+  projection: AnyProjection,
+  zoom = 0
+): PcrsBounds | null {
+  const box = boxBuilder();
+  forEachVertex(shapes, (x, y) => {
+    if (cs === 'pcrs') box.visit(x, y);
+    else if (cs === 'gcrs') box.visit(...gcrsToPcrs(projection, x, y));
+    else box.visit(...toPcrsPoint(x, y, cs, projection, zoom));
+  });
+  const { minX, minY, maxX, maxY } = box;
+  if (!Number.isFinite(minX)) return null;
+  return { min: [minX, minY], max: [maxX, maxY] };
+}
+
+function boxBuilder() {
+  const box = {
+    minX: Infinity,
+    minY: Infinity,
+    maxX: -Infinity,
+    maxY: -Infinity,
+    visit: (x: number, y: number): void => {
+      if (x < box.minX) box.minX = x;
+      if (y < box.minY) box.minY = y;
+      if (x > box.maxX) box.maxX = x;
+      if (y > box.maxY) box.maxY = y;
+    }
+  };
+  return box;
+}
+
+function forEachVertex(
+  shapes: readonly FeatureShape[],
+  visit: (x: number, y: number) => void
+): void {
   for (const s of shapes) {
     if (s.kind === 'Point') {
       const [x, y] = s.coordinates;
@@ -537,16 +590,6 @@ export function shapesToPcrsBounds(
         for (const ring of poly) for (const [x, y] of ring) visit(x, y);
     }
   }
-  if (!Number.isFinite(minX)) return null;
-  if (cs === 'pcrs') return { min: [minX, minY], max: [maxX, maxY] };
-  const [ax, ay] =
-    cs === 'gcrs' ? gcrsToPcrs(projection, minX, minY) : toPcrsPoint(minX, minY, cs, projection, zoom);
-  const [bx, by] =
-    cs === 'gcrs' ? gcrsToPcrs(projection, maxX, maxY) : toPcrsPoint(maxX, maxY, cs, projection, zoom);
-  return {
-    min: [Math.min(ax, bx), Math.min(ay, by)],
-    max: [Math.max(ax, bx), Math.max(ay, by)]
-  };
 }
 
 /**

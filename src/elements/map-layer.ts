@@ -35,6 +35,7 @@ import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import { installDragToReorder } from '../controls/layerControlDrag';
 import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from '../renderer/FeatureFocusIndex';
+import { shapesToVertexPcrsBounds } from '../core/feature';
 // Explicit `import type * as GeoJSON` (rather than relying on the
 // UMD `export as namespace GeoJSON` global) so VS Code's TS server
 // with `verbatimModuleSyntax: true` reliably resolves the namespace
@@ -887,6 +888,12 @@ export class MapLayer extends HTMLElement {
         bboxSouth,
         bboxEast,
         bboxNorth,
+        pcrsBounds: shapesToVertexPcrsBounds(
+          child.shapes,
+          child.cs,
+          viewer.projection,
+          child.zoom
+        ),
         zoom: typeof props.zoom === 'number' ? props.zoom : 0,
         min: typeof props.min === 'number' ? props.min : 0,
         max: typeof props.max === 'number' ? props.max : Number.POSITIVE_INFINITY,

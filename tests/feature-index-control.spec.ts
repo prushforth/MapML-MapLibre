@@ -7,9 +7,11 @@ import { expect, test, type Page } from './hermetic-test';
  *
  * The control itself (token gating, placement, label, aria-pressed, the
  * featureindex attribute / property, the user preference) is tested in
- * mapml-test core/featureIndexControl.test.js. What remains here is what
- * the overlay lists and how its number keys work, which belongs to
- * mapml-test core/featureIndexOverlayResults.test.js.
+ * mapml-test core/featureIndexControl.test.js, and what the overlay lists
+ * and how its number keys open and switch popups in
+ * core/featureIndexOverlayResults.test.js. What remains here is the list
+ * following a programmatic camera move, and how number-key popups are
+ * dismissed.
  */
 
 const FIXTURE = '/demo/feature-index-control.html';
@@ -34,29 +36,6 @@ function boxHidden(page: Page): Promise<boolean | null> {
 }
 
 test.describe('controlslist="featureindex" control', () => {
-  test('lists the inline features overlapping the reticle', async ({ page }) => {
-    await gotoFixture(page);
-    // Wait for the layer's features to populate the focus index.
-    await page.locator('mapml-viewer .mapml-feature-focus-proxy').first().waitFor();
-
-    await indexButton(page).click();
-    expect(await boxHidden(page)).toBe(false);
-
-    // The aria-live output enumerates captions of features whose bbox
-    // overlaps the centre reticle, each prefixed by a numbered <kbd>.
-    const output = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const content = v.shadowRoot!.querySelector('.mapml-feature-index-content');
-      return {
-        text: content?.textContent ?? '',
-        firstKey: content?.querySelector('kbd')?.textContent ?? ''
-      };
-    });
-    expect(output.text).toContain('Parliament Hill');
-    expect(output.text).not.toContain('No features found');
-    expect(output.firstKey).toBe('1');
-  });
-
   test('a programmatic camera move registers features without a mouse nudge', async ({
     page
   }) => {
@@ -93,61 +72,6 @@ test.describe('controlslist="featureindex" control', () => {
     });
     await expect.poll(outputText).toContain('Parliament Hill');
     expect(await outputText()).not.toContain('No features found');
-  });
-
-  test('number keys open + switch feature popups while the reticle hides behind them', async ({
-    page
-  }) => {
-    await gotoFixture(page);
-    await page.locator('mapml-viewer .mapml-feature-focus-proxy').first().waitFor();
-    await indexButton(page).click();
-    expect(await boxHidden(page)).toBe(false);
-
-    // Map each listed caption to its number key so we can drive two
-    // popup-bearing features (Parliament Hill / ByWard Market / Rideau
-    // Canal all carry <map-properties>) without hard-coding sort order.
-    const keyFor = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const rows = v.shadowRoot!.querySelectorAll(
-        '.mapml-feature-index-content > span[data-index]'
-      );
-      const map: Record<string, string> = {};
-      rows.forEach((row) => {
-        const key = row.querySelector('kbd')?.textContent ?? '';
-        const label = (row.textContent ?? '')
-          .replace(key, '')
-          .replace(/,\s*$/, '')
-          .trim();
-        if (label) map[label] = key;
-      });
-      return map;
-    });
-    const firstKey = keyFor['Parliament Hill'];
-    const secondLabel = ['ByWard Market', 'Rideau Canal'].find((l) => keyFor[l]);
-    expect(firstKey).toBeTruthy();
-    expect(secondLabel).toBeTruthy();
-
-    const popupText = (): Promise<string | null> =>
-      page.evaluate(() => {
-        const v = document.querySelector('mapml-viewer') as HTMLElement;
-        const p = v.shadowRoot!.querySelector('.mapml-feature-content-popup');
-        return p ? (p.textContent ?? '') : null;
-      });
-
-    // Focus the map, press the first feature's key → its popup opens and
-    // the reticle hides behind it.
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').focus();
-    await page.keyboard.press(firstKey!);
-    await expect.poll(popupText).toContain('Parliament Hill');
-    expect(await boxHidden(page)).toBe(true);
-
-    // The popup now holds focus. Pressing another feature's key must still
-    // reach the overlay's number-key handler (it listens on the map
-    // container, so the event bubbles up from the popup) and switch the
-    // popup — the reticle stays hidden throughout.
-    await page.keyboard.press(keyFor[secondLabel!]!);
-    await expect.poll(popupText).toContain(secondLabel!);
-    expect(await boxHidden(page)).toBe(true);
   });
 
   test('switching to a popup-less feature dismisses the open popup and focuses the feature', async ({
