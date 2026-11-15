@@ -161,6 +161,12 @@ export class MapLibreRenderer implements MapRenderer {
   #popupSourceProxy: HTMLElement | null = null;
 
   /**
+   * Whether the viewer's feature index overlay is on; set by the viewer.
+   * Decides where keyboard-closing a feature popup returns focus.
+   */
+  featureIndexOverlayActive = false;
+
+  /**
    * The focus item paired with {@link #popupSourceProxy}. Retained so
    * we can re-focus the proxy through the index (which may have
    * re-mounted the proxy under a different sort position by the
@@ -1545,11 +1551,22 @@ export class MapLibreRenderer implements MapRenderer {
   #onPopupKeyDown = (ev: KeyboardEvent): void => {
     const key = ev.key;
     const target = ev.target;
+    // While the feature index overlay is on, MapML.js binds `focusMap`
+    // instead of `focusFeature`: closing the popup by keyboard returns
+    // focus to the map, not the feature. Dropping the source proxy makes
+    // the close handler focus the canvas.
+    const closeToMap = (): void => {
+      if (this.featureIndexOverlayActive) {
+        this.#popupSourceProxy = null;
+        this.#popupSourceItem = null;
+      }
+      this.#featureContentPopup?.remove();
+    };
     // Escape from anywhere inside the popup closes.
     if (key === 'Escape') {
       ev.preventDefault();
       ev.stopPropagation();
-      this.#featureContentPopup?.remove();
+      closeToMap();
       return;
     }
     if (!(target instanceof HTMLElement)) return;
@@ -1563,7 +1580,7 @@ export class MapLibreRenderer implements MapRenderer {
     ) {
       ev.preventDefault();
       ev.stopPropagation();
-      this.#featureContentPopup?.remove();
+      closeToMap();
       return;
     }
     // Tab off the close button (forward) is the other side of the
@@ -1579,7 +1596,7 @@ export class MapLibreRenderer implements MapRenderer {
     if (isCloseButton && key === 'Enter') {
       ev.preventDefault();
       ev.stopPropagation();
-      this.#featureContentPopup?.remove();
+      closeToMap();
       return;
     }
   };

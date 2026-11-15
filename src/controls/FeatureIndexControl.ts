@@ -104,6 +104,9 @@ export class FeatureIndexControl implements IControl {
     // Drive the viewer through its public `featureIndex` setter; the
     // property owns the overlay lifecycle + change event.
     this.#viewer.featureIndex = !this.#viewer.featureIndex;
+    // Hand focus back to the map, as MapML.js's map buttons (fullscreen,
+    // geolocation) do: the overlay shows only while the map has focus.
+    this.#viewer.renderer.map?.getCanvas().focus({ preventScroll: true });
   };
 
   /** Sync the label + pressed / disabled state to the viewer's state. */

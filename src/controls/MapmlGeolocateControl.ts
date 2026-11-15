@@ -110,6 +110,17 @@ export class MapmlGeolocateControl extends maplibregl.GeolocateControl {
     this.trigger();
   }
 
+  /**
+   * Start or stop locating, then focus the map: MapML.js's GeolocationButton
+   * focuses the map after start/stop so that the feature index overlay is
+   * displayed.
+   */
+  override trigger(): boolean {
+    const result = super.trigger();
+    this.#map?.getCanvas().focus({ preventScroll: true });
+    return result;
+  }
+
   #onGeolocate = (e: unknown): void => {
     // MapLibre types the payload as GeolocationPosition-like; be
     // permissive to avoid a wider ambient-types dependency.

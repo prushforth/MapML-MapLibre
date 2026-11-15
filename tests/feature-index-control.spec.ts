@@ -151,15 +151,20 @@ test.describe('controlslist="featureindex" control', () => {
     );
     expect(migrated).toBe('on');
 
-    // Forced on: overlay visible, button pressed + disabled.
-    expect(await boxHidden(page)).toBe(false);
+    // Forced on: button pressed + disabled. As in MapML.js, the overlay
+    // shows only while the map has focus.
+    expect(await boxHidden(page)).toBe(true);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').focus();
+    await expect.poll(() => boxHidden(page)).toBe(false);
     await expect(indexButton(page)).toHaveAttribute('aria-pressed', 'true');
     await expect(indexButton(page)).toBeDisabled();
     await expect(indexButton(page)).toHaveAttribute('aria-disabled', 'true');
 
-    // Clicking is a no-op — an a11y preference can't be overridden from UI.
+    // Clicking is a no-op — an a11y preference can't be overridden from UI:
+    // the overlay is still on when the map has focus again.
     await indexButton(page).click({ force: true });
-    expect(await boxHidden(page)).toBe(false);
+    await page.locator('mapml-viewer canvas.maplibregl-canvas').focus();
+    await expect.poll(() => boxHidden(page)).toBe(false);
     await expect(indexButton(page)).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -279,7 +284,7 @@ test.describe('controlslist="featureindex" control', () => {
     expect(await boxHidden(page)).toBe(true);
   });
 
-  test('switching to a popup-less feature dismisses the open popup and restores the reticle', async ({
+  test('switching to a popup-less feature dismisses the open popup and focuses the feature', async ({
     page
   }) => {
     await gotoFixture(page);
@@ -322,11 +327,15 @@ test.describe('controlslist="featureindex" control', () => {
     expect(await boxHidden(page)).toBe(true);
 
     // Activate the popup-less feature while the popup holds focus: the
-    // stale popup must be dismissed and the reticle restored (the bug was
-    // it lingered, and Escape could no longer reach it).
+    // stale popup must be dismissed (the bug was it lingered, and Escape
+    // could no longer reach it) and the feature focused. As in MapML.js,
+    // the reticle stays hidden while a feature, not the map, has focus.
     await page.keyboard.press(noPopupKey!);
     await expect.poll(popupOpen).toBe(false);
-    expect(await boxHidden(page)).toBe(false);
+    await expect(
+      page.locator('mapml-viewer .mapml-feature-focus-proxy:focus')
+    ).toHaveCount(1);
+    expect(await boxHidden(page)).toBe(true);
   });
 
   test('Escape dismisses a popup opened by switching features', async ({ page }) => {
@@ -367,12 +376,13 @@ test.describe('controlslist="featureindex" control', () => {
     await expect.poll(popupOpen).toBe(true);
 
     // Switch to another popup feature, then Escape — the switched popup's
-    // source state must survive the switch so Escape dismisses it and the
-    // reticle returns.
+    // source state must survive the switch so Escape dismisses it, and (as
+    // MapML.js does while the overlay is on) focus returns to the map, so
+    // the reticle returns.
     await page.keyboard.press(keyFor[secondLabel!]!);
     await expect.poll(popupOpen).toBe(true);
     await page.keyboard.press('Escape');
     await expect.poll(popupOpen).toBe(false);
-    expect(await boxHidden(page)).toBe(false);
+    await expect.poll(() => boxHidden(page)).toBe(false);
   });
 });

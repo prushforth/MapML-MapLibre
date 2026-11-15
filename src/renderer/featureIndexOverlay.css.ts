@@ -21,6 +21,7 @@ export const featureIndexOverlayCss = /* css */ `
   position: absolute;
   z-index: 10000;
   outline: 2px solid #fff;
+  pointer-events: none;
 }
 
 .mapml-feature-index-box:after {
@@ -51,6 +52,27 @@ export const featureIndexOverlayCss = /* css */ `
   height: 92px;
   width: 450px;
   font-size: 16px;
+}
+
+/* Size the results menu to the map's width, as MapML.js's container queries
+   do. MapML.js declares the container on .leaflet-container; here it is the
+   map container. Below 650px the menu tracks the map's width; below 390px it
+   also lifts clear of the centred reticle. */
+.container {
+  container-type: inline-size;
+  container-name: mapmlviewer;
+}
+
+@container mapmlviewer (max-width: 650px) {
+  .mapml-feature-index {
+    width: 70cqw;
+  }
+}
+
+@container mapmlviewer (max-width: 390px) {
+  .mapml-feature-index {
+    bottom: 100px;
+  }
 }
 
 .mapml-feature-index-content > span {

@@ -922,6 +922,7 @@ ${debugOverlayCss}`;
    */
   #applyFeatureIndex(): void {
     const effective = this.featureIndex;
+    this.#renderer.featureIndexOverlayActive = effective;
     if (this.#featureIndexOverlay) {
       if (effective) this.#featureIndexOverlay.enable();
       else this.#featureIndexOverlay.disable();
@@ -945,6 +946,7 @@ ${debugOverlayCss}`;
     const host = this.#renderer.featureIndexHost;
     if (!map || !host || this.#featureIndexOverlay) return;
     this.#featureIndexOverlay = new FeatureIndexOverlay(map, host, this.locale);
+    this.#renderer.featureIndexOverlayActive = this.featureIndex;
     if (this.featureIndex) this.#featureIndexOverlay.enable();
   }
 
@@ -2023,6 +2025,13 @@ ${debugOverlayCss}`;
     setTimeout(() => {
       this.#recentPointerDown = false;
     }, 0);
+    // MapLibre cancels mousedown's default, so a click doesn't focus the
+    // canvas; Leaflet focuses its container on a click, and keyboard use
+    // (and the feature index overlay) depend on the map having focus.
+    const canvas = this.#renderer.map?.getCanvas();
+    if (canvas && canvas !== this.shadowRoot?.activeElement) {
+      canvas.focus({ preventScroll: true });
+    }
     if (this.#mapKeyboardFocused) {
       this.#mapKeyboardFocused = false;
       this.#updateCrosshairVisibility();
@@ -2672,6 +2681,11 @@ ${debugOverlayCss}`;
       this.#controls.fullscreen = new maplibregl.FullscreenControl({ container: this });
       this.#renderer.addControl(this.#controls.fullscreen, 'top-left');
       this.#controls.fullscreen._controlContainer.dataset.testid = 'fullscreen-control';
+      // MapML.js's toggleFullscreen focuses the map; this runs after the
+      // button's own click handler.
+      this.#controls.fullscreen._controlContainer.addEventListener('click', () =>
+        this.#renderer.map?.getCanvas().focus({ preventScroll: true })
+      );
     }
 
     // bottom-right: geolocate stacks above the attribution, which is

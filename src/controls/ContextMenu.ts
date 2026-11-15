@@ -1099,10 +1099,12 @@ export class ContextMenu {
   #toggleFullscreen(): void {
     if (this.#isFullscreen()) {
       void document.exitFullscreen();
-      return;
+    } else {
+      const target = this.#fullscreenTarget();
+      if (target) void target.requestFullscreen();
     }
-    const target = this.#fullscreenTarget();
-    if (target) void target.requestFullscreen();
+    // As MapML.js's toggleFullscreen: focus the map.
+    this.#viewer.renderer.map?.getCanvas().focus({ preventScroll: true });
   }
 }
 

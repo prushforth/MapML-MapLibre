@@ -99,9 +99,10 @@ interface PagedFeature {
  *   - Key `9` pages to the next set of results ("More results"); key `8`
  *     pages back ("Previous results").
  *   - "No features found" when nothing overlaps the reticle.
- *   - The `<output role="status" aria-live="polite" aria-atomic="true">`
- *     is visually hidden (`.mapml-screen-reader-output`) until
- *     {@link enable}d, so sighted users only see the reticle.
+ *   - Like MapML.js, the reticle and the results `<output role="status"
+ *     aria-live="polite" aria-atomic="true">` show only while the map
+ *     itself (the canvas) has focus; otherwise the output is visually
+ *     hidden (`.mapml-screen-reader-output`) and `aria-hidden`.
  *
  * Wired into the viewer via its public {@link import('../elements/mapml-viewer').MapmlViewer.featureIndex}
  * property, which calls {@link enable} / {@link disable}. The inbound-
@@ -135,6 +136,19 @@ export class FeatureIndexOverlay {
   /** Unsubscribe from the host's entry-change notifications (set while active). */
   #unsubscribeHost: (() => void) | null = null;
 
+  /**
+   * What MapML.js's focus/blur handling (`_addOrRemoveFeatureIndex`) last
+   * did to the reticle and to the results list. Like MapML.js, they show
+   * only while the map itself (the canvas) has focus, not a control, feature
+   * or popup inside it; tracked apart because a blur into an open popup
+   * hides only the reticle.
+   */
+  #boxShown = false;
+  #listShown = false;
+  /** Whether the canvas had focus at the last focus change. */
+  #mapFocused = false;
+  #ariaTimer: ReturnType<typeof setTimeout> | undefined;
+
   constructor(map: MapLibreMap, host: FeatureIndexHost, locale: Locale) {
     this.#map = map;
     this.#host = host;
@@ -153,15 +167,20 @@ export class FeatureIndexOverlay {
     this.#output.setAttribute('role', 'status');
     this.#output.setAttribute('aria-live', 'polite');
     this.#output.setAttribute('aria-atomic', 'true');
+    this.#output.setAttribute('aria-hidden', 'true');
     container.appendChild(this.#output);
 
     this.#body = document.createElement('span');
     this.#body.className = 'mapml-feature-index-content';
     this.#output.appendChild(this.#body);
+
+    container.addEventListener('focusin', this.#onFocusIn);
+    container.addEventListener('focusout', this.#onFocusOut);
   }
 
   /**
-   * Show the reticle + results overlay and start tracking the map. Rebuilds
+   * Start tracking the map; the reticle + results overlay show while the
+   * map has focus. Rebuilds
    * the results immediately and whenever the host's inbound set changes
    * (view change or feature add / remove), and listens for the `1`–`9`
    * number keys on the map container (so keys still fire while a feature
@@ -175,7 +194,8 @@ export class FeatureIndexOverlay {
   enable(_options?: FeatureIndexOverlayOptions): void {
     if (this.#active) return;
     this.#active = true;
-    this.#output.classList.remove('mapml-screen-reader-output');
+    this.#mapFocused = this.#hasMapFocus();
+    this.#boxShown = this.#listShown = this.#mapFocused;
     // Recompute when the host refreshes its inbound set — this covers
     // pan / zoom (incl. programmatic `zoomTo` / `fitBounds`) and feature
     // add / remove. The host refreshes asynchronously, so subscribing here
@@ -185,7 +205,7 @@ export class FeatureIndexOverlay {
     container.addEventListener('keydown', this.#onKeyDown);
     container.addEventListener('mapml:contentpopupopen', this.#onPopupOpen);
     container.addEventListener('mapml:contentpopupclose', this.#onPopupClose);
-    this.#syncBoxVisibility();
+    this.#render();
     this.#checkOverlap();
   }
 
@@ -194,19 +214,23 @@ export class FeatureIndexOverlay {
     if (!this.#active) return;
     this.#active = false;
     this.#popupOpen = false;
-    this.#output.classList.add('mapml-screen-reader-output');
+    this.#boxShown = this.#listShown = false;
     this.#unsubscribeHost?.();
     this.#unsubscribeHost = null;
     const container = this.#map.getContainer();
     container.removeEventListener('keydown', this.#onKeyDown);
     container.removeEventListener('mapml:contentpopupopen', this.#onPopupOpen);
     container.removeEventListener('mapml:contentpopupclose', this.#onPopupClose);
-    this.#syncBoxVisibility();
+    this.#render();
   }
 
   /** Tear down: remove listeners + DOM. */
   destroy(): void {
     this.disable();
+    clearTimeout(this.#ariaTimer);
+    const container = this.#map.getContainer();
+    container.removeEventListener('focusin', this.#onFocusIn);
+    container.removeEventListener('focusout', this.#onFocusOut);
     this.#box.remove();
     this.#output.remove();
   }
@@ -214,19 +238,77 @@ export class FeatureIndexOverlay {
   /** A feature-content popup opened: hide the reticle behind it. */
   #onPopupOpen = (): void => {
     this.#popupOpen = true;
-    this.#syncBoxVisibility();
+    this.#render();
   };
 
-  /** The feature-content popup closed: restore the reticle if still active. */
+  /**
+   * The feature-content popup closed. As MapML.js's `popupclose`, hide the
+   * list from screen readers until the map has focus again, so it is re-read
+   * then.
+   */
   #onPopupClose = (): void => {
     this.#popupOpen = false;
-    this.#syncBoxVisibility();
+    clearTimeout(this.#ariaTimer);
+    this.#output.setAttribute('aria-hidden', 'true');
+    this.#render();
   };
 
-  /** Reticle box is visible only while active with no popup open over it. */
-  #syncBoxVisibility(): void {
-    if (this.#active && !this.#popupOpen) this.#box.removeAttribute('hidden');
+  /** Whether the map itself (the canvas, Leaflet's container) has focus. */
+  #hasMapFocus(): boolean {
+    const root = this.#map.getContainer().getRootNode() as
+      | Document
+      | ShadowRoot;
+    return root.activeElement === this.#map.getCanvas();
+  }
+
+  /** focusin follows the focus change, so the state is already current. */
+  #onFocusIn = (): void => {
+    this.#onMapFocusChange(this.#hasMapFocus());
+  };
+
+  /** focusout precedes it; read the state once focus has landed. */
+  #onFocusOut = (): void => {
+    setTimeout(() => this.#onMapFocusChange(this.#hasMapFocus()), 0);
+  };
+
+  /** Ports MapML.js `_addOrRemoveFeatureIndex` for the map's focus / blur. */
+  #onMapFocusChange(focused: boolean): void {
+    if (focused === this.#mapFocused) return;
+    this.#mapFocused = focused;
+    if (!this.#active) return;
+    if (focused) {
+      this.#boxShown = this.#listShown = true;
+      // Re-expose the list a moment after focus so screen readers re-read it.
+      if (this.#output.hasAttribute('aria-hidden')) {
+        clearTimeout(this.#ariaTimer);
+        this.#ariaTimer = setTimeout(
+          () => this.#output.removeAttribute('aria-hidden'),
+          100
+        );
+      }
+      this.#checkOverlap();
+    } else {
+      // Blurring into an open popup keeps the list; otherwise both go.
+      this.#boxShown = false;
+      if (!this.#popupOpen) this.#listShown = false;
+    }
+    this.#render();
+  }
+
+  /**
+   * The reticle shows unless hidden or covered by a popup; the results list
+   * is visually hidden (screen-reader only) while it isn't showing.
+   */
+  #render(): void {
+    const box = this.#active && this.#boxShown && !this.#popupOpen;
+    const list = this.#active && this.#listShown;
+    if (box) this.#box.removeAttribute('hidden');
     else this.#box.setAttribute('hidden', '');
+    this.#output.classList.toggle('mapml-screen-reader-output', !list);
+    if (!list) {
+      clearTimeout(this.#ariaTimer);
+      this.#output.setAttribute('aria-hidden', 'true');
+    }
   }
 
   /**
