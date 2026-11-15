@@ -5,16 +5,14 @@ import { expect, test, type Page } from './hermetic-test';
  * for the feature-index accessibility overlay, plus the overlay wiring it
  * drives via the viewer's public `featureIndex` property.
  *
- * Covers: token gating + placement of the button; that clicking it drives
- * the `featureIndex` property (showing / hiding the reticle overlay); the
- * reflect-if-present attribute rule; the tri-state
- * `M.options.featureIndexOverlayOption` user / UA preference override
- * (forces the state and renders the button disabled); and that the overlay
- * lists the inline `<map-feature>`s overlapping the reticle.
+ * The control itself (token gating, placement, label, aria-pressed, the
+ * featureindex attribute / property, the user preference) is tested in
+ * mapml-test core/featureIndexControl.test.js. What remains here is what
+ * the overlay lists and how its number keys work, which belongs to
+ * mapml-test core/featureIndexOverlayResults.test.js.
  */
 
 const FIXTURE = '/demo/feature-index-control.html';
-const PREF_FIXTURE = '/demo/feature-index-preference.html';
 
 async function gotoFixture(page: Page): Promise<void> {
   await page.goto(FIXTURE, { waitUntil: 'networkidle' });
@@ -36,138 +34,6 @@ function boxHidden(page: Page): Promise<boolean | null> {
 }
 
 test.describe('controlslist="featureindex" control', () => {
-  test('is hidden without the token', async ({ page }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await page.evaluate(() => {
-      document.querySelector('mapml-viewer')!.setAttribute('controlslist', 'view');
-    });
-    await expect(page.locator('mapml-viewer .mapml-feature-index-button')).toBeHidden();
-    // The view control *is* shown, proving the new token list was applied.
-    await expect(page.locator('mapml-viewer .mapml-view-button')).toBeVisible();
-  });
-
-  test('carries the localized label and toggles aria-pressed on click', async ({
-    page
-  }) => {
-    await gotoFixture(page);
-
-    await expect(indexButton(page)).toHaveAttribute('aria-label', 'Feature index');
-    await expect(indexButton(page)).toHaveAttribute('aria-pressed', 'false');
-
-    await indexButton(page).click();
-    await expect(indexButton(page)).toHaveAttribute('aria-pressed', 'true');
-
-    await indexButton(page).click();
-    await expect(indexButton(page)).toHaveAttribute('aria-pressed', 'false');
-  });
-
-  test('installs in the top-right well below the static control', async ({ page }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await page.evaluate(() => {
-      document
-        .querySelector('mapml-viewer')!
-        .setAttribute('controlslist', 'static featureindex');
-    });
-    const topRight = page.locator('mapml-viewer .maplibregl-ctrl-top-right');
-    await topRight.locator('.mapml-feature-index-button button').waitFor();
-
-    const order = await page.evaluate(() => {
-      const viewer = document.querySelector('mapml-viewer') as HTMLElement;
-      const well = viewer.shadowRoot!.querySelector('.maplibregl-ctrl-top-right')!;
-      const stat = well.querySelector('.mapml-static-button');
-      const findex = well.querySelector('.mapml-feature-index-button');
-      const children = Array.from(well.children);
-      return {
-        staticIndex: stat ? children.indexOf(stat) : -1,
-        featureIndex: findex ? children.indexOf(findex) : -1
-      };
-    });
-    expect(order.staticIndex).toBeGreaterThanOrEqual(0);
-    expect(order.featureIndex).toBeGreaterThan(order.staticIndex);
-  });
-
-  test('clicking the button shows / hides the reticle overlay', async ({ page }) => {
-    await gotoFixture(page);
-    // Overlay mounts hidden (no author attribute, no preference).
-    await page.waitForFunction(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement | null;
-      return !!v?.shadowRoot?.querySelector('.mapml-feature-index-box');
-    });
-    expect(await boxHidden(page)).toBe(true);
-
-    await indexButton(page).click();
-    expect(await boxHidden(page)).toBe(false);
-
-    await indexButton(page).click();
-    expect(await boxHidden(page)).toBe(true);
-  });
-
-  test('control toggle does not churn the featureindex attribute; runtime attribute opts into reflection', async ({
-    page
-  }) => {
-    await gotoFixture(page);
-
-    // No attribute at connect → property toggle must NOT add the attribute.
-    await indexButton(page).click();
-    await expect(page.locator('mapml-viewer')).not.toHaveAttribute('featureindex', /.*/);
-    expect(await boxHidden(page)).toBe(false);
-    await indexButton(page).click();
-
-    // Author writes the attribute at runtime → reflection turns on.
-    await page.evaluate(() => {
-      document.querySelector('mapml-viewer')!.setAttribute('featureindex', '');
-    });
-    expect(await boxHidden(page)).toBe(false);
-    await expect(indexButton(page)).toHaveAttribute('aria-pressed', 'true');
-
-    // Now the property mirrors back to the attribute (it was present).
-    await page.evaluate(() => {
-      (document.querySelector('mapml-viewer') as unknown as { featureIndex: boolean })
-        .featureIndex = false;
-    });
-    await expect(page.locator('mapml-viewer')).not.toHaveAttribute('featureindex', /.*/);
-    expect(await boxHidden(page)).toBe(true);
-  });
-
-  test('a user preference forces the overlay on and disables the button', async ({
-    page
-  }) => {
-    await page.goto(PREF_FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await page.locator('mapml-viewer .mapml-feature-index-button button').waitFor();
-    await page.waitForFunction(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement | null;
-      return !!v?.shadowRoot?.querySelector('.mapml-feature-index-box');
-    });
-
-    // The fixture injects the extension's LEGACY BOOLEAN
-    // `{"featureIndexOverlayOption": true}`; it must migrate to `'on'`.
-    const migrated = await page.evaluate(
-      () =>
-        (window as unknown as { M: { options: { featureIndexOverlayOption?: string } } })
-          .M.options.featureIndexOverlayOption
-    );
-    expect(migrated).toBe('on');
-
-    // Forced on: button pressed + disabled. As in MapML.js, the overlay
-    // shows only while the map has focus.
-    expect(await boxHidden(page)).toBe(true);
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').focus();
-    await expect.poll(() => boxHidden(page)).toBe(false);
-    await expect(indexButton(page)).toHaveAttribute('aria-pressed', 'true');
-    await expect(indexButton(page)).toBeDisabled();
-    await expect(indexButton(page)).toHaveAttribute('aria-disabled', 'true');
-
-    // Clicking is a no-op — an a11y preference can't be overridden from UI:
-    // the overlay is still on when the map has focus again.
-    await indexButton(page).click({ force: true });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').focus();
-    await expect.poll(() => boxHidden(page)).toBe(false);
-    await expect(indexButton(page)).toHaveAttribute('aria-pressed', 'true');
-  });
-
   test('lists the inline features overlapping the reticle', async ({ page }) => {
     await gotoFixture(page);
     // Wait for the layer's features to populate the focus index.
