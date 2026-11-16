@@ -25,6 +25,21 @@ export interface FeatureFocusItem {
   sourceId: string;
   /** Feature id inside `sourceId` — matches `feature.id` on the GeoJSON. */
   featureId: number;
+  /**
+   * Set on a sub-part's focus stop: its index among the feature's
+   * focusable sub-parts — a `<map-a>` (or `<map-span tabindex>`) run
+   * inside `<map-coordinates>`, or a `<map-a>`-wrapped
+   * `<map-geometrycollection>` member. MapML.js indexes each as its own
+   * SVG path (features/geometry.js `updateInteraction`). Absent on the
+   * feature's own stop.
+   */
+  partIndex?: number;
+  /**
+   * A sub-part's coordinates, `[longitude, latitude]`, against which a
+   * pointer click is hit-tested ({@link FeatureFocusIndex.linkedPartAt}):
+   * MapML.js attaches the sub-part's link handler to its own path.
+   */
+  partCoordinates?: [number, number][];
   /** Handle back to the authoring `<map-feature>` element. */
   featureEl: HTMLElement;
   /** Feature accessible name (from `<map-featurecaption>`, may be empty). */
@@ -32,8 +47,10 @@ export interface FeatureFocusItem {
   /** True when the feature carries `<map-properties>` and can open a popup. */
   hasPopup: boolean;
   /**
-   * True when the feature is wrapped in a `<map-a href>` link
-   * (`linkHref` present in `properties`). Keyboard Enter/Space
+   * True when the feature (or, for a sub-part's stop, the sub-part)
+   * links (`linkHref` present in `properties`); its proxy is then
+   * exposed as a link, as MapML.js gives the linked `<g>` / path
+   * `role="link"`. Keyboard Enter/Space
    * activation dispatches via
    * {@link import('../core/featureLinks').handleFeatureLink}
    * before falling through to any `<map-properties>` popup.
@@ -319,7 +336,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     const existing = this.#bySource.get(sourceId);
     if (existing !== undefined) {
       for (const old of existing) {
-        const key = FeatureFocusIndex.#keyOf(sourceId, old.featureId);
+        const key = FeatureFocusIndex.#keyOf(sourceId, old.featureId, old.partIndex);
         const entry = this.#entries.get(key);
         if (entry !== undefined) {
           entry.proxy.remove();
@@ -332,7 +349,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     } else {
       this.#bySource.set(sourceId, items.slice());
       for (const item of items) {
-        const key = FeatureFocusIndex.#keyOf(sourceId, item.featureId);
+        const key = FeatureFocusIndex.#keyOf(sourceId, item.featureId, item.partIndex);
         const proxy = this.#createProxy(item);
         this.#entries.set(key, { item, proxy, dist: Infinity, inbound: false });
       }
@@ -377,6 +394,38 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     return this.#entries.get(key)?.item;
   }
 
+  /** Every item registered for `sourceId` (one `<map-layer>`'s features). */
+  getSourceItems(sourceId: string): readonly FeatureFocusItem[] {
+    return this.#bySource.get(sourceId) ?? [];
+  }
+
+  /**
+   * The linked sub-part stop drawn within `tolerance` pixels of `point`
+   * (container-relative), nearest first, or `null`. MapML.js draws a
+   * `<map-a>` run inside `<map-coordinates>` as its own SVG path and
+   * attaches the link handler to it; the canvas has no such path, so
+   * the click is hit-tested against the sub-part's coordinates.
+   */
+  linkedPartAt(point: { x: number; y: number }, tolerance = 8): FeatureFocusItem | null {
+    const map = this.#map;
+    const z = wholeMapmlZoom(this.#toMapmlZoom(map.getZoom()));
+    let hit: FeatureFocusItem | null = null;
+    let best = Infinity;
+    for (const { item } of this.#entries.values()) {
+      if (!item.hasLink || item.partCoordinates === undefined) continue;
+      if (z < item.min || z > item.max) continue;
+      const d = distanceToPolyline(
+        point,
+        item.partCoordinates.map((c) => map.project(c))
+      );
+      if (d <= tolerance && d < best) {
+        best = d;
+        hit = item;
+      }
+    }
+    return hit;
+  }
+
   /**
    * {@link FeatureIndexHost} implementation for the feature-index overlay.
    * Returns the current inbound features (centroid in viewport, within
@@ -388,7 +437,8 @@ export class FeatureFocusIndex implements FeatureIndexHost {
    * (`layer._popup ? openPopup() : group.focus()`).
    */
   getInboundEntries(): readonly FeatureIndexEntry[] {
-    return this.#sorted.map((entry) => {
+    // Sub-parts are focus stops only, not features the overlay lists.
+    return this.#sorted.filter((entry) => entry.item.partIndex === undefined).map((entry) => {
       const item = entry.item;
       return {
         label: item.caption !== '' ? item.caption : this.#locale.dfFeatureCaption,
@@ -460,6 +510,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     // localized default heading (parity with the popup's h3 fallback).
     const label = item.caption !== '' ? item.caption : this.#locale.dfFeatureCaption;
     btn.setAttribute('aria-label', label);
+    if (item.hasLink) btn.setAttribute('role', 'link');
     // Start non-tabbable; the refresh pass promotes the nearest
     // inbound entry to tabindex="0".
     btn.tabIndex = -1;
@@ -471,8 +522,8 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     return btn;
   }
 
-  static #keyOf(sourceId: string, featureId: number): string {
-    return `${sourceId}\0${featureId}`;
+  static #keyOf(sourceId: string, featureId: number, partIndex?: number): string {
+    return `${sourceId}\0${featureId}\0${partIndex ?? ''}`;
   }
 
   #scheduleRefresh = (): void => {
@@ -789,6 +840,26 @@ export class FeatureFocusIndex implements FeatureIndexHost {
         return;
     }
   };
+}
+
+/** Pixel distance from `p` to the polyline (or lone point) `pts`. */
+function distanceToPolyline(
+  p: { x: number; y: number },
+  pts: ReadonlyArray<{ x: number; y: number }>
+): number {
+  if (pts.length === 0) return Infinity;
+  if (pts.length === 1) return Math.hypot(p.x - pts[0]!.x, p.y - pts[0]!.y);
+  let best = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]!;
+    const b = pts[i]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+    best = Math.min(best, Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)));
+  }
+  return best;
 }
 
 /**

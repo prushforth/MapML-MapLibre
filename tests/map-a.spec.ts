@@ -21,6 +21,10 @@ import { expect, test, type Page } from './hermetic-test';
  *      `<map-layer src=…>` at the end of the viewer, `_parent`
  *      replaces every sibling with the new layer, `_self` (default)
  *      replaces just the owning layer in place.
+ *   7. Sub-part links — a `<map-a>` run inside `<map-coordinates>` and a
+ *      `<map-a>`-wrapped `<map-geometrycollection>` member are focus
+ *      stops (role `link`) of their own; Enter follows the sub-part's
+ *      link, zooming to the new layer unless the link is `inplace`.
  *
  * Fixtures:
  *   - [demo/map-a.html](../demo/map-a.html) — linked features
@@ -31,8 +35,6 @@ import { expect, test, type Page } from './hermetic-test';
  *     layer is identifiable).
  *
  * Deferred:
- *   - `<map-a>` around a `<map-geometrycollection>` (mixed shapes).
- *   - Sub-part `<map-a>` inside a `<map-coordinates>` text run.
  *   - Link-preview hover toast (`.mapml-link-preview`).
  *   - Visited-state styling.
  */
@@ -474,5 +476,72 @@ test.describe('<map-a>', () => {
     expect(layersAfter[0]!.label).toBe('OpenStreetMap');
     expect(layersAfter[1]!.src).toBe('/demo/data/map-a-target.mapml');
     expect(layersAfter[1]!.shadowTitle).toBe('Map-a target layer');
+  });
+
+  test('sub-part links are focus stops of their own, exposed as links', async ({ page }) => {
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
+    await waitForMapReady(page);
+    const stops = await page.evaluate(() =>
+      Array.from(
+        document
+          .querySelector('mapml-viewer')
+          ?.shadowRoot?.querySelectorAll('.mapml-feature-focus-proxy') ?? []
+      )
+        .map((p) => `${p.getAttribute('aria-label')}|${p.getAttribute('role')}`)
+        .filter((s) => /^(Sub-part links|Corner link|Inplace point)\|/.test(s))
+        .sort()
+    );
+    // The feature itself keeps its popup (a button); each sub-part links.
+    expect(stops).toEqual(['Corner link|link', 'Inplace point|link', 'Sub-part links|null']);
+  });
+
+  test('Enter on an inplace sub-part adds its layer without moving the map', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
+    await waitForMapReady(page);
+    const center = (): Promise<string> =>
+      page.evaluate(() => {
+        const v = document.querySelector('mapml-viewer') as unknown as {
+          renderer: { map: { getCenter(): { lng: number; lat: number } }; getZoom(): number };
+        };
+        const c = v.renderer.map.getCenter();
+        return `${v.renderer.getZoom().toFixed(2)}|${c.lng.toFixed(4)}|${c.lat.toFixed(4)}`;
+      });
+    const before = await center();
+    await pressEnterOn(page, 'Inplace point');
+    await waitForTraversalTarget(page);
+    await page.evaluate(async () => {
+      const layer = document.querySelector('map-layer[src="/demo/data/map-a-target.mapml"]') as
+        | (HTMLElement & { whenReady(): Promise<void> })
+        | null;
+      await layer?.whenReady();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(await center()).toBe(before);
+  });
+
+  test('Enter on a sub-part link inside <map-coordinates> zooms to the layer it adds', async ({
+    page
+  }) => {
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
+    await waitForMapReady(page);
+    await pressEnterOn(page, 'Corner link');
+    // MapML.js `Util._handleLink`: once the new layer is ready, the map
+    // zooms to it (its extent is centred on -95, 45).
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const v = document.querySelector('mapml-viewer') as unknown as {
+            renderer: { map: { getCenter(): { lng: number } } };
+          };
+          return Math.round(v.renderer.map.getCenter().lng);
+        })
+      )
+      .toBe(-95);
+    const layers = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('map-layer')).map((l) => l.getAttribute('src'))
+    );
+    expect(layers.at(-1)).toBe('/demo/data/map-a-target-extent.mapml');
   });
 });

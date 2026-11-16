@@ -58,3 +58,18 @@ export interface MapLibreMapLike {
    */
   setGlyphs(glyphsUrl: string | null | undefined): void;
 }
+
+/**
+ * Whether `map` shows a flat view, neither rotated, tilted nor a globe:
+ * then its viewport is a PCRS box, as Leaflet's always is, and
+ * `viewer.extent` is MapML.js's pixel bounds.
+ */
+export function isFlatView(
+  map: Pick<maplibregl.Map, 'getPitch' | 'getBearing' | 'getProjection'>
+): boolean {
+  return (
+    map.getPitch() === 0 &&
+    map.getBearing() === 0 &&
+    map.getProjection()?.type !== 'globe'
+  );
+}

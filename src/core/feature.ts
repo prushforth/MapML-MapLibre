@@ -208,10 +208,9 @@ export function shapesFromGeometry(geometry: Element): FeatureShape[] {
  * lift its `href` / `target` / `type` / `inplace` attributes into the
  * emitted GeoJSON feature's properties (MapML.js's `_convertWrappers`
  * behaves similarly — the innermost `<map-a>` on the wrapper stack
- * wins). MapML.js's rendered SVG binds click / keyboard handlers on
- * whichever anchor the mouse actually hit; our per-feature click
- * granularity doesn't distinguish sub-parts today, so innermost-wins
- * is the closest single-link approximation.
+ * wins, as it does for each path MapML.js draws per shape). A
+ * `<map-a>` run inside `<map-coordinates>` is not a wrapper of the
+ * shape: see {@link featureIndexStops}.
  *
  * `<map-geometrycollection>` is also unwrapped so a `<map-a>` around
  * a whole collection lifts a link onto every emitted shape inside it,
@@ -623,4 +622,155 @@ export function pointBoundsToTileBounds(
     zoom
   );
   return { min: [minX, minY], max: [maxX, maxY] };
+}
+
+/**
+ * A keyboard focus stop of a feature besides the feature itself: a
+ * `<map-a>` (or `<map-span tabindex>`) run inside `<map-coordinates>`,
+ * or a `<map-geometrycollection>` member wrapped in a `<map-a>` of its
+ * own. MapML.js draws each as its own SVG path and indexes it when it
+ * has a `tabindex` (features/geometry.js `updateInteraction`).
+ */
+export interface FeatureIndexPart {
+  /** PCRS centre of the part's coordinates' bounds. */
+  center: [number, number];
+  /** The part's coordinates, in PCRS. */
+  points: [number, number][];
+  /** The `<map-a href>` the part links with, if any. */
+  link: Element | null;
+  /** The part's own `aria-label`, if any. */
+  label: string | null;
+}
+
+/** Where a feature sits in the feature index, and its focusable parts. */
+export interface FeatureIndexStops {
+  /**
+   * PCRS centre of the bounds of the feature's member shapes' own
+   * bounds-centres (MapML.js geometry.js `getPCRSCenter`); `null` when
+   * the geometry has no coordinates.
+   */
+  center: [number, number] | null;
+  /** The `<map-a href>` the feature as a whole links with, if any. */
+  link: Element | null;
+  /** Focusable sub-parts, in MapML.js's index insertion order. */
+  parts: FeatureIndexPart[];
+}
+
+/** MapML.js MapFeatureLayer `_geometryToLayer`: the shapes drawn as paths. */
+const INDEX_PATH_SELECTOR =
+  'map-polygon, map-linestring, map-multilinestring, map-point, map-multipoint';
+
+/**
+ * Ported from MapML.js MapFeatureLayer `_getGeometryParents`: the
+ * wrappers of a shape, innermost first, up to (not including)
+ * `<map-geometry>`, skipping `<map-multipolygon>` /
+ * `<map-geometrycollection>`.
+ */
+function geometryParents(el: Element | null): Element[] {
+  const elems: Element[] = [];
+  for (let node = el; node !== null; node = node.parentElement) {
+    const tag = node.tagName.toLowerCase();
+    if (tag === 'map-geometry') break;
+    if (tag !== 'map-multipolygon' && tag !== 'map-geometrycollection') elems.push(node);
+  }
+  return elems;
+}
+
+/** The link of a wrapper list, as MapML.js path.js `_convertWrappers` picks it. */
+function wrapperLink(elems: readonly Element[]): Element | null {
+  for (const el of elems) {
+    if (el.tagName.toLowerCase() === 'map-a' && el.getAttribute('href')) return el;
+  }
+  return null;
+}
+
+/**
+ * The feature index stops of a `<map-geometry>`, ported from MapML.js:
+ * MapFeatureLayer `_geometryToLayer` (one path per shape), path.js
+ * `_convertMarkup` (a shape whose parent is a `<map-a>` below a
+ * collection gets `tabindex=0`) and `_coordinateToArrays` (each element
+ * inside `<map-coordinates>` is a sub-part, given `tabindex=0` when it
+ * links), and geometry.js `getPCRSCenter` / `updateInteraction`.
+ * Coordinates convert to PCRS as `Util.pointToPCRSPoint` does.
+ */
+export function featureIndexStops(
+  geometry: Element,
+  cs: FeatureCS,
+  projection: AnyProjection,
+  zoom = 0
+): FeatureIndexStops {
+  const toPcrs = (x: number, y: number): [number, number] =>
+    cs === 'gcrs' ? gcrsToPcrs(projection, x, y) : toPcrsPoint(x, y, cs, projection, zoom);
+  const pointsOf = (el: Element): [number, number][] =>
+    pairs(parseCoordinatesText(el.textContent ?? '')).map(([x, y]) => toPcrs(x, y));
+  const centerOf = (points: readonly [number, number][]): [number, number] | null => {
+    const box = boxBuilder();
+    for (const [x, y] of points) box.visit(x, y);
+    if (!Number.isFinite(box.minX)) return null;
+    return [(box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2];
+  };
+
+  const parts: FeatureIndexPart[] = [];
+  const memberCenters: [number, number][] = [];
+  const memberLinks: Array<Element | null> = [];
+  for (const geo of geometry.querySelectorAll(INDEX_PATH_SELECTOR)) {
+    const link = wrapperLink(geometryParents(geo.parentElement));
+    const points: [number, number][] = [];
+    for (const coords of geo.querySelectorAll('map-coordinates')) points.push(...pointsOf(coords));
+    const center = centerOf(points);
+    if (center === null) continue;
+    memberCenters.push(center);
+    memberLinks.push(link);
+    // path.js `_convertMarkup`: an authored tabindex wins over the one a
+    // collection member wrapped in its own `<map-a>` gets.
+    const parent = geo.parentElement;
+    const wrappedMember =
+      link !== null &&
+      parent?.tagName.toLowerCase() === 'map-a' &&
+      parent.parentElement?.tagName.toLowerCase() !== 'map-geometry';
+    if (geo.getAttribute('tabindex') ?? (wrappedMember ? '0' : null)) {
+      parts.push({ center, points, link, label: geo.getAttribute('aria-label') });
+    }
+    // A multipoint's sub-parts become points of its own, not sub-paths.
+    if (geo.tagName.toLowerCase() === 'map-multipoint') continue;
+    for (const coords of geo.querySelectorAll('map-coordinates')) {
+      parts.push(...coordinateSubParts(coords, pointsOf, centerOf));
+    }
+  }
+
+  // geometry.js: a collection's wrappers give the group its link, but a
+  // lone shape's own link wins.
+  const collection =
+    geometry.querySelector('map-multipolygon') ?? geometry.querySelector('map-geometrycollection');
+  let link = collection !== null ? wrapperLink(geometryParents(collection.parentElement)) : null;
+  if (memberLinks.length === 1 && memberLinks[0]) link = memberLinks[0];
+  return { center: centerOf(memberCenters), link, parts };
+}
+
+/**
+ * Ported from MapML.js path.js `_coordinateToArrays`: the elements
+ * inside one `<map-coordinates>` (nested ones first, each list built by
+ * `unshift`) that are focus stops. A run's link comes from its wrapper
+ * chain, outermost first (`_convertWrappers(parents)`); its own
+ * attributes, an authored `tabindex` among them, override.
+ */
+function coordinateSubParts(
+  coords: Element,
+  pointsOf: (el: Element) => [number, number][],
+  centerOf: (points: readonly [number, number][]) => [number, number] | null
+): FeatureIndexPart[] {
+  const subParts: FeatureIndexPart[] = [];
+  const visit = (el: Element, parents: Element[]): void => {
+    for (const child of Array.from(el.children)) visit(child, parents.concat([child]));
+    if (parents.length === 0) return;
+    const points = pointsOf(el);
+    const center = centerOf(points);
+    if (center === null) return;
+    const link = wrapperLink(parents);
+    const tabindex = el.getAttribute('tabindex') ?? (link !== null ? '0' : null);
+    if (!tabindex) return;
+    subParts.unshift({ center, points, link, label: el.getAttribute('aria-label') });
+  };
+  visit(coords, []);
+  return subParts;
 }

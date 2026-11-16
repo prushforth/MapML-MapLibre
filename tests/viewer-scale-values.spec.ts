@@ -60,10 +60,10 @@ async function loadAndReadAt(page: Page, zoom: number): Promise<string> {
         map: { jumpTo(opts: { center: [number, number]; zoom: number }): void };
       };
     }).renderer.map;
-    // Pin the fixture's centre too: the page loads at MapML zoom 2
-    // (MapLibre zoom 1), where MapLibre clamps the centre latitude to
-    // keep the world filling the viewport, and the ruler's paper width
-    // depends on the latitude it is measured at.
+    // Pin the fixture's centre too: the ruler's paper width depends on
+    // the latitude it is measured at. (Like Leaflet, the flat OSMTILE
+    // map keeps only its centre in the world, so the centre stays at
+    // 54° even where the world is barely taller than the viewport.)
     map.jumpTo({ center: [-91, 54], zoom: z });
   }, zoom);
   // Small settle so the ScaleControl's `move` handler fires and the
@@ -105,7 +105,7 @@ test.describe('MapmlScaleControl — numeric output at pinned zoom levels', () =
   // assertions untouched — those are the durable invariants the
   // upstream test was protecting.
   const expected: Array<{ zoom: number; label: string }> = [
-    { zoom: 0, label: '2.4 centimeters to 5000 kilometers' },
+    { zoom: 0, label: '2.5 centimeters to 3000 kilometers' },
     { zoom: 2, label: '2.3 centimeters to 1000 kilometers' },
     { zoom: 3, label: '2.3 centimeters to 500 kilometers' }
   ];

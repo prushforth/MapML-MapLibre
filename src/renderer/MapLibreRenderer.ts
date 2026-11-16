@@ -67,6 +67,9 @@ const EMPTY_STYLE = {
   layers: []
 };
 
+/** Leaflet's `SphericalMercator.MAX_LATITUDE`. */
+const MAX_MERCATOR_LATITUDE = 85.0511287798;
+
 export class MapLibreRenderer implements MapRenderer {
   #map: MapLibreMap | undefined;
   /** The viewer's MapML projection; fixes the MapML ↔ MapLibre zoom scale. */
@@ -246,6 +249,9 @@ export class MapLibreRenderer implements MapRenderer {
    */
   #onFeatureLinkActivate: ((item: FeatureFocusItem) => void) | undefined;
 
+  /** The element the map is drawn in (read before the map exists). */
+  #mapContainer: HTMLElement | undefined;
+
   init({
     container,
     projection,
@@ -264,6 +270,7 @@ export class MapLibreRenderer implements MapRenderer {
     if (mapmlLocale) this.#mapmlLocale = mapmlLocale;
     this.#onFeatureLinkActivate = onFeatureLinkActivate;
     this.#projection = projection;
+    this.#mapContainer = container;
     // Resolve the camera regime up front. `projection === 'GLOBE'` is a
     // deprecated alias the viewer already folds into `view`.
     const initialView = view ?? (projection === 'GLOBE' ? 'globe' : 'map');
@@ -289,7 +296,8 @@ export class MapLibreRenderer implements MapRenderer {
       // Whole MapML levels, as Leaflet's default `zoomSnap: 1` (0 where
       // the levels aren't a uniform MapLibre grid; see installZoomSnap).
       zoomSnap: mapLibreZoomSnap(projection),
-      attributionControl: false
+      attributionControl: false,
+      transformConstrain: this.#transformConstrainFor(profile)
     };
     if (bearing !== undefined) opts.bearing = bearing;
     if (pitch !== undefined) opts.pitch = pitch;
@@ -474,10 +482,11 @@ export class MapLibreRenderer implements MapRenderer {
    * The viewport's PCRS bounds — MapML.js's
    * `Util.pixelToPCRSBounds(map.getPixelBounds(), zoom, projection)`:
    * the viewport in TCRS pixels at the current zoom, its top-left
-   * rounded to a whole pixel as Leaflet rounds its pixel origin.
-   * Ignores bearing and pitch, which Leaflet doesn't have.
+   * rounded to a whole pixel as Leaflet rounds its pixel origin
+   * (unless `round` is false, for the exact viewport). Ignores bearing
+   * and pitch, which Leaflet doesn't have.
    */
-  getViewPcrsBounds(): PcrsBounds | null {
+  getViewPcrsBounds({ round = true }: { round?: boolean } = {}): PcrsBounds | null {
     const map = this.#map;
     if (!map) return null;
     const p = this.#projection;
@@ -488,8 +497,9 @@ export class MapLibreRenderer implements MapRenderer {
     const [x, y] = gcrsToPcrs(p, c.lng, c.lat);
     const center = pcrsToTcrs(p, x, y, zoom);
     const { clientWidth: w, clientHeight: h } = map.getContainer();
-    const left = Math.round(center.horizontal - w / 2);
-    const top = Math.round(center.vertical - h / 2);
+    const snap = round ? Math.round : (n: number): number => n;
+    const left = snap(center.horizontal - w / 2);
+    const top = snap(center.vertical - h / 2);
     const [minX, maxY] = tcrsToPcrs(p, left, top, zoom);
     const [maxX, minY] = tcrsToPcrs(p, left + w, top + h, zoom);
     return { min: [minX, minY], max: [maxX, maxY] };
@@ -550,6 +560,7 @@ export class MapLibreRenderer implements MapRenderer {
     // first `load`). Defer to the `load` event in that case; the
     // handler toggles (which don't need a loaded style) ride along.
     const apply = (): void => {
+      map.setTransformConstrain(this.#transformConstrainFor(profile));
       map.setProjection({ type: profile.projection });
       this.#applyViewInteraction(profile);
     };
@@ -583,12 +594,47 @@ export class MapLibreRenderer implements MapRenderer {
     map.setMinZoom(-2);
     map.setMaxZoom(this.toNativeZoom(projectionMaxZoom(projection)));
     map.setMinZoom(this.toNativeZoom(0));
+    map.setTransformConstrain(this.#transformConstrainFor(profile));
     map.setProjection({ type: profile.projection });
     map.jumpTo({ center, zoom: this.toNativeZoom(zoom) });
     this.#applyViewInteraction(profile);
     map.setGlobalStateProperty(MAPML_ZOOM_STATE, wholeMapmlZoom(this.getZoom()));
     return whenProjectionReady(projection);
   }
+
+  /**
+   * How the camera is kept on the map. A flat Web Mercator `map` view
+   * lets the viewport show past the poles, as Leaflet does for MapML.js's
+   * OSMTILE map (e.g. when `<map-layer>.zoomTo()` fits a layer near
+   * one): only its centre stays in the world. MapLibre's own constraint
+   * keeps the whole viewport inside the world instead. Like MapLibre's,
+   * it still zooms in until the world is as tall as the viewport. A
+   * registered CRS's flat map already keeps just its centre in its world
+   * square, and the globe and tilted views keep MapLibre's constraint
+   * (`null`).
+   */
+  #transformConstrainFor(
+    profile: ReturnType<typeof viewProfile>
+  ): maplibregl.TransformConstrainFunction | null {
+    return profile.projection === 'mercator' && !profile.allowTilt
+      ? this.#centerInWorld
+      : null;
+  }
+
+  #centerInWorld: maplibregl.TransformConstrainFunction = (lngLat, zoom) => {
+    const map = this.#map;
+    let z = map ? Math.min(Math.max(zoom, map.getMinZoom()), map.getMaxZoom()) : zoom;
+    // MapLibre's Web Mercator world is 512px wide at zoom 0.
+    const worldHeight = 512 * 2 ** z;
+    const screenHeight = this.#mapContainer?.clientHeight ?? 0;
+    if (worldHeight < screenHeight) {
+      z += Math.log2(screenHeight / worldHeight);
+      return { center: new maplibregl.LngLat(lngLat.lng, 0), zoom: z };
+    }
+    // Leaflet's projection clamps latitude to ±85.0511287798°.
+    const lat = Math.min(Math.max(lngLat.lat, -MAX_MERCATOR_LATITUDE), MAX_MERCATOR_LATITUDE);
+    return { center: new maplibregl.LngLat(lngLat.lng, lat), zoom: z };
+  };
 
   /**
    * Enable / disable interactive rotation + tilt for a view profile.
@@ -1025,14 +1071,24 @@ export class MapLibreRenderer implements MapRenderer {
     // `Util._handleLink` before the layer's own click-popup
     // binding (linked path is painted on top). When there's no
     // link under the cursor, fall through to the properties popup.
+    // A linked sub-part (a `<map-a>` run inside `<map-coordinates>`)
+    // sits on top of its feature, as its own path does in MapML.js.
+    const part = this.#featureFocusIndex?.linkedPartAt(e.point) ?? null;
+    if (part !== null) {
+      this.#onFeatureLinkActivate?.(part);
+      return;
+    }
     const linkHit = this.#pickTopFeature(e, 'linkHref');
     if (linkHit !== null) {
-      const item = this.#featureFocusIndex?.getItem(
-        String(linkHit.source ?? ''),
-        Number(linkHit.id ?? -1)
-      );
-      if (item !== undefined) {
-        this.#onFeatureLinkActivate?.(item);
+      // Follow the link of the shape that was hit (a collection member
+      // may link elsewhere than its feature); the source's items give
+      // the owning `<map-layer>`.
+      const sourceId = String(linkHit.source ?? '');
+      const owner =
+        this.#featureFocusIndex?.getItem(sourceId, Number(linkHit.id ?? -1)) ??
+        this.#featureFocusIndex?.getSourceItems(sourceId)[0];
+      if (owner !== undefined) {
+        this.#onFeatureLinkActivate?.({ ...owner, properties: { ...linkHit.properties } });
       }
       return;
     }

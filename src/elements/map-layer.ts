@@ -1,6 +1,7 @@
 import {
   extentPcrsBounds,
   formatPcrsExtent,
+  pcrsToGcrs,
   projectionMaxZoom,
   projectionPcrsBounds,
   unionPcrsBounds,
@@ -35,7 +36,8 @@ import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import { installDragToReorder } from '../controls/layerControlDrag';
 import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from '../renderer/FeatureFocusIndex';
-import { shapesToVertexPcrsBounds } from '../core/feature';
+import { featureIndexStops, shapesToVertexPcrsBounds } from '../core/feature';
+import { featureLinkFromElement } from '../core/featureLinks';
 // Explicit `import type * as GeoJSON` (rather than relying on the
 // UMD `export as namespace GeoJSON` global) so VS Code's TS server
 // with `verbatimModuleSyntax: true` reliably resolves the namespace
@@ -851,8 +853,19 @@ export class MapLayer extends HTMLElement {
       const firstId = features.length;
       features.push(...emitted);
       const props = emitted[0]!.properties ?? {};
-      const centerLng = props.centerLng;
-      const centerLat = props.centerLat;
+      const projection = viewer.projection;
+      // Where the feature and its focusable sub-parts sit in the
+      // feature index, and what each links with (MapML.js indexes a
+      // feature at its member shapes' centre, and each linked or
+      // tabindexed sub-part on its own).
+      const geometryEl = child.geometryEl;
+      const stops =
+        geometryEl !== null
+          ? featureIndexStops(geometryEl, child.cs, projection, child.zoom)
+          : null;
+      let centerLng = props.centerLng;
+      let centerLat = props.centerLat;
+      if (stops?.center) [centerLng, centerLat] = pcrsToGcrs(projection, ...stops.center);
       // No centroid → no meaningful proxy anchor; skip. Only
       // happens for a `<map-feature>` with an empty
       // `<map-geometry>`, which also wouldn't render.
@@ -875,13 +888,25 @@ export class MapLayer extends HTMLElement {
       const bboxNorth = ext?.topLeft.gcrs.vertical ?? centerLat;
       const bboxEast = ext?.bottomRight.gcrs.horizontal ?? centerLng;
       const bboxSouth = ext?.bottomRight.gcrs.vertical ?? centerLat;
+      const caption = typeof props.caption === 'string' ? props.caption : '';
+      const zoom = typeof props.zoom === 'number' ? props.zoom : 0;
+      const min = typeof props.min === 'number' ? props.min : 0;
+      const max = typeof props.max === 'number' ? props.max : Number.POSITIVE_INFINITY;
+      // The feature's own link is the one wrapping its geometry as a
+      // whole, not whichever its first shape has.
+      const featureProps: Record<string, unknown> = { ...props };
+      for (const key of ['linkHref', 'linkTarget', 'linkType', 'linkInplace']) {
+        delete featureProps[key];
+      }
+      const featureLink = stops !== null ? featureLinkFromElement(stops.link) : null;
+      Object.assign(featureProps, featureLink);
       focusItems.push({
         sourceId: '', // filled in below once the id is known
         featureId: firstId,
         featureEl: child,
-        caption: typeof props.caption === 'string' ? props.caption : '',
+        caption,
         hasPopup: typeof props.propertiesHtml === 'string' && props.propertiesHtml !== '',
-        hasLink: typeof props.linkHref === 'string' && props.linkHref !== '',
+        hasLink: featureLink !== null,
         centerLng,
         centerLat,
         bboxWest,
@@ -891,13 +916,47 @@ export class MapLayer extends HTMLElement {
         pcrsBounds: shapesToVertexPcrsBounds(
           child.shapes,
           child.cs,
-          viewer.projection,
+          projection,
           child.zoom
         ),
-        zoom: typeof props.zoom === 'number' ? props.zoom : 0,
-        min: typeof props.min === 'number' ? props.min : 0,
-        max: typeof props.max === 'number' ? props.max : Number.POSITIVE_INFINITY,
-        properties: { ...props }
+        zoom,
+        min,
+        max,
+        properties: featureProps
+      });
+      stops?.parts.forEach((part, partIndex) => {
+        const lngLats = part.points.map(([x, y]) => pcrsToGcrs(projection, x, y));
+        const [lng, lat] = pcrsToGcrs(projection, ...part.center);
+        const lngs = lngLats.map((p) => p[0]);
+        const lats = lngLats.map((p) => p[1]);
+        const xs = part.points.map((p) => p[0]);
+        const ys = part.points.map((p) => p[1]);
+        const link = featureLinkFromElement(part.link);
+        const label = part.label ?? caption;
+        focusItems.push({
+          sourceId: '',
+          featureId: firstId,
+          partIndex,
+          partCoordinates: lngLats,
+          featureEl: child,
+          caption: label,
+          hasPopup: false,
+          hasLink: link !== null,
+          centerLng: lng,
+          centerLat: lat,
+          bboxWest: Math.min(...lngs),
+          bboxSouth: Math.min(...lats),
+          bboxEast: Math.max(...lngs),
+          bboxNorth: Math.max(...lats),
+          pcrsBounds: {
+            min: [Math.min(...xs), Math.min(...ys)],
+            max: [Math.max(...xs), Math.max(...ys)]
+          },
+          zoom,
+          min,
+          max,
+          properties: { ...(label !== '' ? { caption: label } : {}), ...link }
+        });
       });
     };
     // Walk direct children in DOM order so downstream event handlers

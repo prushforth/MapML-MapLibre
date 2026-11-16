@@ -23,6 +23,7 @@ import {
   type Mapml2GeojsonFeature,
   type Mapml2GeojsonOptions
 } from '../core/mapml2geojson';
+import { featureLinkFromElement } from '../core/featureLinks';
 import { parseMetaContent, parseZoomMeta } from '../core/mapMeta';
 import {
   findAncestorMeta,
@@ -329,17 +330,7 @@ export class MapFeature extends HTMLElement {
       // emitted feature's properties so the renderer's click handler
       // and the FeatureFocusIndex's Enter/Space handler can dispatch
       // via `handleFeatureLink` without re-crawling the DOM.
-      if (linkWrapper !== null) {
-        const href = linkWrapper.getAttribute('href');
-        if (href !== null && href !== '') {
-          perShape.linkHref = href;
-          const target = linkWrapper.getAttribute('target');
-          if (target !== null && target !== '') perShape.linkTarget = target;
-          const type = linkWrapper.getAttribute('type');
-          if (type !== null && type !== '') perShape.linkType = type;
-          if (linkWrapper.hasAttribute('inplace')) perShape.linkInplace = true;
-        }
-      }
+      Object.assign(perShape, featureLinkFromElement(linkWrapper));
       // Emit exactly one Feature via `shapesToGeoJson` on a single-
       // element shape list so the projection + CS conversion stays
       // in one place.

@@ -42,166 +42,159 @@ export function readFeatureLink(
 }
 
 /**
+ * The {@link FeatureLinkProperties} of a `<map-a>` element (MapML.js
+ * path.js `_convertWrappers`), or `null` when it has no `href`.
+ */
+export function featureLinkFromElement(a: Element | null): FeatureLinkProperties | null {
+  const href = a?.getAttribute('href');
+  if (!a || !href) return null;
+  const out: FeatureLinkProperties = { linkHref: href };
+  const target = a.getAttribute('target');
+  if (target) out.linkTarget = target;
+  const type = a.getAttribute('type');
+  if (type) out.linkType = type;
+  if (a.hasAttribute('inplace')) out.linkInplace = true;
+  return out;
+}
+
+/**
  * Port of MapML.js's `Util._handleLink` (see
- * `../MapML.js/src/mapml/utils/Util.js`). Dispatches a `<map-a>`
- * feature-link activation to one of five behaviours based on the
- * link's `href` + `target` + `type`:
+ * `../MapML.js/src/mapml/utils/Util.js`). Follows a `<map-a>` feature
+ * link according to its `href` + `target` + `type` + `inplace`:
  *
- *   1. **URL-fragment-only pan / zoom** — `href` starts with `#` and
- *      encodes `#zoom,lon,lat` (or `#zoom,lon,lat,anything`). The
- *      viewer pans + zooms; no layer is added.
- *   2. **`_top`** — `window.location.href = url`. Navigates the
- *      whole browsing context.
- *   3. **`_blank` + `type="text/html"`** — `window.open(url)`. New
- *      tab, HTML content.
- *   4. **`_blank` (non-html) or default (`_self`) or unrecognised** —
- *      append a new `<map-layer src=… checked>` to the viewer.
- *      For default (`_self`), the owning `<map-layer>` is replaced
- *      in-place (`insertAdjacentElement('beforebegin', …)` + remove).
- *   5. **`_parent`** — remove every sibling `<map-layer>` (other
- *      than the owning layer itself) and then replace the owning
- *      layer with the new one.
+ *   - `type="text/html"`: any target but `_blank` behaves as `_top`
+ *     (`window.location.href = url`); `_blank` opens a new window.
+ *   - Otherwise an `href` containing `#` carries a `#zoom,lon,lat`
+ *     location to go to; when nothing precedes the `#` the link only
+ *     pans + zooms (unless `inplace`), and an `href` starting with `/`,
+ *     `.` or `#` targets `_self`.
+ *   - A new `<map-layer src=… checked>` is appended (`_blank`), replaces
+ *     every layer (`_parent`) or replaces the owning layer (`_self` and
+ *     anything else, keeping its opacity).
  *
- * MapML.js additionally sets a `link.visited` flag and paints the
- * source path purple after activation; that visual state is not
- * ported here yet (see `<map-a>` element docblock for deferred
- * items).
+ * Unless the link is `inplace`, once the new layer is ready (and, for
+ * `_parent`, the map's projection has changed or 5 s have passed) the
+ * map zooms to the hash location, or else to the new layer; then focus
+ * returns to the map.
  *
- * `owningLayer` is the `<map-layer>` that contains the feature that
- * carries the link. Used both to locate the layer whose spot the new
- * layer should take (`_self`), and to exempt it from the `_parent`
- * clean-up sweep so the traversal doesn't tear down the layer it
- * launched from mid-flight.
- *
- * The `href` is resolved relative to the viewer's document (`new URL(href, location.href)`)
- * before being handed to `window.open` / `window.location` /
- * `<map-layer src>` — matches MapML.js, where the browser's own
- * anchor-URL resolution kicks in via the `text/html` fast paths
- * and where `<map-layer src>` triggers a `fetch()` that itself
- * resolves the URL against the document base.
+ * `owningLayer` is the `<map-layer>` holding the linked feature (MapML.js
+ * passes its Leaflet layer).
  */
 export function handleFeatureLink(
   viewer: MapmlViewer,
   owningLayer: MapLayer | null,
   link: FeatureLinkProperties
 ): void {
-  const href = link.linkHref;
-  const type = link.linkType ?? '';
-  // Fragment-only URLs (`#z,lon,lat`) always pan + zoom regardless
-  // of `target` — MapML.js's `_handleLink` sets `justPan` in this
-  // branch and short-circuits the layer-append cascade.
-  const hashOnly = href.startsWith('#');
-  if (hashOnly) {
-    const view = parseHashView(href);
-    if (view !== null) {
-      viewer.zoomTo(view.lat, view.lng, view.zoom);
-      viewer.renderer.map?.getCanvas().focus();
-    }
-    return;
-  }
-
-  // Normalise target with MapML.js's rule: for `text/html` links
-  // (i.e. classic HTML pages), any target other than `_blank` is
-  // treated as `_top` (whole-window navigation) because a
-  // `<map-layer src=".html">` wouldn't render as MapML anyway.
-  let target = link.linkTarget ?? '_self';
-  if (type === 'text/html' && target !== '_blank') target = '_top';
-
+  const url = link.linkHref;
   // A `<map-a href>` is author-untrusted (a pasted/loaded
   // `<map-feature>` is inserted verbatim). Every branch below
-  // navigates with `href` — `window.location.href`, `window.open`,
-  // or a `<map-layer src>` — so a `javascript:` href would execute
-  // on click. Reject anything that doesn't resolve to http(s).
-  // (Fragment-only links were already handled and returned above.)
+  // navigates with `url` — `window.location.href`, `window.open`, or a
+  // `<map-layer src>` — so a `javascript:` href would execute on
+  // click. Reject anything that doesn't resolve to http(s) (relative
+  // and `#hash` links resolve to the document's own scheme).
   let resolvedProtocol: string | null;
   try {
-    resolvedProtocol = new URL(href, document.baseURI).protocol;
+    resolvedProtocol = new URL(url, document.baseURI).protocol;
   } catch {
     resolvedProtocol = null;
   }
   if (resolvedProtocol !== 'http:' && resolvedProtocol !== 'https:') {
-    console.warn(
-      `MapML: ignoring map-a link with unsupported/unsafe URL: ${href}`
-    );
+    console.warn(`MapML: ignoring map-a link with unsupported/unsafe URL: ${url}`);
     return;
   }
-
-  if (target === '_top') {
-    window.location.href = href;
-    return;
+  const type = link.linkType;
+  const inPlace = link.linkInplace === true;
+  let target = link.linkTarget;
+  let zoomTo: { z: number; lng: number; lat: number } | null = null;
+  let justPan = false;
+  let opacity: number | undefined;
+  if (type === 'text/html' && target !== '_blank') {
+    // all other target values other than _blank behave as _top
+    target = '_top';
+  } else if (type !== 'text/html' && url.includes('#')) {
+    const hash = url.split('#');
+    const loc = (hash[1] ?? '').split(',');
+    zoomTo = { z: +(loc[0] || 0), lng: +(loc[1] || 0), lat: +(loc[2] || 0) };
+    // nothing before the '#': the link is just for panning
+    justPan = !hash[0];
+    if (['/', '.', '#'].includes(url[0]!)) target = '_self';
   }
-  if (target === '_blank' && type === 'text/html') {
-    window.open(href);
-    return;
-  }
-
-  // Layer-append variants: `_blank` (non-html), `_parent`, and
-  // `_self` all build a new `<map-layer src=… checked>` and
-  // insert it — differing only in where the new layer lands and
-  // whether other layers are removed first.
-  const doc = viewer.ownerDocument ?? document;
-  const layer = doc.createElement('map-layer');
-  layer.setAttribute('src', href);
-  layer.setAttribute('checked', '');
-
-  if (target === '_blank') {
-    // Non-html `_blank` → new `<map-layer>` at the end of the
-    // viewer's layer list. Existing layers stay put.
-    viewer.appendChild(layer);
-    return;
-  }
-
-  if (target === '_parent') {
-    // Remove every sibling `<map-layer>` except the owning layer,
-    // then replace the owning layer with the new one. `_parent`
-    // is the "swap the whole map" traversal.
-    for (const other of Array.from(
-      viewer.querySelectorAll(':scope > map-layer')
-    )) {
-      if (other !== owningLayer) other.remove();
+  const focusMap = (): void => {
+    viewer.renderer.map?.getCanvas().focus();
+  };
+  if (!justPan) {
+    const doc = viewer.ownerDocument ?? document;
+    const layer = doc.createElement('map-layer') as MapLayer;
+    layer.setAttribute('src', url);
+    layer.setAttribute('checked', '');
+    const postTraversalSetup = (): void => {
+      // Set the viewer's lat / lon / zoom now, so a projection change the
+      // traversal causes starts from the linked location.
+      if (!inPlace && zoomTo) {
+        viewer.lat = zoomTo.lat;
+        viewer.lon = zoomTo.lng;
+        viewer.zoom = zoomTo.z;
+      }
+      // Only `_parent` can change the projection (it replaces every layer).
+      const promises: Promise<unknown>[] = [layer.whenReady()];
+      if (target === '_parent') {
+        promises.push(
+          new Promise<void>((resolve) => {
+            const timeout = setTimeout(resolve, 5000);
+            viewer.addEventListener(
+              'map-projectionchange',
+              () => {
+                clearTimeout(timeout);
+                resolve();
+              },
+              { once: true }
+            );
+          })
+        );
+      }
+      Promise.all(promises)
+        .then(() => {
+          if (!inPlace && zoomTo) viewer.zoomTo(zoomTo.lat, zoomTo.lng, zoomTo.z);
+          else if (!inPlace) layer.zoomTo();
+          if (opacity) layer.opacity = opacity;
+          focusMap();
+        })
+        .catch(() => {
+          // the layer failed to load; it reports that itself
+        });
+    };
+    switch (target) {
+      case '_blank':
+        if (type === 'text/html') {
+          window.open(url);
+        } else {
+          postTraversalSetup();
+          viewer.appendChild(layer);
+        }
+        break;
+      case '_parent':
+        postTraversalSetup();
+        for (const other of Array.from(viewer.querySelectorAll(':scope > map-layer'))) {
+          if (other !== owningLayer) other.remove();
+        }
+        viewer.appendChild(layer);
+        owningLayer?.remove();
+        break;
+      case '_top':
+        window.location.href = url;
+        break;
+      default:
+        postTraversalSetup();
+        if (owningLayer && owningLayer.isConnected) {
+          opacity = owningLayer.opacity;
+          owningLayer.insertAdjacentElement('beforebegin', layer);
+          owningLayer.remove();
+        } else {
+          viewer.appendChild(layer);
+        }
     }
-    if (owningLayer && owningLayer.isConnected) {
-      owningLayer.insertAdjacentElement('beforebegin', layer);
-      owningLayer.remove();
-    } else {
-      viewer.appendChild(layer);
-    }
-    return;
+  } else if (zoomTo && !inPlace) {
+    viewer.zoomTo(zoomTo.lat, zoomTo.lng, zoomTo.z);
+    focusMap();
   }
-
-  // Default (`_self`, empty, unrecognised): replace the owning
-  // layer in-place. Matches MapML.js's `default:` branch, which
-  // inserts the new layer immediately before the old one and then
-  // removes the old.
-  if (owningLayer && owningLayer.isConnected) {
-    owningLayer.insertAdjacentElement('beforebegin', layer);
-    owningLayer.remove();
-  } else {
-    viewer.appendChild(layer);
-  }
-}
-
-/**
- * Parse a `#zoom,lng,lat[,anything]` URL fragment (MapML.js's
- * "pan / zoom only" `<map-a>` shape). Returns `null` for
- * unparseable / incomplete fragments so the caller can fall through
- * to a plain no-op instead of jumping to `(0, 0, 0)`.
- */
-function parseHashView(
-  href: string
-): { zoom: number; lng: number; lat: number } | null {
-  // MapML.js's `_handleLink` accepts `#z,lon,lat` and also
-  // treats `''` / missing pieces as `0` — we mirror that here so
-  // pages using the truncated shape (`#zoom,lon`) still pan
-  // meaningfully.
-  const raw = href.startsWith('#') ? href.slice(1) : href;
-  if (raw === '') return null;
-  const parts = raw.split(',');
-  const zoom = Number(parts[0] ?? 0);
-  const lng = Number(parts[1] ?? 0);
-  const lat = Number(parts[2] ?? 0);
-  if (!Number.isFinite(zoom) || !Number.isFinite(lng) || !Number.isFinite(lat)) {
-    return null;
-  }
-  return { zoom, lng, lat };
 }

@@ -156,7 +156,7 @@ test.describe('<area is="map-area">', () => {
   });
 
   test('activating an area focus proxy follows its href', async ({ page, context }) => {
-    const proxy = page.getByRole('button', { name: 'Rectangular area' });
+    const proxy = page.locator('.mapml-feature-focus-proxy[role="link"][aria-label="Rectangular area"]');
     await proxy.focus();
     const [popup] = await Promise.all([
       context.waitForEvent('page'),

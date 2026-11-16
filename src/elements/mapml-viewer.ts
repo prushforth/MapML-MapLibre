@@ -25,6 +25,7 @@ import {
 import { isMapmlView, isViewAvailable, viewProfile, type MapmlView } from '../core/view';
 import { VIEWER_SELECTOR } from '../core/shadow';
 import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
+import { isFlatView } from '../renderer/mapLibreMap';
 import type { RendererInitOptions } from '../renderer/MapRenderer';
 import { LayerControl } from '../controls/LayerControl';
 import { layerControlCss } from '../controls/layerControl.css';
@@ -2927,18 +2928,26 @@ ${debugOverlayCss}`;
    * viewport's corners, which in a conic or polar CRS is not the
    * viewport.
    *
-   * OSMTILE keeps MapLibre's `getBounds()`. MapLibre wraps the world
-   * when zoomed out, reporting e.g. west < -180° for the visible world
-   * copies, where MapML.js's Leaflet map never wraps: with `wrap: false`
-   * longitudes are clamped to [-180, 180] so `viewer.extent` stays in the
-   * primary world, as MapML.js's does; with `wrap: true` they are left
-   * as reported (past the antimeridian, e.g. west 53, east 263), which
-   * {@link #viewOverlapsLayers} compares with the layers' world copies.
+   * A flat, unrotated OSMTILE map's (`viewer.extent`, `wrap: false`)
+   * are the same box without the whole-pixel rounding, so that they
+   * agree with where MapLibre draws, as they did when they came from
+   * `getBounds()`; like MapML.js's, they may lie past the poles or the
+   * antimeridian when the viewport does.
+   *
+   * Otherwise (`wrap: true`, or a globe / tilted / rotated view) OSMTILE
+   * keeps MapLibre's `getBounds()`. MapLibre wraps the world when zoomed
+   * out, reporting e.g. west < -180° for the visible world copies: with
+   * `wrap: false` longitudes are clamped to [-180, 180] so
+   * `viewer.extent` stays in the primary world; with `wrap: true` they
+   * are left as reported (past the antimeridian, e.g. west 53, east
+   * 263), which {@link #viewOverlapsLayers} compares with the layers'
+   * world copies.
    */
   #viewPcrsBounds({ wrap }: { wrap: boolean }): PcrsBounds | null {
     const map = this.#renderer.map;
     if (!map) return null;
     if (!isWebMercatorProjection(this.projection)) return this.#renderer.getViewPcrsBounds();
+    if (!wrap && isFlatView(map)) return this.#renderer.getViewPcrsBounds({ round: false });
     const b = map.getBounds();
     const clampLon = (lon: number): number => (wrap ? lon : Math.max(-180, Math.min(180, lon)));
     const south = Math.max(-90, Math.min(90, b.getSouth()));

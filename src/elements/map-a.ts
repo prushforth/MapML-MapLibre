@@ -29,11 +29,13 @@ import type { MapmlViewer } from './mapml-viewer';
  * {@link FeatureFocusIndex}'s Enter/Space key handler). See that
  * module for the MapML.js `Util._handleLink` port.
  *
+ * Sub-part links — a `<map-a>` run inside `<map-coordinates>`, or a
+ * `<map-a>` around one member of a `<map-geometrycollection>` — are
+ * focus stops and links of their own, as their own SVG paths are in
+ * MapML.js (see {@link import('../core/feature').featureIndexStops}).
+ *
  * Deliberately out of scope for the first slice:
  *
- *   - Sub-part links (a `<map-a>` around a bare pair of coordinates
- *     inside a `<map-coordinates>` — MapML.js splits the geometry
- *     into sub-parts and gives the sub-part its own SVG path).
  *   - Link-preview hover toast (MapML.js's `.mapml-link-preview` div
  *     showing the resolved `href` on hover).
  *   - Visited-state styling (MapML.js sets `.map-a-visited` + a

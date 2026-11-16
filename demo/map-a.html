@@ -167,6 +167,33 @@
             </map-a>
           </map-geometry>
         </map-feature>
+
+        <!--
+          Sub-part links (MapML.js features/path.js + geometry.js): a
+          `<map-a>` run inside `<map-coordinates>` and a `<map-a>`-wrapped
+          `<map-geometrycollection>` member are each a focus stop and a
+          link of their own, while the feature itself keeps its popup.
+          The corner link is followed by zooming to the linked layer; the
+          `inplace` point's link adds its layer without moving the map.
+        -->
+        <map-feature data-testid="sub-parts">
+          <map-featurecaption>Sub-part links</map-featurecaption>
+          <map-properties>
+            <p>The feature's own popup; its sub-parts link elsewhere.</p>
+          </map-properties>
+          <map-geometry cs="gcrs">
+            <map-geometrycollection>
+              <map-polygon>
+                <map-coordinates>-90 40 -88 40 -88 42 -90 42 <map-a href="/demo/data/map-a-target-extent.mapml" target="_blank" aria-label="Corner link">-90 40</map-a></map-coordinates>
+              </map-polygon>
+              <map-a href="/demo/data/map-a-target.mapml" target="_blank" inplace>
+                <map-point aria-label="Inplace point">
+                  <map-coordinates>-87 41</map-coordinates>
+                </map-point>
+              </map-a>
+            </map-geometrycollection>
+          </map-geometry>
+        </map-feature>
       </map-layer>
     </mapml-viewer>
   </body>
