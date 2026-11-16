@@ -665,18 +665,24 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     // Fire the caption-tooltip callback with the focused item at its
     // centroid so the renderer opens its shared `<map-featurecaption>`
     // popup. Renderer-side suppresses the tooltip when the content
-    // popup is open (same suppression as hover). No-op when the
-    // feature has no caption \u2014 the renderer treats empty-string
-    // captions as "nothing to show" and skips the popup update.
+    // popup is open (same suppression as hover). As in MapML.js, a
+    // feature without a caption shows the locale's default, and a
+    // linked sub-part shows none (only the feature's SVG group binds a
+    // Leaflet tooltip there).
     if (idx >= 0) {
       const entry = this.#sorted[idx]!;
+      if (entry.item.partIndex !== undefined) {
+        this.#onFocusCaption(null, null);
+        return;
+      }
       // Build a MapLibre `LngLat` at the feature's centroid so the
       // renderer can hand it straight to `setLngLat`.
       const center = new (this.#map.getCenter().constructor as typeof LngLat)(
         entry.item.centerLng,
         entry.item.centerLat
       );
-      this.#onFocusCaption(entry.item, center);
+      const caption = entry.item.caption !== '' ? entry.item.caption : this.#locale.dfFeatureCaption;
+      this.#onFocusCaption({ ...entry.item, caption }, center);
     }
   };
 

@@ -1747,6 +1747,10 @@ export class MapLibreRenderer implements MapRenderer {
         // Leaflet's default tooltip offset for the top anchor.
         offset: 8
       });
+      // MapLibre rebuilds the popup's element each time it opens. Leaflet
+      // gives its tooltips role="tooltip", and so do we.
+      const popup = this.#featurePopup;
+      popup.on('open', () => popup.getElement()?.setAttribute('role', 'tooltip'));
     }
     return this.#featurePopup;
   }
