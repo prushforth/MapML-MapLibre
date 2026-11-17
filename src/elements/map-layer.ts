@@ -4,10 +4,12 @@ import {
   pcrsToGcrs,
   projectionMaxZoom,
   projectionPcrsBounds,
+  tilematrixToPcrs,
   unionPcrsBounds,
   type MapmlExtent,
   type PcrsBounds
 } from '../core/crs';
+import { resolvedOuterHTML } from '../core/outerHTML';
 import {
   parseExtentMeta,
   parseZoomMeta,
@@ -31,6 +33,7 @@ import { MapFeature } from './map-feature';
 import { MapLink } from './map-link';
 import { MapTitle } from './map-title';
 import type { MapMeta } from './map-meta';
+import type { MapTile, MapTileRunOwner } from './map-tile';
 import type { MapmlViewer } from './mapml-viewer';
 import { nextControlId, settingsGearSvg } from '../controls/layerControlDom';
 import { installDragToReorder } from '../controls/layerControlDrag';
@@ -52,7 +55,10 @@ import { compilePaintOverrides } from '../core/paintExpressions';
 import type { PaintOverrides } from '../core/paintExpressions';
 import { MapmlLayerGroup } from '../core/mapml/MapmlLayerGroup';
 import type { GroupChild } from '../core/LayerGroup';
-import type { FeatureRendererLayer } from '../core/RendererHandles';
+import type {
+  FeatureRendererLayer,
+  MapTileRunRendererLayer
+} from '../core/RendererHandles';
 /** Monotonic id source for `<map-layer>`'s internal `MapmlLayerGroup`. */
 let nextLayerGroupId = 0;
 
@@ -78,6 +84,8 @@ export type LayerExtent = MapmlExtent;
 
 /** Monotonic id source for per-layer GeoJSON feature-collection sources. */
 let nextFeatureLayerId = 0;
+/** Monotonic id source for a `<map-layer>`'s inline `<map-tile>` raster source. */
+let nextLayerTileRunId = 0;
 
 /**
  * `<map-layer>` — author-visible toggleable layer in the map.
@@ -91,7 +99,7 @@ let nextFeatureLayerId = 0;
  * The `<mapml-viewer controls>` LayerControl reads the `label` attribute
  * and the `checked` state, and toggles `checked` when the user clicks.
  */
-export class MapLayer extends HTMLElement {
+export class MapLayer extends HTMLElement implements MapTileRunOwner {
   static readonly observedAttributes = ['checked', 'label', 'hidden', 'opacity', 'disabled', 'src', 'media'] as const;
 
   /**
@@ -226,6 +234,17 @@ export class MapLayer extends HTMLElement {
   #features = new Set<MapFeature>();
   /** Microtask coalescing flag for {@link notifyFeaturesChanged}. */
   #featuresChangeScheduled = false;
+
+  /**
+   * `<map-tile>` children (inline, or grafted from a `src` document)
+   * registered via {@link registerMapTile}, rendered as one raster
+   * source by {@link #rebuildTiles} and counted in {@link extent}.
+   */
+  #mapTiles = new Set<MapTile>();
+  /** Microtask coalescing flag for {@link notifyMapTilesChanged}. */
+  #mapTilesChangeScheduled = false;
+  /** Handle rendering {@link #mapTiles}; `null` while there are none. */
+  #tileRunHandle: MapTileRunRendererLayer | null = null;
 
   /**
    * `<map-style>` (and future `<map-link rel="stylesheet">`)
@@ -618,6 +637,26 @@ export class MapLayer extends HTMLElement {
       if (fpcrs === null) continue;
       pcrs = pcrs === null ? fpcrs : unionPcrsBounds(pcrs, fpcrs);
     }
+    // Fold in each `<map-tile>`'s footprint, and widen the zoom range to
+    // the tiles' zooms. Matches MapML.js's `_calculateBounds`, which
+    // extends the bounds and zoom bounds with its `MapTileLayer`'s
+    // (`_computeLayerBounds`, `_computeZoomBounds`).
+    for (const tile of this.#mapTiles) {
+      const [west, north] = tilematrixToPcrs(projection, tile.col, tile.row, tile.zoom);
+      const [east, south] = tilematrixToPcrs(projection, tile.col + 1, tile.row + 1, tile.zoom);
+      const tpcrs: PcrsBounds = {
+        min: [Math.min(west, east), Math.min(south, north)],
+        max: [Math.max(west, east), Math.max(south, north)]
+      };
+      pcrs = pcrs === null ? tpcrs : unionPcrsBounds(pcrs, tpcrs);
+      zoom =
+        zoom === null
+          ? { minZoom: tile.zoom, maxZoom: tile.zoom }
+          : {
+              minZoom: Math.min(zoom.minZoom, tile.zoom),
+              maxZoom: Math.max(zoom.maxZoom, tile.zoom)
+            };
+    }
     if (pcrs === null) pcrs = projectionPcrsBounds(projection);
     if (zoom === null) zoom = { minZoom: 0, maxZoom: projectionMaxZoom(projection) };
     return formatPcrsExtent(pcrs, projection, zoom);
@@ -710,6 +749,100 @@ export class MapLayer extends HTMLElement {
   unregisterFeature(feature: MapFeature): void {
     if (!this.#features.delete(feature)) return;
     this.notifyFeaturesChanged();
+  }
+
+  /**
+   * {@link MapTileRunOwner} — a `<map-tile>` child (inline, or grafted
+   * from this layer's `src` document) registers on connect. MapML.js
+   * renders these with its `MapTileLayer`.
+   */
+  registerMapTile(tile: MapTile): void {
+    if (this.#mapTiles.has(tile)) return;
+    this.#mapTiles.add(tile);
+    this.notifyMapTilesChanged();
+  }
+
+  /** {@link MapTileRunOwner} — a `<map-tile>` child unregisters on disconnect. */
+  unregisterMapTile(tile: MapTile): void {
+    if (!this.#mapTiles.delete(tile)) return;
+    this.notifyMapTilesChanged();
+  }
+
+  /**
+   * {@link MapTileRunOwner} — coalesced rebuild trigger, so a parse's
+   * worth of `<map-tile>` connects folds into one source upload.
+   */
+  notifyMapTilesChanged(): void {
+    if (this.#mapTilesChangeScheduled) return;
+    this.#mapTilesChangeScheduled = true;
+    queueMicrotask(() => {
+      this.#mapTilesChangeScheduled = false;
+      void this.#rebuildTiles();
+    });
+  }
+
+  /**
+   * Render every registered `<map-tile>` as ONE raster source (the
+   * `mapmltile://` tile-run handle `<map-link rel="features">` also
+   * uses), slotted beneath this layer's feature composite. The source
+   * has no zoom range or bounds: the tile table holds only the
+   * `<map-tile>`s' own cells, so, as with MapML.js's `MapTileLayer`,
+   * they show at their own zoom and nowhere else.
+   *
+   * Not modelled: MapML.js paints a layer's content in DOM order, so
+   * a `<map-tile>` can sit above a `<map-feature>`; here tiles always
+   * paint beneath the layer's features (TODO.md, `<map-tile>` Tier 2).
+   */
+  async #rebuildTiles(): Promise<void> {
+    const viewer = this.viewer;
+    if (!viewer) return;
+    await viewer.whenReady();
+    if (!this.isConnected || this.viewer !== viewer) return;
+
+    const base = this.#legendBaseUrl();
+    const tiles = new Map<string, string>();
+    for (const tile of this.#mapTiles) {
+      if (tile.src === '') continue;
+      let src: string;
+      try {
+        src = new URL(tile.src, base).href;
+      } catch {
+        continue;
+      }
+      // Registration (== DOM) order: a later duplicate cell wins.
+      tiles.set(tile.tileKey, src);
+    }
+
+    if (this.#tileRunHandle !== null) {
+      this.#removeTileRun();
+      viewer.notifyLayersChanged();
+    }
+    if (tiles.size === 0) return;
+
+    this.#tileRunHandle = viewer.renderer.createMapTileRunLayer({
+      id: `map-layer-tiles-${++nextLayerTileRunId}`,
+      tiles,
+      visible: this.checked,
+      projection: viewer.projection
+    });
+    // Beneath the feature composite, if there is one.
+    const featureIndex =
+      this.#featureHandle === null
+        ? -1
+        : [...this.#group.children()].indexOf(this.#featureHandle);
+    if (featureIndex >= 0) {
+      this.#group.insertLayerAt(featureIndex, this.#tileRunHandle);
+    } else {
+      this.#group.addLayer(this.#tileRunHandle);
+    }
+    viewer.notifyLayersChanged();
+  }
+
+  #removeTileRun(): void {
+    if (this.#tileRunHandle === null) return;
+    this.#group.removeLayer(this.#tileRunHandle);
+    this.#tileRunHandle.remove();
+    this.#tileRunHandle = null;
   }
 
   /**
@@ -1171,13 +1304,11 @@ export class MapLayer extends HTMLElement {
   }
 
   /**
-   * Outer HTML for this layer, suitable for the layer-context-menu's
-   * “Copy Layer” action. Just `this.outerHTML` today; the upstream
-   * MapML.js version additionally strips Leaflet-internal data
-   * attributes that we never emit.
+   * Outer HTML for this layer, with its URLs made absolute, for the
+   * layer context menu's “Copy Layer” action (see {@link resolvedOuterHTML}).
    */
   getOuterHTML(): string {
-    return this.outerHTML;
+    return resolvedOuterHTML(this, this.baseURI);
   }
 
   /**
@@ -1289,6 +1420,10 @@ export class MapLayer extends HTMLElement {
       this.#featureHandle = null;
     }
     this.#features.clear();
+    // Likewise the `<map-tile>` raster source: the tiles' unregister
+    // rebuild aborts on `!isConnected`.
+    this.#removeTileRun();
+    this.#mapTiles.clear();
     // Detach this layer's group from `renderer.root` before we lose
     // the viewer reference. Any remaining handles in the group are
     // torn down by their `<map-link>` disconnect (which fires before

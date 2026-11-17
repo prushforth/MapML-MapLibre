@@ -1,4 +1,5 @@
 import type { MapInputDef } from '../core/template';
+import { resolvedOuterHTML } from '../core/outerHTML';
 import {
   extentPcrsBounds,
   formatPcrsExtent,
@@ -477,11 +478,11 @@ export class MapExtent extends HTMLElement {
   }
 
   /**
-   * Outer HTML for this extent, used by the layer-context-menu's
-   * “Copy Sub-layer” action.
+   * Outer HTML for this extent, with its URLs made absolute, for the
+   * layer context menu's “Copy Sub-layer” action (see {@link resolvedOuterHTML}).
    */
   getOuterHTML(): string {
-    return this.outerHTML;
+    return resolvedOuterHTML(this, this.baseURI);
   }
 
   /**

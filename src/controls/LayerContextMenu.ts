@@ -213,6 +213,9 @@ export class LayerContextMenu {
     }
 
     if (!extentEl && !layerEl) return; // not a layer-control fieldset; let other handlers run
+    // A `contextmenu` from the keyboard has no mouse button; MapML.js's
+    // `_show` takes button 0 or -1 to mean one.
+    const byKeyboard = e.button === 0 || e.button === -1;
 
     // Extent fieldset is nested inside the layer fieldset, so when both
     // match the extent menu wins \u2014 same as MapML.js's `_show`.
@@ -221,7 +224,7 @@ export class LayerContextMenu {
       if (!ext) return;
       e.preventDefault();
       this.#subject = ext;
-      this.#openMenu(this.#extentMenu, this.#extentItems, e.clientX, e.clientY);
+      this.#openMenu(this.#extentMenu, this.#extentItems, e.clientX, e.clientY, byKeyboard);
       return;
     }
     if (layerEl) {
@@ -229,7 +232,7 @@ export class LayerContextMenu {
       if (!layer) return;
       e.preventDefault();
       this.#subject = layer;
-      this.#openMenu(this.#layerMenu, this.#layerItems, e.clientX, e.clientY);
+      this.#openMenu(this.#layerMenu, this.#layerItems, e.clientX, e.clientY, byKeyboard);
     }
   }
 
@@ -263,11 +266,17 @@ export class LayerContextMenu {
     return extent instanceof MapExtent ? extent : undefined;
   }
 
+  /**
+   * As in MapML.js (`_show`), only a menu opened from the keyboard
+   * takes focus; a mouse-opened one is entered with the first arrow
+   * key (`#moveFocus` from no active item lands on the first).
+   */
   #openMenu(
     menu: HTMLDivElement,
     items: LayerMenuItem[],
     clientX: number,
-    clientY: number
+    clientY: number,
+    byKeyboard: boolean
   ): void {
     // Remember the element that had focus so `close()` can restore it.
     // Walk into nested shadow roots for correctness (activeElement on a
@@ -298,7 +307,12 @@ export class LayerContextMenu {
     menu.style.left = `${Math.min(Math.max(0, x), maxX)}px`;
     menu.style.top = `${Math.min(Math.max(0, y), maxY)}px`;
 
-    this.#focusItem(0);
+    if (byKeyboard) {
+      this.#focusItem(0);
+    } else {
+      for (const it of items) it.el.tabIndex = -1;
+      this.#activeIndex = -1;
+    }
   }
 
   /**
@@ -337,12 +351,12 @@ export class LayerContextMenu {
       const ext = this.#findMapExtentFor(hit.el);
       if (!ext) return;
       this.#subject = ext;
-      this.#openMenu(this.#extentMenu, this.#extentItems, rect.left, rect.top);
+      this.#openMenu(this.#extentMenu, this.#extentItems, rect.left, rect.top, true);
     } else {
       const layer = this.#findMapLayerFor(hit.el);
       if (!layer) return;
       this.#subject = layer;
-      this.#openMenu(this.#layerMenu, this.#layerItems, rect.left, rect.top);
+      this.#openMenu(this.#layerMenu, this.#layerItems, rect.left, rect.top, true);
     }
   }
 
@@ -372,9 +386,10 @@ export class LayerContextMenu {
       }
       return;
     }
-    // Only act when focus is inside our viewer (the menu lives in the
-    // viewer's shadow root, so its activeElement chain leads back to it).
-    if (!e.composedPath().includes(this.#viewer)) return;
+    // Keys go to the open menu wherever focus is, as MapML.js's
+    // `_onKeyDown` listens on the document while the menu shows: after a
+    // right-click on a layer's name, focus isn't in the viewer at all.
+    // (A mousedown anywhere outside the menu closes it.)
 
     switch (e.key) {
       case 'Escape':

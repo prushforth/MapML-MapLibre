@@ -97,8 +97,9 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   `projection-alternate.spec.ts` (`rel=alternate` Path A on a WGS84 /
   APSTILE map: an OSMTILE doc follows its alternate, whose relative `tref`
   resolves against the alternate doc, with no ping-pong on the back-link).
-  Not done: vector tiles (MVT / pmtiles) outside OSMTILE; inline static
-  `<map-tile>` in a `<map-layer>` (not rendered in any CRS yet).
+  Not done: vector tiles (MVT / pmtiles) outside OSMTILE. (Inline static
+  `<map-tile>` in a `<map-layer>` renders since Tier 1 of the
+  `<map-tile>` entry below.)
   Noticed, not projection-related: a `<map-layer src>` already in the DOM
   when the element is defined fetches its `src` twice (the upgrade's
   `attributeChangedCallback('src')` passes the `isConnected` gate, then
@@ -1104,22 +1105,19 @@ starting" \u2192 "further out".
   returned by GeoServer's MapML output format. The element itself IS
   ported ([src/elements/map-tile.ts](src/elements/map-tile.ts)): it
   snapshots `row`/`col`/`zoom` as immutable post-connect, and walks the
-  shadow boundary to register with its nearest `MapTileRunOwner`. What
-  is missing is an owner for **inline authored tiles**: `MapLink`
-  implements `MapTileRunOwner` (grafted
-  `rel="features"` runs — see
+  shadow boundary to register with its nearest `MapTileRunOwner`.
+  `MapLink` owns grafted `rel="features"` runs (see
   [tests/link-features-tiles.spec.ts](tests/link-features-tiles.spec.ts)),
-  but `MapLayer` does not, so `<map-tile>` written as a direct child of
-  `<map-layer>` upgrades, finds no owner, installs no source and
-  renders nothing — silently, with no error.
-  - **Tier 1 (small)** — `MapLayer` implements the three
-    `MapTileRunOwner` methods and folds all its `<map-tile>` children
-    into ONE raster source beneath its aggregated feature source,
-    mirroring `MapLink.#rebuildTiles` almost verbatim. Unblocks
-    script-generated tile content. Limitation: tiles always paint below
-    features; no DOM-order interleaving. Any CRS: the `<map-tile>`-run
-    protocol (`mapmltile://`) takes MapML's `zoom/col/row` in every
-    projection and re-grids CBMTILE (projections Phases 4–5).
+  and `MapLayer` owns inline authored tiles (Tier 1, below).
+  - **Tier 1** — *done* (mapml-test `cross-port: core/layerContextMenu`).
+    `MapLayer` implements the three `MapTileRunOwner` methods and folds
+    all its `<map-tile>` children (inline, or grafted from its `src`
+    document) into ONE `mapmltile://` raster source beneath its
+    feature composite, and counts them in `extent` (bounds and zoom
+    range), as MapML.js's `_calculateBounds` does, so Zoom To Layer
+    fits them. As in MapML.js, the tiles show at their own zoom only.
+    Limitation: tiles always paint below features; no DOM-order
+    interleaving.
   - **Tier 2 (parity)** — partition a layer's children into contiguous
     runs by DOM order so paint order follows document order, the way
     MapML.js and the OL port do. Requires replacing `MapLayer`'s flat
@@ -1132,14 +1130,14 @@ starting" \u2192 "further out".
     an inline GeoTIFF as `<map-tile>` children of a `<map-layer>` in
     all three implementations side by side. Its `README.md` documents
     both tiers and points back at this entry. MapML.js and the OL port
-    render the GeoTIFF; in the MapLibre frame only the basemap appears,
-    for the reason above.
+    render the GeoTIFF; before Tier 1 the MapLibre frame showed only the
+    basemap (not rechecked since).
   - **Blocks** `templatedMapMLTileLayer` (below) only for the fetch
     plumbing, not the element: a `text/mapml` tile response's body IS a
     `<map-tile>` payload, and the element now exists to materialise it.
   - **Upstream renders it**: mapml-test's `staticTileLayer.html` (two
-    CBMTILE layers of inline `<map-tile>`s) draws its tiles in MapML.js
-    and nothing in MapML-MapLibre (seen in Phase 5 step 3).
+    CBMTILE layers of inline `<map-tile>`s) draws its tiles in MapML.js;
+    MapML-MapLibre drew nothing until Tier 1.
   - Upstream tests:
     [../MapML.js/test/e2e/elements/map-tile/map-tile.test.js](../MapML.js/test/e2e/elements/map-tile/map-tile.test.js)
     + `map-tile-row-col-zoom-immutable.test.js`.
