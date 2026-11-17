@@ -217,18 +217,19 @@ test.describe('locale — context menu', () => {
       await viewer.locator('canvas.maplibregl-canvas').waitFor();
       await rightClick(viewer);
 
-      const label = (id: string): Locator =>
-        viewer.locator(`${MENU} button[data-id="${id}"] > span:first-child`);
+      const item = (id: string): Locator =>
+        viewer.locator(`${MENU} button[data-id="${id}"]`);
 
+      // As MapML.js: the label, then the shortcut in parentheses.
       const e = EXPECTED[lang];
-      await expect(label('back')).toHaveText(e.cmBack);
-      await expect(label('forward')).toHaveText(e.cmForward);
-      await expect(label('reload')).toHaveText(e.cmReload);
-      await expect(label('fullscreen')).toHaveText(e.btnFullScreen);
-      await expect(label('copy')).toHaveText(e.cmCopyCoords);
-      await expect(label('paste')).toHaveText(e.cmPasteLayer);
-      await expect(label('toggle-controls')).toHaveText(e.cmToggleControls);
-      await expect(label('toggle-debug')).toHaveText(e.cmToggleDebug);
+      await expect(item('back')).toHaveText(`${e.cmBack} (Alt+Left Arrow)`);
+      await expect(item('forward')).toHaveText(`${e.cmForward} (Alt+Right Arrow)`);
+      await expect(item('reload')).toHaveText(`${e.cmReload} (Ctrl+R)`);
+      await expect(item('fullscreen')).toHaveText(`${e.btnFullScreen} (F)`);
+      await expect(item('copy')).toHaveText(`${e.cmCopyCoords} (C)`);
+      await expect(item('paste')).toHaveText(`${e.cmPasteLayer} (P)`);
+      await expect(item('toggle-controls')).toHaveText(`${e.cmToggleControls} (T)`);
+      await expect(item('toggle-debug')).toHaveText(`${e.cmToggleDebug} (D)`);
     });
   }
 });
@@ -602,11 +603,11 @@ test.describe('locale — <map-options> runtime override', () => {
     // Context menu picks up the sentinel strings.
     await rightClick(viewer);
     await expect(
-      viewer.locator(`${MENU} button[data-id="back"] > span:first-child`)
-    ).toHaveText('ZZ_Back');
+      viewer.locator(`${MENU} button[data-id="back"]`)
+    ).toHaveText('ZZ_Back (Alt+Left Arrow)');
     await expect(
-      viewer.locator(`${MENU} button[data-id="reload"] > span:first-child`)
-    ).toHaveText('ZZ_Reload');
+      viewer.locator(`${MENU} button[data-id="reload"]`)
+    ).toHaveText('ZZ_Reload (Ctrl+R)');
 
     // Reload button in the top-left corner uses the injected string too.
     await expect(viewer.locator('.mapml-reload-button button')).toHaveAttribute(

@@ -1,84 +1,79 @@
 /**
- * Stylesheet for the {@link ContextMenu} overlay.
- *
- * Lives inside the viewer's shadow root, not in MapLibre's control wells,
- * so it can be positioned freely over the canvas.
- *
- * "Toggle Controls" adds/removes the viewer's `controls` attribute (see
- * `#toggleControls` in ContextMenu.ts and the attribute observer in
- * `MapmlViewer.attributeChangedCallback`), so control visibility is
- * managed by installing/uninstalling the controls themselves rather
- * than by CSS. The attribution control is *sacred* and lives outside
- * that install path — authors can omit `<map-link rel="license">` but
- * they cannot suppress the attribution control's existence.
+ * Stylesheet for the {@link ContextMenu} overlay (and the layer and extent
+ * menus, which share its classes), injected into the viewer's shadow root.
+ * Ported from MapML.js's mapml.css (the .mapml-contextmenu rules, the
+ * .mapml-button reset its items carry, and the font the menu inherits from
+ * .leaflet-container), so the menu looks as it does there. Positioning stays
+ * the port's: the menu is placed over the canvas with left/top.
  */
 export const contextMenuCss = /* css */ `
 .mapml-contextmenu {
-  position: absolute;
-  z-index: 10000;
-  min-width: 200px;
-  padding: 4px 0;
-  margin: 0;
-  background: #fff;
-  border: 1px solid #999;
   border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-  font: 13px/1.4 sans-serif;
-  color: #222;
-  list-style: none;
+  padding: 4px 0;
+  background-color: #fff;
+  cursor: default;
+  position: absolute;
+  width: fit-content;
+  display: inline-block;
+  z-index: 10001;
+  box-shadow: rgb(0 0 0 / 30%) 0px 1px 4px -1px;
+  font-family: "Helvetica Neue", Arial, Helvetica, sans-serif;
+  font-size: 12px;
+  line-height: 1.5;
   user-select: none;
 }
 .mapml-contextmenu[hidden] {
   display: none;
 }
-.mapml-contextmenu-item {
-  display: block;
-  width: 100%;
-  padding: 4px 12px;
-  background: none;
-  border: 0;
-  text-align: left;
+.mapml-contextmenu button.mapml-contextmenu-item {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  overflow: hidden;
+  text-align: inherit;
+  text-transform: none;
+  appearance: none;
   font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-.mapml-contextmenu-item:hover:not(:disabled),
-.mapml-contextmenu-item:focus:not(:disabled) {
-  background: #2a72d4;
-  color: #fff;
-  outline: none;
-}
-.mapml-contextmenu-item:disabled {
-  color: #aaa;
+  color: #222;
+  font-size: 12px;
+  line-height: 20px;
+  text-decoration: none;
+  padding: 0 12px;
+  border-top: 1px solid transparent;
+  border-bottom: 1px solid transparent;
   cursor: default;
+  width: 100%;
+  display: block;
 }
-.mapml-contextmenu-item kbd {
-  margin-left: 12px;
-  padding: 1px 4px;
-  font-family: inherit;
-  font-size: 11px;
-  color: #555;
-  background: #eee;
-  border: 1px solid #ccc;
-  border-radius: 3px;
+.mapml-contextmenu button.mapml-contextmenu-item:hover {
+  background-color: #f4f4f4;
+  border-top: 1px solid #f0f0f0;
+  border-bottom: 1px solid #f0f0f0;
 }
-.mapml-contextmenu-item:hover:not(:disabled) kbd,
-.mapml-contextmenu-item:focus:not(:disabled) kbd {
-  color: #eee;
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.3);
+.mapml-contextmenu button.mapml-contextmenu-item:disabled {
+  color: #bbb;
+  opacity: 0.3;
+}
+.mapml-contextmenu-item > * {
+  pointer-events: none;
 }
 .mapml-contextmenu-separator {
-  height: 1px;
-  margin: 4px 0;
-  background: #ddd;
+  border-bottom: 1px solid #e3e3e3;
+  margin: 5px 0;
 }
-.mapml-contextmenu-submenu-indicator {
-  margin-left: 12px;
-  color: #666;
+.mapml-contextmenu-item[aria-controls] span::after {
+  content: ">";
 }
-.mapml-contextmenu-item:hover:not(:disabled) .mapml-contextmenu-submenu-indicator,
-.mapml-contextmenu-item:focus:not(:disabled) .mapml-contextmenu-submenu-indicator {
-  color: inherit;
+@supports (list-style-type: disclosure-open) {
+  .mapml-contextmenu-item[aria-controls] span {
+    display: inline-block;
+  }
+  .mapml-contextmenu-item[aria-controls] span::after {
+    content: "";
+    display: list-item;
+    list-style-type: disclosure-closed;
+    margin-inline-start: 20px;
+  }
 }
 `;

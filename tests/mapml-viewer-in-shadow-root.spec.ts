@@ -20,8 +20,7 @@ import { expect, test, type Page, type Route } from './hermetic-test';
  *      viewer.
  *
  * Fullscreen is exercised through the same `Element.requestFullscreen`
- * mock used by [tests/fullscreen-control.spec.ts](tests/fullscreen-control.spec.ts)
- * and [tests/context-menu.spec.ts](tests/context-menu.spec.ts) — headless
+ * mock used by [tests/context-menu.spec.ts](tests/context-menu.spec.ts) — headless
  * Chromium refuses real fullscreen without a user-gesture from a
  * recognised surface. The mock keeps the assertion focused on the
  * MapmlViewer / ContextMenu / MapLibre control interaction rather

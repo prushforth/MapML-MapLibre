@@ -10,6 +10,13 @@ import {
 } from './contextMenuCopyPaste';
 
 /**
+ * An item's text as MapML.js writes it: the label, then its shortcut in
+ * parentheses, e.g. `Back (<kbd>Alt+Left Arrow</kbd>)`.
+ */
+export const itemHTML = (label: string, kbd: string): string =>
+  `${label} (<kbd>${kbd}</kbd>)`;
+
+/**
  * Right-click / keyboard-activated context menu for `<mapml-viewer>`.
  *
  * Item ordering matches MapML.js's `src/mapml/handlers/ContextMenu.js`
@@ -345,13 +352,10 @@ export class ContextMenu {
       btn.setAttribute('role', 'menuitem');
       btn.dataset.id = def.id;
       btn.tabIndex = -1;
-      // `<span class="mapml-contextmenu-submenu-indicator">` — separate
-      // element (not concatenated into the label text) so tests can
-      // assert against the label alone with `:has-text` / `toContainText`.
-      const indicator = def.submenuIndicator
-        ? '<span class="mapml-contextmenu-submenu-indicator" aria-hidden="true">\u25B8</span>'
-        : '';
-      btn.innerHTML = `<span>${def.label}</span>${indicator}${def.kbd ? `<kbd>${def.kbd}</kbd>` : ''}`;
+      // MapML.js draws Copy's disclosure arrow on a trailing empty span.
+      btn.innerHTML =
+        (def.kbd ? itemHTML(def.label, def.kbd) : def.label) +
+        (def.submenuIndicator ? '<span></span>' : '');
       if (def.submenuIndicator) {
         btn.setAttribute('aria-haspopup', 'true');
         btn.setAttribute('aria-expanded', 'false');
@@ -406,7 +410,7 @@ export class ContextMenu {
       make({ kind: 'separator' }),
       // Copy opens the Map / Extent / Location submenu (built below).
       // `openSubmenu: true` makes click / mouseenter open it instead
-      // of closing the menu. The `\u25B8` marker mirrors MapML.js.
+      // of closing the menu.
       make({
         kind: 'item',
         id: 'copy',
@@ -478,7 +482,7 @@ export class ContextMenu {
       btn.setAttribute('role', 'menuitem');
       btn.dataset.id = def.id;
       btn.tabIndex = -1;
-      btn.innerHTML = `<span>${def.label}</span>`;
+      btn.innerHTML = def.label;
       btn.addEventListener('click', () => {
         def.run();
         this.close();
@@ -604,7 +608,7 @@ export class ContextMenu {
     if (!item || item.kind !== 'item') return;
     const inFs = this.#isFullscreen();
     const label = inFs ? this.#locale.btnExitFullScreen : this.#locale.btnFullScreen;
-    item.el.innerHTML = `<span>${label}</span><kbd>F</kbd>`;
+    item.el.innerHTML = itemHTML(label, 'F');
   }
 
   #fullscreenTarget(): HTMLElement | undefined {
@@ -1116,7 +1120,7 @@ type ItemDef =
       label: string;
       kbd?: string;
       /**
-       * If true, the item renders a trailing `\u25B8` glyph indicating
+       * If true, the item ends with MapML.js's disclosure arrow, indicating
        * that activating it will open a submenu (`aria-haspopup="true"`
        * is also set for AT compatibility). Used by the `copy` item.
        */

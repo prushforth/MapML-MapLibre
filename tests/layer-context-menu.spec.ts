@@ -479,8 +479,7 @@ test.describe('layer / extent menu \u2014 arrow-key navigation', () => {
  * directly and exercise the Shift+F10 → menu-open → activation
  * pipeline that MapML.js's test is really validating. Tab-walking
  * *into* the layer control is orthogonal and covered end-to-end by
- * [tests/controls-list.spec.ts](controls-list.spec.ts) +
- * [tests/fullscreen-control.spec.ts](fullscreen-control.spec.ts).
+ * [tests/controls-list.spec.ts](controls-list.spec.ts).
  */
 test.describe('layer menu \u2014 Shift+F10 keyboard open + Enter/Space activation', () => {
   async function focusLayerCheckboxByLabel(page: Page, label: string): Promise<void> {

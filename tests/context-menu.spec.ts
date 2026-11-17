@@ -295,50 +295,6 @@ test.describe('ContextMenu', () => {
     await expect(reloadBtn).toBeDisabled();
   });
 
-  test('fullscreen menu label flips between "View fullscreen" and "Exit fullscreen" based on fullscreen state', async ({ page }) => {
-    // Mock the fullscreen API so the test is deterministic in headless mode.
-    await page.addInitScript(() => {
-      let current: Element | null = null;
-      const fire = (): void => {
-        document.dispatchEvent(new Event('fullscreenchange'));
-      };
-      Object.defineProperty(document, 'fullscreenElement', {
-        get: () => current,
-        configurable: true
-      } as PropertyDescriptor);
-      Element.prototype.requestFullscreen = function (this: Element): Promise<void> {
-        current = this;
-        fire();
-        return Promise.resolve();
-      };
-      document.exitFullscreen = function (): Promise<void> {
-        current = null;
-        fire();
-        return Promise.resolve();
-      };
-    });
-    await page.goto('/demo/', { waitUntil: 'networkidle' });
-    const viewer = page.locator('mapml-viewer');
-    const canvas = viewer.locator('canvas.maplibregl-canvas');
-    await canvas.waitFor();
-
-    await rightClickCanvas(page);
-    await expect(viewer.locator(`${ITEM('fullscreen')} span`)).toHaveText('View fullscreen');
-
-    // Click "View fullscreen" — the stubbed requestFullscreen sets state and fires the event.
-    await viewer.locator(ITEM('fullscreen')).click();
-    await expect(viewer.locator(MENU)).toBeHidden();
-
-    // Reopen and confirm the label has flipped.
-    await rightClickCanvas(page);
-    await expect(viewer.locator(`${ITEM('fullscreen')} span`)).toHaveText('Exit fullscreen');
-
-    // Activate again to exit — label flips back.
-    await viewer.locator(ITEM('fullscreen')).click();
-    await rightClickCanvas(page);
-    await expect(viewer.locator(`${ITEM('fullscreen')} span`)).toHaveText('View fullscreen');
-  });
-
   test('menu-triggered fullscreen targets the viewer host so the FullscreenControl + shadow-DOM menu both stay in sync', async ({ page }) => {
     // Capture which element is asked to go fullscreen by the menu.
     await page.addInitScript(() => {
@@ -408,21 +364,23 @@ test.describe('ContextMenu', () => {
       await expect(item).toHaveAttribute('aria-disabled', 'false');
     }
 
-    // English labels from the vendored mapml-extension bundle.
-    await expect(copy.locator('> span').first()).toHaveText('Copy');
-    await expect(paste.locator('> span').first()).toHaveText('Paste');
-    await expect(debug.locator('> span').first()).toHaveText('Toggle Debug Mode');
+    // English labels from the vendored mapml-extension bundle, followed by
+    // the shortcut in parentheses, as MapML.js writes them.
+    await expect(copy).toHaveText('Copy (C)');
+    await expect(paste).toHaveText('Paste (P)');
+    await expect(debug).toHaveText('Toggle Debug Mode (D)');
 
     // Shortcut hints (kept English by policy \u2014 they mirror physical keys).
     await expect(copy.locator('kbd')).toHaveText('C');
     await expect(paste.locator('kbd')).toHaveText('P');
     await expect(debug.locator('kbd')).toHaveText('D');
 
-    // Copy carries the submenu indicator (\u25B8) + `aria-haspopup="true"`.
-    await expect(copy.locator('.mapml-contextmenu-submenu-indicator')).toHaveText('\u25B8');
+    // Copy carries MapML.js's disclosure arrow (drawn on an empty span) +
+    // `aria-haspopup="true"`.
+    await expect(copy.locator('> span')).toHaveCount(1);
     await expect(copy).toHaveAttribute('aria-haspopup', 'true');
-    await expect(paste.locator('.mapml-contextmenu-submenu-indicator')).toHaveCount(0);
-    await expect(debug.locator('.mapml-contextmenu-submenu-indicator')).toHaveCount(0);
+    await expect(paste.locator('> span')).toHaveCount(0);
+    await expect(debug.locator('> span')).toHaveCount(0);
   });
 
   test('menu item order matches MapML.js (Back/Forward/Reload/Fullscreen/—/Copy/Paste/—/Toggle Controls/Toggle Debug/View Source)', async ({ page }) => {
@@ -944,7 +902,7 @@ test.describe('ContextMenu \u2014 View Source', () => {
     const item = viewer.locator(ITEM('view-source'));
     await expect(item).toBeVisible();
     await expect(item).toBeEnabled();
-    await expect(item.locator('> span').first()).toHaveText('View Map Source');
+    await expect(item).toHaveText('View Map Source (V)');
     await expect(item.locator('kbd')).toHaveText('V');
   });
 

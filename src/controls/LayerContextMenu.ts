@@ -2,6 +2,7 @@ import { MapExtent } from '../elements/map-extent';
 import { MapLayer } from '../elements/map-layer';
 import type { MapmlViewer } from '../elements/mapml-viewer';
 import type { Locale } from '../i18n/locale';
+import { itemHTML } from './ContextMenu';
 
 /**
  * Right-click menu for the {@link LayerControl} fieldsets.
@@ -181,7 +182,7 @@ export class LayerContextMenu {
     btn.setAttribute('role', 'menuitem');
     btn.dataset.id = def.id;
     btn.tabIndex = -1;
-    btn.innerHTML = `<span>${def.label}</span><kbd>${def.kbd}</kbd>`;
+    btn.innerHTML = itemHTML(def.label, def.kbd);
     btn.addEventListener('click', () => {
       def.run();
       this.close();
