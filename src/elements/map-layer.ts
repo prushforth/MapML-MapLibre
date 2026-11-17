@@ -132,6 +132,12 @@ export class MapLayer extends HTMLElement {
    * shut. Same rationale as `MapExtent.#settingsExpanded`.
    */
   #settingsExpanded = false;
+  /**
+   * The layer-control checkbox from the latest rebuild, so a scripted
+   * `checked` change can update it in place (MapML.js layer.js
+   * `_layerControlCheckbox`).
+   */
+  #layerControlCheckbox: HTMLInputElement | null = null;
 
   /**
    * Bound listener for the `changestyle` `CustomEvent` dispatched by
@@ -1356,12 +1362,14 @@ export class MapLayer extends HTMLElement {
       if (this.#features.size > 0) {
         this.notifyFeaturesChanged();
       }
-      // Deliberately do NOT notify the layer control. The checkbox in
-      // the control panel already reflects the user's click; rebuilding
-      // would discard the panel's expanded-settings state, focus, and
-      // in-progress opacity drags. Authors who mutate `checked`
-      // programmatically should not expect the control to re-sync
-      // until we add a more granular update path.
+      // Deliberately do NOT rebuild the layer control: that would
+      // discard the panel's expanded-settings state, focus, and
+      // in-progress opacity drags. Update the checkbox in place
+      // instead, so a scripted `checked` change shows in the control
+      // (MapML.js layer.js `_layerControlCheckbox.checked = this.checked`).
+      if (this.#layerControlCheckbox) {
+        this.#layerControlCheckbox.checked = this.checked;
+      }
     } else if (name === 'hidden') {
       // `hidden` controls only whether the layer appears in the
       // layer control — it must NOT gate rendering. Per the MapML
@@ -1508,6 +1516,7 @@ export class MapLayer extends HTMLElement {
       this.dispatchEvent(new CustomEvent('map-change'));
     });
     toggleLabel.appendChild(checkbox);
+    this.#layerControlCheckbox = checkbox;
 
     const nameSpan = document.createElement('span');
     nameSpan.className = 'mapml-layer-item-name';
