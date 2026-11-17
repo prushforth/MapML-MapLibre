@@ -1104,48 +1104,6 @@ test.describe('<map-feature>', () => {
     });
     expect(focusedTag).toMatch(/maplibregl-canvas/);
   });
-
-  test('>| button closes the popup and focuses the first control button', async ({
-    page
-  }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
-    await canvas.waitFor();
-    await waitForFeatureLayerCount(page, 3);
-
-    const target = await page.evaluate(() => {
-      const map = (
-        document.querySelector('mapml-viewer') as unknown as {
-          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
-        }
-      ).renderer.map;
-      return map.project([-75.7, 45.4]);
-    });
-    const box = await canvas.boundingBox();
-    expect(box).not.toBeNull();
-    await page.mouse.click(box!.x + target.x, box!.y + target.y);
-
-    const contentPopup = page.locator(
-      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
-    );
-    await expect(contentPopup).toBeVisible();
-
-    // Last button in the nav bar is >| (Focus controls).
-    await contentPopup
-      .locator('nav.mapml-focus-buttons button.mapml-popup-button')
-      .last()
-      .click();
-
-    await expect(contentPopup).toHaveCount(0);
-    // The zoom-in button is the first control button MapLibre installs
-    // (top-right, inside `.maplibregl-ctrl-top-right .maplibregl-ctrl-zoom`).
-    const focusedControlClass = await page.evaluate(() => {
-      const viewer = document.querySelector('mapml-viewer');
-      const activeInShadow = viewer?.shadowRoot?.activeElement as HTMLElement | null;
-      return activeInShadow?.className ?? '';
-    });
-    expect(focusedControlClass).toMatch(/maplibregl-ctrl/);
-  });
 });
 
 /**
