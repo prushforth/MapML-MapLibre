@@ -9,12 +9,9 @@
  * `_paste` + `Util._pasteLayer` pair, so pages copied out of one
  * implementation can round-trip through the clipboard into the other.
  *
- * OSMTILE-only today: the TCRS / TILEMATRIX branches use the
- * closed-form Web Mercator transforms from {@link src/core/crs.ts},
- * matching MapML.js's `_map.project` / `crs.transformation.untransform`
- * output for `EPSG:3857`. Non-OSMTILE projections fall back to GCRS
- * with a console warning \u2014 proj4 + the per-projection tables are
- * the next lift (see [TODO.md](../../TODO.md)).
+ * The PCRS / TCRS / TILEMATRIX branches use the projection transforms
+ * from {@link src/core/crs.ts}, matching MapML.js's `_map.project` /
+ * `crs.transformation.untransform` output in every MapML projection.
  */
 
 import {
@@ -29,14 +26,18 @@ import type { Locale } from '../i18n/locale';
 /**
  * Serialize the viewer as a fresh MapML document body.
  *
- * MapML.js additionally strips the injected `<div class="mapml-web-map">`
- * that Leaflet builds into the light DOM and the two `<style>` blocks
- * that came with it. Our MapLibre renderer keeps all injected DOM in
- * the shadow root, so `outerHTML` on the light-DOM host is already
- * clean \u2014 no post-processing needed.
+ * As MapML.js, without the scaffolding the implementation put in the
+ * viewer's light DOM: `<map is="web-map">`'s `<div class="mapml-web-map">`
+ * shadow host (MapML.js also strips the `<style>`s that came with its own).
+ * Everything else the renderer adds lives in the shadow root.
  */
 export function copyMapMLDocument(viewer: MapmlViewer): string {
-  return viewer.outerHTML;
+  const doc = new DOMParser().parseFromString(viewer.outerHTML, 'text/html');
+  const copy = doc.body.firstElementChild!;
+  copy
+    .querySelectorAll(':scope > div.mapml-web-map')
+    .forEach((el) => el.remove());
+  return copy.outerHTML;
 }
 
 /**
@@ -150,16 +151,6 @@ export function copyLocationFeature(
       `${lng6} ${lat6}`,
       `${lng6} ${lat6}`
     );
-
-  // OSMTILE-only fast paths for tcrs / pcrs / tilematrix / tile. Non-
-  // OSMTILE projections warn and fall back to GCRS \u2014 proj4 support
-  // will replace this branch.
-  if (projection !== 'OSMTILE' && csLower !== 'gcrs' && csLower !== 'map') {
-    console.warn(
-      `MapML: copy location CS "${cs}" for projection "${projection}" is not implemented yet; falling back to gcrs.`
-    );
-    return gcrs();
-  }
 
   switch (csLower) {
     case 'gcrs':

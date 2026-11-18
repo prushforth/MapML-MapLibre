@@ -567,6 +567,10 @@ ${debugOverlayCss}`;
 
     this._initShadowRoot();
 
+    // As MapML.js (issue #274): the map is an ARIA application, named by
+    // its <map-caption>.
+    this.setAttribute('role', 'application');
+
     // Initialise the token list before we install controls, since the
     // install logic reads `contains('geolocation')` etc. Reflect the
     // attribute's initial value in without triggering a re-entrant call.

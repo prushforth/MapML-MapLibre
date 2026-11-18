@@ -662,11 +662,15 @@ export class ContextMenu {
     // Any prior submenu state is stale when the main menu reopens.
     this.#hideCopySubmenu();
 
-    const host = this.#viewer.getBoundingClientRect();
+    // Clamp to the box the menu is positioned in (MapML.js: the map's
+    // size), not the host's border box: a `<map is="web-map">` has a border
+    // outside its shadow host, and a menu clamped against it overhangs the
+    // right edge, wraps an item onto two lines and overhangs the bottom.
+    const box = (this.#menu.offsetParent as HTMLElement | null) ?? this.#viewer;
     const menuW = this.#menu.offsetWidth;
     const menuH = this.#menu.offsetHeight;
-    const maxX = Math.max(0, host.width - menuW - 2);
-    const maxY = Math.max(0, host.height - menuH - 2);
+    const maxX = Math.max(0, box.clientWidth - menuW - 2);
+    const maxY = Math.max(0, box.clientHeight - menuH - 2);
     this.#menu.style.left = `${Math.min(Math.max(0, x), maxX)}px`;
     this.#menu.style.top = `${Math.min(Math.max(0, y), maxY)}px`;
 
