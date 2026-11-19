@@ -331,7 +331,7 @@ function toPcrsPoint(
 }
 
 /** Convert a source-CS pair to GCRS `[lon, lat]` in `projection`. */
-function toGcrsPoint(
+export function toGcrsPoint(
   x: number,
   y: number,
   cs: FeatureCS,

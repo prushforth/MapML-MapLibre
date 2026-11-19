@@ -394,6 +394,75 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     return this.#entries.get(key)?.item;
   }
 
+  /**
+   * Focus `featureEl`'s own stop (MapML.js `<map-feature>.focus()`).
+   * Returns whether it was focused. As MapML.js focuses the feature's
+   * rendering wherever it is, a stop out of view (but within its zoom
+   * range) is put in place to take focus until the next refresh.
+   */
+  focusFeature(featureEl: HTMLElement, options?: FocusOptions): boolean {
+    let entry: Entry | undefined;
+    for (const e of this.#entries.values()) {
+      if (e.item.featureEl === featureEl && e.item.partIndex === undefined) {
+        entry = e;
+        break;
+      }
+    }
+    if (entry === undefined) return false;
+    const idx = this.#sorted.indexOf(entry);
+    if (idx >= 0) {
+      this.#setCurrent(idx);
+      entry.proxy.focus(options);
+      return true;
+    }
+    const { item, proxy } = entry;
+    const map = this.#map;
+    const z = wholeMapmlZoom(this.#toMapmlZoom(map.getZoom()));
+    if (z < item.min || z > item.max) return false;
+    const p = map.project([item.centerLng, item.centerLat]);
+    proxy.style.left = `${Math.round(p.x)}px`;
+    proxy.style.top = `${Math.round(p.y)}px`;
+    this.#container.appendChild(proxy);
+    proxy.focus({ preventScroll: true, ...options });
+    return true;
+  }
+
+  /**
+   * While one of `featureEl`'s stops has focus, return focus to the map
+   * (MapML.js `<map-feature>.blur()`).
+   */
+  blurFeature(featureEl: HTMLElement): void {
+    const active = (this.#container.getRootNode() as ShadowRoot | Document).activeElement;
+    for (const { item, proxy } of this.#entries.values()) {
+      if (proxy === active && item.featureEl === featureEl) {
+        this.#map.getCanvas().focus();
+        return;
+      }
+    }
+  }
+
+  /** `featureEl`'s own item (not a sub-part's), whether in view or not. */
+  getFeatureItem(featureEl: HTMLElement): FeatureFocusItem | undefined {
+    for (const { item } of this.#entries.values()) {
+      if (item.featureEl === featureEl && item.partIndex === undefined) return item;
+    }
+    return undefined;
+  }
+
+  /**
+   * The `<map-feature>` that emitted the GeoJSON feature `featureId` of
+   * `sourceId`: the one with the greatest first id not above it.
+   */
+  getFeatureEl(sourceId: string, featureId: number): HTMLElement | undefined {
+    let owner: FeatureFocusItem | undefined;
+    for (const item of this.getSourceItems(sourceId)) {
+      if (item.partIndex === undefined && item.featureId <= featureId) {
+        if (owner === undefined || item.featureId > owner.featureId) owner = item;
+      }
+    }
+    return owner?.featureEl;
+  }
+
   /** Every item registered for `sourceId` (one `<map-layer>`'s features). */
   getSourceItems(sourceId: string): readonly FeatureFocusItem[] {
     return this.#bySource.get(sourceId) ?? [];
@@ -514,6 +583,17 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     // Start non-tabbable; the refresh pass promotes the nearest
     // inbound entry to tabindex="0".
     btn.tabIndex = -1;
+    // The feature's own stop stands for its `<map-feature>`, which gets
+    // the stop's focus / blur (MapML.js `_setUpEvents`).
+    if (item.partIndex === undefined) {
+      for (const type of ['focus', 'blur'] as const) {
+        btn.addEventListener(type, (e) => {
+          item.featureEl.dispatchEvent(
+            Object.assign(new FocusEvent(type, { cancelable: true }), { originalEvent: e })
+          );
+        });
+      }
+    }
     // Prevent the proxy from stealing pointer events — the whole
     // point is that it's invisible-but-focusable. Mouse hits still
     // hit the canvas / control container behind us via CSS

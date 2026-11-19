@@ -223,6 +223,12 @@ export class MapLibreRenderer implements MapRenderer {
    */
   #contentPopupSourceId: string | null = null;
 
+  /** The `<map-feature>` whose popup the content popup shows, if any. */
+  #contentPopupFeatureEl: HTMLElement | null = null;
+
+  /** The last DOM click handled by {@link #onFeatureClick}. */
+  #lastFeatureClick: Event | null = null;
+
   /**
    * One-shot guard for the `close` handler: set while switching from
    * one open feature popup straight to another, where MapLibre's
@@ -518,14 +524,7 @@ export class MapLibreRenderer implements MapRenderer {
   ): void {
     const map = this.#map;
     if (!map) return;
-    const width = bounds.max[0] - bounds.min[0];
-    const height = bounds.max[1] - bounds.min[1];
-    const { clientWidth: w, clientHeight: h } = map.getContainer();
-    const res = Math.max(width / w, height / h);
-    let zoom =
-      res > 0 && Number.isFinite(res)
-        ? Math.floor(this.toMapmlZoom(Math.log2(mapLibreResolution(this.#projection, 0) / res)) + 1e-6)
-        : this.getZoom();
+    let zoom = this.getFitZoom(bounds);
     if (maxZoom !== undefined) zoom = Math.min(zoom, maxZoom);
     if (minZoom !== undefined) zoom = Math.max(zoom, minZoom);
     const center = pcrsToGcrs(
@@ -534,6 +533,18 @@ export class MapLibreRenderer implements MapRenderer {
       (bounds.min[1] + bounds.max[1]) / 2
     );
     map.jumpTo({ center, zoom: this.toNativeZoom(zoom) });
+  }
+
+  getFitZoom(bounds: PcrsBounds): number {
+    const map = this.#map;
+    if (!map) return 0;
+    const width = bounds.max[0] - bounds.min[0];
+    const height = bounds.max[1] - bounds.min[1];
+    const { clientWidth: w, clientHeight: h } = map.getContainer();
+    const res = Math.max(width / w, height / h);
+    return res > 0 && Number.isFinite(res)
+      ? Math.floor(this.toMapmlZoom(Math.log2(mapLibreResolution(this.#projection, 0) / res)) + 1e-6)
+      : this.getZoom();
   }
 
   /**
@@ -1065,6 +1076,9 @@ export class MapLibreRenderer implements MapRenderer {
   #onFeatureClick = (e: maplibregl.MapLayerMouseEvent): void => {
     const map = this.#map;
     if (!map) return;
+    // MapLibre calls this once per sub-layer hit by the same click.
+    if (e.originalEvent === this.#lastFeatureClick) return;
+    this.#lastFeatureClick = e.originalEvent;
     // Prefer a `<map-a>`-wrapped hit over a plain `<map-properties>`
     // hit when both are stacked under the cursor — matches MapML.js
     // where `attachLinkHandler`'s `mouseup` fires
@@ -1074,12 +1088,10 @@ export class MapLibreRenderer implements MapRenderer {
     // A linked sub-part (a `<map-a>` run inside `<map-coordinates>`)
     // sits on top of its feature, as its own path does in MapML.js.
     const part = this.#featureFocusIndex?.linkedPartAt(e.point) ?? null;
+    const linkHit = part === null ? this.#pickTopFeature(e, 'linkHref') : null;
     if (part !== null) {
       this.#onFeatureLinkActivate?.(part);
-      return;
-    }
-    const linkHit = this.#pickTopFeature(e, 'linkHref');
-    if (linkHit !== null) {
+    } else if (linkHit !== null) {
       // Follow the link of the shape that was hit (a collection member
       // may link elsewhere than its feature); the source's items give
       // the owning `<map-layer>`.
@@ -1090,8 +1102,18 @@ export class MapLibreRenderer implements MapRenderer {
       if (owner !== undefined) {
         this.#onFeatureLinkActivate?.({ ...owner, properties: { ...linkHit.properties } });
       }
-      return;
     }
+    // Then, as MapML.js's `<g>` click listener, the clicked
+    // `<map-feature>` gets a `click`, whose handlers can keep the popup
+    // closed with `originalEvent.stopPropagation()`.
+    const top = part === null ? this.#pickTopFeature(e) : null;
+    const featureEl =
+      part?.featureEl ??
+      (top !== null
+        ? this.#featureFocusIndex?.getFeatureEl(String(top.source ?? ''), Number(top.id ?? -1))
+        : undefined);
+    if (featureEl !== undefined) dispatchFeatureClick(featureEl, e.originalEvent);
+    if (part !== null || linkHit !== null || e.originalEvent.cancelBubble) return;
     const feature = this.#pickTopFeature(e, 'propertiesHtml');
     if (feature === null) return;
     this.#openFeatureContentPopupAt(
@@ -1104,7 +1126,53 @@ export class MapLibreRenderer implements MapRenderer {
     // retracts when that `<map-layer>` is unchecked / removed.
     this.#contentPopupSourceId =
       typeof feature.source === 'string' ? feature.source : null;
+    this.#contentPopupFeatureEl =
+      this.#featureFocusIndex?.getFeatureEl(
+        String(feature.source ?? ''),
+        Number(feature.id ?? -1)
+      ) ?? null;
   };
+
+  /** Focus `featureEl`'s focus stop, if it is rendered. */
+  focusFeature(featureEl: HTMLElement, options?: FocusOptions): void {
+    this.#featureFocusIndex?.focusFeature(featureEl, options);
+  }
+
+  /** While `featureEl`'s focus stop has focus, focus the map instead. */
+  blurFeature(featureEl: HTMLElement): void {
+    this.#featureFocusIndex?.blurFeature(featureEl);
+  }
+
+  /**
+   * Port of MapML.js `<map-feature>.click()`: follow the feature's link,
+   * dispatch a `click` on it whose `originalEvent` is a synthetic
+   * `MouseEvent` at its centre, then close its popup if open, else open
+   * it unless a handler stopped the `originalEvent`'s propagation.
+   */
+  clickFeature(featureEl: HTMLElement): void {
+    const map = this.#map;
+    const item = this.#featureFocusIndex?.getFeatureItem(featureEl);
+    let clientX = 0;
+    let clientY = 0;
+    if (map && item) {
+      const p = map.project([item.centerLng, item.centerLat]);
+      const rect = map.getCanvas().getBoundingClientRect();
+      clientX = rect.left + p.x;
+      clientY = rect.top + p.y;
+    }
+    const event = new MouseEvent('click', { clientX, clientY, button: 0 });
+    if (item?.hasLink) this.#onFeatureLinkActivate?.(item);
+    dispatchFeatureClick(featureEl, event);
+    if (!map || !item?.hasPopup || !featureEl.isConnected) return;
+    const popup = this.#featureContentPopup;
+    if (popup?.isOpen() && this.#contentPopupFeatureEl === featureEl) {
+      popup.remove();
+    } else if (!event.cancelBubble) {
+      this.#openFeatureContentPopupAt([item.centerLng, item.centerLat], [item.properties], 0, null);
+      this.#contentPopupSourceId = item.sourceId;
+      this.#contentPopupFeatureEl = featureEl;
+    }
+  }
 
   /**
    * Open the content-popup at `lngLat`, displaying entry `index`
@@ -1151,6 +1219,7 @@ export class MapLibreRenderer implements MapRenderer {
     // source id; the mouse-click path sets it after this call, query
     // popups leave it null.
     this.#contentPopupSourceId = source?.sourceItem.sourceId ?? null;
+    this.#contentPopupFeatureEl = source?.sourceItem.featureEl ?? null;
     this.#popupIndex = Math.min(Math.max(index, 0), features.length - 1);
     const content = this.#buildFeatureContentDom(
       features[this.#popupIndex]!,
@@ -1779,3 +1848,12 @@ export class MapLibreRenderer implements MapRenderer {
   }
 }
 
+/**
+ * Dispatch on `featureEl` the cancelable `click` MapML.js gives a
+ * `<map-feature>`, with the event behind it as `originalEvent`.
+ */
+function dispatchFeatureClick(featureEl: HTMLElement, originalEvent: Event): void {
+  featureEl.dispatchEvent(
+    Object.assign(new PointerEvent('click', { cancelable: true }), { originalEvent })
+  );
+}

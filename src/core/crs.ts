@@ -90,7 +90,8 @@ export interface EnvelopeCorner {
 export interface MapmlExtent {
   topLeft: EnvelopeCorner;
   bottomRight: EnvelopeCorner;
-  zoom: { minZoom: number; maxZoom: number };
+  /** A `<map-feature>`'s extent also carries its native zoom (`minNativeZoom` / `maxNativeZoom`). */
+  zoom: { minZoom: number; maxZoom: number; minNativeZoom?: number; maxNativeZoom?: number };
   projection: AnyProjection;
 }
 

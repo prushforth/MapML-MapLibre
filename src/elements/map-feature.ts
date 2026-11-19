@@ -400,17 +400,21 @@ export class MapFeature extends HTMLElement {
   /**
    * The multi-CRS extent envelope for this feature (matches MapML.js's
    * `<map-feature>.extent`). Zoom range uses this feature's own
-   * `min`/`max` fallback chain.
+   * `min`/`max` fallback chain, and its native {@link zoom} twice
+   * (MapML.js `_getZoomBounds`).
    */
   get extent(): MapmlExtent | null {
     if (!this.isConnected) return null;
     const pcrs = this.pcrsBounds;
     if (pcrs === null) return null;
     const projection = this.viewer?.projection ?? 'OSMTILE';
-    return formatPcrsExtent(pcrs, projection, {
+    const extent = formatPcrsExtent(pcrs, projection, {
       minZoom: this.min,
       maxZoom: this.max
     });
+    extent.zoom.minNativeZoom = this.zoom;
+    extent.zoom.maxNativeZoom = this.zoom;
+    return extent;
   }
 
   /**
@@ -431,44 +435,43 @@ export class MapFeature extends HTMLElement {
   }
 
   /**
-   * Pan + zoom the viewer to this feature.
-   *
-   * Reads the feature's own extent envelope, fits the map to its
-   * `topLeft.gcrs` / `bottomRight.gcrs` corners, and clamps into the
-   * feature's `[min, max]` zoom window (matches MapML.js's
-   * `<map-feature>.zoomTo` behaviour via `getZoomToZoom`). No-op if
-   * the feature has no geometry or the map isn't ready.
-   *
-   * Point features degenerate to a `jumpTo` at the feature's centroid
-   * + declared native `zoom`, so `fitBounds` doesn't collapse to zoom
-   * 0 for a zero-area extent.
+   * Centre the map on this feature's extent at {@link getZoomToZoom}
+   * (MapML.js `<map-feature>.zoomTo`). No-op if the feature has no
+   * geometry or the map isn't ready.
    */
   zoomTo(): void {
     const renderer = this.viewer?.renderer;
-    const map = renderer?.map;
-    if (!renderer || !map) return;
+    if (!renderer?.map) return;
     const ext = this.extent;
     if (ext === null) return;
-    const bounds = extentPcrsBounds(ext);
-    const shapes = this.shapes;
-    const isPoint = shapes.length === 1 && shapes[0]?.kind === 'Point';
-    if (
-      isPoint ||
-      (bounds.min[0] === bounds.max[0] && bounds.min[1] === bounds.max[1])
-    ) {
-      // Point (or any zero-area geometry) — jumpTo lands us at a
-      // useful zoom rather than fitting the point's tile-sized extent.
-      map.jumpTo({
-        center: pcrsToGcrs(
-          ext.projection,
-          (bounds.min[0] + bounds.max[0]) / 2,
-          (bounds.min[1] + bounds.max[1]) / 2
-        ),
-        zoom: renderer.toNativeZoom(this.zoom)
-      });
-      return;
+    const zoom = this.getZoomToZoom();
+    renderer.fitPcrsBounds(extentPcrsBounds(ext), { minZoom: zoom, maxZoom: zoom });
+  }
+
+  /**
+   * Port of MapML.js `getZoomToZoom()`: the `zoom` attribute, else the
+   * deepest level showing the whole extent kept within `min` / `max`;
+   * either way kept within the layer's zoom range.
+   */
+  getZoomToZoom(): number {
+    const renderer = this.viewer?.renderer;
+    const ext = this.extent;
+    const layerZoom = this.parentLayer?.extent?.zoom;
+    const minZoom = layerZoom?.minZoom || 0;
+    const maxZoom =
+      layerZoom?.maxZoom || projectionMaxZoom(this.viewer?.projection ?? 'OSMTILE');
+    let zoom: number;
+    if (this.hasAttribute('zoom')) {
+      zoom = this.zoom;
+    } else {
+      zoom = Math.min(
+        Math.max(ext && renderer ? renderer.getFitZoom(extentPcrsBounds(ext)) : this.zoom, minZoom),
+        maxZoom
+      );
+      if (this.max < zoom) zoom = this.max;
+      else if (this.min > zoom) zoom = this.min;
     }
-    renderer.fitPcrsBounds(bounds, { minZoom: this.min, maxZoom: this.max });
+    return Math.min(Math.max(zoom, minZoom), maxZoom);
   }
 
   /**
@@ -479,7 +482,27 @@ export class MapFeature extends HTMLElement {
    */
   mapml2geojson(options: Mapml2GeojsonOptions = {}): Mapml2GeojsonFeature {
     const projection = options.projection ?? this.viewer?.projection ?? 'OSMTILE';
-    return featureToGeoJson(this, options, null, projection);
+    return featureToGeoJson(this, options, this.cs, projection, true);
+  }
+
+  /**
+   * MapML.js `<map-feature>.click()`: follows the feature's link,
+   * dispatches a cancelable `click` (with a synthetic `originalEvent`),
+   * then toggles its `<map-properties>` popup (see
+   * {@link MapLibreRenderer.clickFeature}).
+   */
+  override click(): void {
+    this.viewer?.renderer.clickFeature(this);
+  }
+
+  /** Focus this feature's focus stop (MapML.js `<map-feature>.focus()`). */
+  override focus(options?: FocusOptions): void {
+    this.viewer?.renderer.focusFeature(this, options);
+  }
+
+  /** While this feature's focus stop has focus, focus the map instead. */
+  override blur(): void {
+    this.viewer?.renderer.blurFeature(this);
   }
 
   connectedCallback(): void {

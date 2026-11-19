@@ -28,7 +28,8 @@
  *  - `options.transform` (default `true`) reprojects coordinates to
  *    GCRS (WGS84 `[lon, lat]`). For `gcrs` inputs this is a passthrough;
  *    for `pcrs` inputs it's the projection's PCRS\u2192GCRS transform
- *    ({@link pcrsToGcrs}).
+ *    ({@link pcrsToGcrs}); `tcrs` and `tilematrix` inputs are first
+ *    scaled to PCRS at the feature's native `zoom`.
  *  - `options.transform === false` emits coordinates verbatim in the
  *    source CS. Matches MapML.js's "author knows what they're doing"
  *    escape hatch.
@@ -43,7 +44,7 @@
  *    each `<tr>`'s first two cells).
  *  - Otherwise \u2192 `{ prop0: <innerHTML with all HTML tags
  *    stripped> }`. For per-feature `mapml2geojson` (`MapFeature.mapml2geojson`),
- *    whitespace is also collapsed \u2014 upstream quirk faithfully
+ *    whitespace is also removed \u2014 upstream quirk faithfully
  *    reproduced.
  *
  * Deliberately renderer-agnostic (no MapLibre imports); safe to import
@@ -53,7 +54,8 @@
 import { pcrsToGcrs, type AnyProjection } from './crs';
 import {
   parseCoordinatesText,
-  parseGeometryCS,
+  parseFeatureCS,
+  toGcrsPoint,
   type FeatureCS
 } from './feature';
 import { parseExtentMeta } from './mapMeta';
@@ -139,26 +141,32 @@ export function mapml2geojson(
  * `layerCsFallback` supplies the effective `cs` when the feature's own
  * geometry doesn't set one \u2014 usually the owning layer's
  * `<map-meta name="cs">`. Exposed so `MapFeature.mapml2geojson` can
- * short-circuit the layer lookup.
+ * short-circuit the layer lookup. `ofFeature` selects the per-feature
+ * `prop0`, without whitespace (MapML.js `<map-feature>.mapml2geojson`).
  */
 export function featureToGeoJson(
   featureEl: Element,
   options: Mapml2GeojsonOptions = {},
   layerCsFallback: FeatureCS | null = null,
-  projectionOverride?: AnyProjection
+  projectionOverride?: AnyProjection,
+  ofFeature = false
 ): Mapml2GeojsonFeature {
   const transform = options.transform !== false;
   const projection =
     options.projection ?? projectionOverride ?? viewerProjection(featureEl);
 
   const cs = featureCs(featureEl, layerCsFallback);
-  const properties = extractProperties(featureEl, options);
+  const properties = extractProperties(featureEl, options, ofFeature);
+  // `tcrs` / `tilematrix` are at the feature's native zoom
+  // (`MapFeature.zoom`).
+  const nativeZoom = (featureEl as { zoom?: unknown }).zoom;
+  const zoom = typeof nativeZoom === 'number' ? nativeZoom : 0;
+  const project: Project = (x, y) =>
+    transform ? toGcrsPoint(x, y, cs, projection, zoom) : [x, y];
 
   const geometryEl = featureEl.querySelector(':scope > map-geometry');
   const geometry: Mapml2GeojsonGeometry | Record<string, never> =
-    geometryEl !== null
-      ? geometryFromElement(geometryEl, cs, projection, transform)
-      : {};
+    geometryEl !== null ? geometryFromElement(geometryEl, project) : {};
 
   return {
     type: 'Feature',
@@ -171,6 +179,9 @@ export function featureToGeoJson(
 // Geometry
 // ---------------------------------------------------------------------
 
+/** Maps one source-CS `(x, y)` pair to its output coordinates. */
+type Project = (x: number, y: number) => [number, number];
+
 /**
  * Emit GeoJSON geometry from a `<map-geometry>` element.
  *
@@ -182,11 +193,17 @@ export function featureToGeoJson(
  */
 function geometryFromElement(
   geometryEl: Element,
-  cs: FeatureCS,
-  projection: AnyProjection,
-  transform: boolean
+  project: Project
 ): Mapml2GeojsonGeometry | Record<string, never> {
-  const collection = geometryEl.querySelector(':scope > map-geometrycollection');
+  // A `<map-a>` / `<map-span>` may wrap the collection (MapML.js
+  // unwraps the first child before testing for one).
+  let wrapped = geometryEl.firstElementChild;
+  while (wrapped !== null && /^map-(a|span)$/i.test(wrapped.tagName)) {
+    wrapped = wrapped.firstElementChild;
+  }
+  const collection =
+    geometryEl.querySelector(':scope > map-geometrycollection') ??
+    (wrapped?.tagName.toLowerCase() === 'map-geometrycollection' ? wrapped : null);
   if (collection !== null) {
     const geometries: Mapml2GeojsonGeometry[] = [];
     for (const child of Array.from(collection.children)) {
@@ -195,7 +212,7 @@ function geometryFromElement(
       // replace-with-children pass.
       const shapes = unwrapShapeElements(child);
       for (const shape of shapes) {
-        const g = shapeElementToGeometry(shape, cs, projection, transform);
+        const g = shapeElementToGeometry(shape, project);
         if (g !== null) geometries.push(g);
       }
     }
@@ -205,7 +222,7 @@ function geometryFromElement(
   // First non-wrapper shape child.
   const first = firstShapeChild(geometryEl);
   if (first === null) return {};
-  return shapeElementToGeometry(first, cs, projection, transform) ?? {};
+  return shapeElementToGeometry(first, project) ?? {};
 }
 
 /** Recognised primitive geometry-shape element names. */
@@ -249,13 +266,8 @@ function firstShapeChild(parent: Element): Element | null {
 /** Convert one shape element to a GeoJSON geometry. */
 function shapeElementToGeometry(
   el: Element,
-  cs: FeatureCS,
-  projection: AnyProjection,
-  transform: boolean
+  project: Project
 ): Mapml2GeojsonGeometry | null {
-  const project = (x: number, y: number): [number, number] =>
-    projectPoint(x, y, cs, projection, transform);
-
   const tag = el.tagName.toLowerCase();
   switch (tag) {
     case 'map-point': {
@@ -342,29 +354,14 @@ function pairs(flat: readonly number[]): [number, number][] {
   return out;
 }
 
-/**
- * Reproject one `(x, y)` pair from source CS to output CS. When
- * `transform === false`, coordinates are emitted verbatim.
- */
-function projectPoint(
-  x: number,
-  y: number,
-  cs: FeatureCS,
-  projection: AnyProjection,
-  transform: boolean
-): [number, number] {
-  if (!transform) return [x, y];
-  if (cs === 'gcrs') return [x, y];
-  return pcrsToGcrs(projection, x, y);
-}
-
 // ---------------------------------------------------------------------
 // Properties
 // ---------------------------------------------------------------------
 
 function extractProperties(
   featureEl: Element,
-  options: Mapml2GeojsonOptions
+  options: Mapml2GeojsonOptions,
+  ofFeature: boolean
 ): Record<string, unknown> | null {
   const propsEl = featureEl.querySelector(':scope > map-properties');
   if (propsEl === null) return null;
@@ -374,12 +371,9 @@ function extractProperties(
   const table = propsEl.querySelector(':scope > table');
   if (table !== null) return table2properties(table);
   // Fallback: strip HTML tags. MapML.js's per-layer path preserves
-  // whitespace, while the per-feature path (see MapFeature.mapml2geojson)
-  // additionally collapses whitespace; layer-side matches upstream by
-  // default.
-  return {
-    prop0: (propsEl.innerHTML ?? '').replace(/(<([^>]+)>)/gi, '')
-  };
+  // whitespace, while the per-feature path removes it.
+  const text = (propsEl.innerHTML ?? '').replace(/(<([^>]+)>)/gi, '');
+  return { prop0: ofFeature ? text.replace(/\s/g, '') : text };
 }
 
 /**
@@ -414,7 +408,7 @@ export function table2properties(table: Element): Record<string, unknown> {
 /** Effective `cs` for a feature: geometry's `cs` attr \u2192 layer's `<map-meta name="cs">` \u2192 `gcrs`. */
 function featureCs(featureEl: Element, layerCsFallback: FeatureCS | null): FeatureCS {
   const geom = featureEl.querySelector(':scope > map-geometry');
-  const fromGeom = parseGeometryCS(geom?.getAttribute('cs') ?? null);
+  const fromGeom = parseFeatureCS(geom?.getAttribute('cs') ?? null);
   if (fromGeom !== null) return fromGeom;
   if (layerCsFallback !== null) return layerCsFallback;
   return 'gcrs';
@@ -425,7 +419,7 @@ function parentLayerCs(layer: Element): FeatureCS | null {
   if (layer.tagName.toLowerCase() !== 'map-layer') return null;
   const meta = layer.querySelector(':scope > map-meta[name="cs"]');
   if (meta === null) return null;
-  return parseGeometryCS(meta.getAttribute('content'));
+  return parseFeatureCS(meta.getAttribute('content'));
 }
 
 /** Best-effort viewer projection lookup — walks up to the closest `<mapml-viewer>`. */
