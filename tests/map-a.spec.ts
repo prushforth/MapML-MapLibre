@@ -9,30 +9,23 @@ import { expect, test, type Page } from './hermetic-test';
  *   2. `<map-a>`-wrapped shapes emit into the layer's aggregated
  *      GeoJSON with `linkHref` / `linkTarget` / `linkType` baked
  *      into `properties`.
- *   3. Mouse-click on a linked feature dispatches via
- *      `handleFeatureLink` — pan-only fragment (`#z,lon,lat`) pans
- *      the viewer instead of opening the properties popup.
- *   4. Keyboard Enter on a focused link proxy fires the same
- *      dispatch (mirrors MapML.js's `Path.attachLinkHandler`
- *      keypress branch).
- *   5. Halifax (no link, has `<map-properties>`) still opens the
+ *   3. Halifax (no link, has `<map-properties>`) still opens the
  *      properties popup — link precedence is per-feature, not global.
- *   6. Layer-append variants — `_blank` (non-html) appends a new
- *      `<map-layer src=…>` at the end of the viewer, `_parent`
- *      replaces every sibling with the new layer, `_self` (default)
- *      replaces just the owning layer in place.
- *   7. Sub-part links — a `<map-a>` run inside `<map-coordinates>` and a
+ *   4. Sub-part links — a `<map-a>` run inside `<map-coordinates>` and a
  *      `<map-a>`-wrapped `<map-geometrycollection>` member are focus
  *      stops (role `link`) of their own; Enter follows the sub-part's
  *      link, zooming to the new layer unless the link is `inplace`.
+ *
+ * What each link `target` does (HTML and MapML links, pan-only
+ * `#z,lon,lat` links) is tested for every implementation by
+ * mapml-test's core/linkTypes.test.js.
  *
  * Fixtures:
  *   - [demo/map-a.html](../demo/map-a.html) — linked features
  *     covering every `target` branch of `handleFeatureLink`.
  *   - [demo/data/map-a-target.mapml](../demo/data/map-a-target.mapml)
- *     — minimal `text/mapml` target for the `_blank` / `_parent` /
- *     `_self` traversals (grafts a `<map-title>` so the resulting
- *     layer is identifiable).
+ *     — minimal `text/mapml` target for the sub-part traversals
+ *     (grafts a `<map-title>` so the resulting layer is identifiable).
  *
  * Deferred:
  *   - Link-preview hover toast (`.mapml-link-preview`).
@@ -181,138 +174,6 @@ test.describe('<map-a>', () => {
     expect(halifax!.propertiesHtml).toContain('No link on this feature');
   });
 
-  test('keyboard Enter on a pan-only `<map-a>` link pans the viewer', async ({
-    page
-  }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForMapReady(page);
-
-    // Direct-focus the Toronto proxy so we don't have to guess the
-    // arrow-key order.
-    await page.evaluate(() => {
-      const viewer = document.querySelector('mapml-viewer');
-      const proxies = viewer?.shadowRoot?.querySelectorAll<HTMLButtonElement>(
-        '.mapml-feature-focus-proxy'
-      );
-      const target = Array.from(proxies ?? []).find((p) =>
-        (p.getAttribute('aria-label') ?? '').startsWith('Toronto')
-      );
-      target?.focus();
-    });
-
-    const before = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as unknown as {
-        renderer: { map: { getCenter(): { lng: number; lat: number } }; getZoom(): number };
-      };
-      const c = v.renderer.map.getCenter();
-      return { lng: c.lng, lat: c.lat, zoom: v.renderer.getZoom() };
-    });
-    // Sanity: initial view is close to the fixture's `lat=45.4 lon=-75.7 zoom=3`.
-    expect(before.zoom).toBeCloseTo(3, 0);
-
-    await page.keyboard.press('Enter');
-
-    // After Enter, jumpTo(#8,-79.38,43.65) should pan + zoom.
-    await expect
-      .poll(async () => {
-        const c = await page.evaluate(() => {
-          const v = document.querySelector('mapml-viewer') as unknown as {
-            renderer: {
-              map: { getCenter(): { lng: number; lat: number } };
-              getZoom(): number;
-            };
-          };
-          const center = v.renderer.map.getCenter();
-          return { lng: center.lng, lat: center.lat, zoom: v.renderer.getZoom() };
-        });
-        return `${c.zoom.toFixed(0)}|${c.lng.toFixed(2)}|${c.lat.toFixed(2)}`;
-      })
-      .toBe('8|-79.38|43.65');
-
-    // No content popup was opened by the pan-only link (matches
-    // MapML.js's `justPan` branch — no `<map-layer>` insert, no popup).
-    const popupOpen = await page.evaluate(() => {
-      const viewer = document.querySelector('mapml-viewer');
-      return Boolean(
-        viewer?.shadowRoot?.querySelector(
-          '.maplibregl-popup .mapml-popup-content'
-        )
-      );
-    });
-    expect(popupOpen).toBe(false);
-  });
-
-  test('keyboard Enter on a `_blank` + text/html `<map-a>` calls window.open', async ({
-    page
-  }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForMapReady(page);
-
-    // Stub `window.open` so we can assert the URL without actually
-    // opening a browser tab.
-    await page.evaluate(() => {
-      const opens: string[] = [];
-      (window as unknown as { __opens: string[] }).__opens = opens;
-      window.open = ((url?: string | URL) => {
-        opens.push(String(url ?? ''));
-        return null;
-      }) as typeof window.open;
-    });
-
-    await page.evaluate(() => {
-      const viewer = document.querySelector('mapml-viewer');
-      const proxies = viewer?.shadowRoot?.querySelectorAll<HTMLButtonElement>(
-        '.mapml-feature-focus-proxy'
-      );
-      const target = Array.from(proxies ?? []).find((p) =>
-        (p.getAttribute('aria-label') ?? '').startsWith('Ottawa')
-      );
-      target?.focus();
-    });
-
-    await page.keyboard.press('Enter');
-
-    const opens = await page.evaluate(
-      () => (window as unknown as { __opens: string[] }).__opens
-    );
-    expect(opens).toEqual(['https://en.wikipedia.org/wiki/Ottawa']);
-  });
-
-  test('keyboard Enter on a `<map-a target="_top">` navigates the top window', async ({
-    page
-  }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForMapReady(page);
-
-    // Point the `_top` link at a same-origin URL so we can observe
-    // the top-window navigation via `page.url()` without leaving the
-    // test host. Chromium refuses `Object.defineProperty(window,
-    // 'location', …)`, so mutating the fixture is the simplest way
-    // to exercise the `window.location.href = href` code path.
-    await page.evaluate(() => {
-      const a = document.querySelector<HTMLElement>(
-        '[data-testid="montreal"] map-a'
-      );
-      a?.setAttribute('href', '/demo/index.html');
-    });
-
-    await page.evaluate(() => {
-      const viewer = document.querySelector('mapml-viewer');
-      const proxies = viewer?.shadowRoot?.querySelectorAll<HTMLButtonElement>(
-        '.mapml-feature-focus-proxy'
-      );
-      const target = Array.from(proxies ?? []).find((p) =>
-        (p.getAttribute('aria-label') ?? '').startsWith('Montréal')
-      );
-      target?.focus();
-    });
-
-    const navigation = page.waitForURL(/\/demo\/index\.html$/);
-    await page.keyboard.press('Enter');
-    await navigation;
-    expect(page.url()).toMatch(/\/demo\/index\.html$/);
-  });
-
   test('keyboard Enter on a non-linked feature opens the properties popup', async ({
     page
   }) => {
@@ -344,13 +205,13 @@ test.describe('<map-a>', () => {
   });
 
   // ------------------------------------------------------------------
-  // Layer-append variants (`_blank` non-html, `_parent`, `_self`)
+  // Sub-part links
   // ------------------------------------------------------------------
 
   /**
-   * Focus a `<map-feature>`'s focus-proxy by data-testid + press
-   * Enter. Extracted so the three layer-append tests below don't
-   * repeat the same proxy-locate + focus + keypress dance.
+   * Focus a `<map-feature>`'s focus-proxy by caption + press
+   * Enter, so the tests below don't repeat the same proxy-locate +
+   * focus + keypress dance.
    *
    * The FeatureFocusIndex builds proxies with an aria-label taken
    * from the feature's `<map-featurecaption>`; we match by
@@ -389,94 +250,6 @@ test.describe('<map-a>', () => {
       return title !== null && title !== undefined;
     });
   }
-
-  test('`_blank` (non-html) appends a new `<map-layer src=…>` at the end of the viewer', async ({
-    page
-  }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForMapReady(page);
-
-    const layersBefore = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('map-layer')).map(
-        (l) => l.getAttribute('label') ?? ''
-      )
-    );
-    expect(layersBefore).toEqual(['OpenStreetMap', 'Linked features']);
-
-    await pressEnterOn(page, 'Sudbury');
-    await waitForTraversalTarget(page);
-
-    const layersAfter = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('map-layer')).map((l) => ({
-        label: l.getAttribute('label') ?? '',
-        src: l.getAttribute('src'),
-        // Shadow-grafted title reflects the fetched fixture's
-        // `<map-title>` — used as `label` for a src-mode layer.
-        shadowTitle:
-          (l as HTMLElement & { shadowRoot: ShadowRoot | null }).shadowRoot?.querySelector(
-            'map-title'
-          )?.textContent?.trim() ?? null
-      }))
-    );
-    // Original two survive; the new remote layer is appended at the end.
-    expect(layersAfter).toHaveLength(3);
-    expect(layersAfter[0]!.label).toBe('OpenStreetMap');
-    expect(layersAfter[1]!.label).toBe('Linked features');
-    expect(layersAfter[2]!.src).toBe('/demo/data/map-a-target.mapml');
-    expect(layersAfter[2]!.shadowTitle).toBe('Map-a target layer');
-  });
-
-  test('`_parent` removes every sibling `<map-layer>` and replaces the owning layer with the new one', async ({
-    page
-  }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForMapReady(page);
-
-    await pressEnterOn(page, 'Vancouver');
-    await waitForTraversalTarget(page);
-
-    const layersAfter = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('map-layer')).map((l) => ({
-        label: l.getAttribute('label') ?? '',
-        src: l.getAttribute('src'),
-        shadowTitle:
-          (l as HTMLElement & { shadowRoot: ShadowRoot | null }).shadowRoot?.querySelector(
-            'map-title'
-          )?.textContent?.trim() ?? null
-      }))
-    );
-    // Only the freshly-traversed layer survives.
-    expect(layersAfter).toHaveLength(1);
-    expect(layersAfter[0]!.src).toBe('/demo/data/map-a-target.mapml');
-    expect(layersAfter[0]!.shadowTitle).toBe('Map-a target layer');
-  });
-
-  test('`_self` (default) replaces just the owning `<map-layer>` in place', async ({
-    page
-  }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForMapReady(page);
-
-    await pressEnterOn(page, 'Winnipeg');
-    await waitForTraversalTarget(page);
-
-    const layersAfter = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('map-layer')).map((l) => ({
-        label: l.getAttribute('label') ?? '',
-        src: l.getAttribute('src'),
-        shadowTitle:
-          (l as HTMLElement & { shadowRoot: ShadowRoot | null }).shadowRoot?.querySelector(
-            'map-title'
-          )?.textContent?.trim() ?? null
-      }))
-    );
-    // OSM stays in slot 0; the linked-features layer is replaced
-    // in place by the remote target, which now occupies slot 1.
-    expect(layersAfter).toHaveLength(2);
-    expect(layersAfter[0]!.label).toBe('OpenStreetMap');
-    expect(layersAfter[1]!.src).toBe('/demo/data/map-a-target.mapml');
-    expect(layersAfter[1]!.shadowTitle).toBe('Map-a target layer');
-  });
 
   test('sub-part links are focus stops of their own, exposed as links', async ({ page }) => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
