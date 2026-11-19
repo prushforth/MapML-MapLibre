@@ -2594,7 +2594,7 @@ ${debugOverlayCss}`;
       // Match MapML.js's ARIA shape so screen readers announce the
       // attribution as a labelled group.
       attrib.setAttribute('role', 'group');
-      attrib.setAttribute('aria-label', 'Map data attribution');
+      attrib.setAttribute('aria-label', this.locale.btnAttribution);
     }
     // MapLibre opens the compact <details> on initial render and can
     // re-open it when a source's attribution lands late (after an early
