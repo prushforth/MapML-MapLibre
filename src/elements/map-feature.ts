@@ -354,7 +354,7 @@ export class MapFeature extends HTMLElement {
           const fillProps = { ...perShape, boundaryEmitted: true };
           out.push(...shapesToGeoJson([shape], this.cs, projection, fillProps, zoom));
         }
-        for (const seg of boundarySegmentsFromElement(source, this.cs, projection, zoom)) {
+        for (const seg of boundarySegmentsFromElement(source, this.cs, projection, zoom, isPolygon)) {
           const segProps: Record<string, unknown> = { ...perShape };
           if (seg.className !== null) {
             const segTokens = seg.className.trim().split(/\s+/).filter((t) => t !== '');

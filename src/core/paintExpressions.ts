@@ -391,11 +391,16 @@ function parseDashArray(value: string): number[] | null {
  * because MapLibre's expression evaluator uses its own CSS-colour
  * parser and accepts these verbatim. Returns `null` for empty
  * strings so an unset value doesn't paint over the baseline default.
+ * SVG's `none` paint (`fill: none`, `stroke: none`) is not a colour to
+ * MapLibre, which rejects the whole expression and with it every
+ * author style on the layer; it becomes a transparent colour, leaving
+ * the `*-opacity` properties independent, as in CSS.
  */
 function parseCssColor(value: string): string | null {
   const v = value.trim();
   if (v === '' || v === 'inherit' || v === 'initial' || v === 'unset') {
     return null;
   }
+  if (v.toLowerCase() === 'none') return 'rgba(0, 0, 0, 0)';
   return v;
 }

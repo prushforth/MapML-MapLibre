@@ -187,6 +187,18 @@ describe('compilePaintOverrides', () => {
     expect(out.line).toEqual({});
   });
 
+  it('maps the `none` paint to a transparent colour', () => {
+    const out = compilePaintOverrides([
+      rule(['a'], ['fill', 'none'], ['stroke', 'NONE'])
+    ]);
+    const transparent = 'rgba(0, 0, 0, 0)';
+    expect((out.fill['fill-color'] as unknown[])[2]).toBe(transparent);
+    expect((out.line['line-color'] as unknown[])[2]).toBe(transparent);
+    expect((out.circle['circle-stroke-color'] as unknown[])[2]).toBe(
+      transparent
+    );
+  });
+
   it('treats `color:` as an alias for `circle-color`', () => {
     const out = compilePaintOverrides([rule(['a'], ['color', 'red'])]);
     expect(out.circle['circle-color']).toBeDefined();

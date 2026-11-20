@@ -450,16 +450,22 @@ export function elementHasCoordinateSpans(el: Element): boolean {
  * caller emits these as separate `LineString` features for the stroke
  * while the polygon geometry itself carries only the fill. Returns
  * `[]` when `el` has no spans (caller keeps the whole-geometry stroke).
+ *
+ * A span wraps just the segments it styles, so a text run is joined to
+ * its neighbouring spans: it starts at the last vertex of the span
+ * before it and ends at the first vertex of the span after it. In a
+ * `closed` shape (a polygon ring) the runs wrap around. Ported from
+ * MapML.js `features/path.js` `_generateOutlinePoints`.
  */
 export function boundarySegmentsFromElement(
   el: Element,
   cs: FeatureCS,
   projection: AnyProjection,
-  zoom = 0
+  zoom = 0,
+  closed = true
 ): BoundarySegment[] {
   const segments: BoundarySegment[] = [];
-  const toGcrs = (flat: number[], className: string | null): void => {
-    const pts = pairs(flat);
+  const toGcrs = (pts: [number, number][], className: string | null): void => {
     if (pts.length < 2) return;
     segments.push({
       coordinates: pts.map(([x, y]) => toGcrsPoint(x, y, cs, projection, zoom)),
@@ -467,11 +473,13 @@ export function boundarySegmentsFromElement(
     });
   };
   for (const coords of el.querySelectorAll('map-coordinates')) {
+    // The runs in document order: text (`className: null`) and spans.
+    const runs: { pts: [number, number][]; className: string | null }[] = [];
     let textRun = '';
     const flushText = (): void => {
-      const flat = parseCoordinatesText(textRun);
+      const pts = pairs(parseCoordinatesText(textRun));
       textRun = '';
-      toGcrs(flat, null);
+      if (pts.length > 0) runs.push({ pts, className: null });
     };
     for (const node of Array.from(coords.childNodes)) {
       if (node.nodeType === node.ELEMENT_NODE) {
@@ -480,16 +488,30 @@ export function boundarySegmentsFromElement(
           // A span run is its own segment; flush the text accumulated
           // before it so document order is preserved.
           flushText();
-          toGcrs(
-            parseCoordinatesText(elNode.textContent ?? ''),
-            elNode.getAttribute('class')
-          );
+          const pts = pairs(parseCoordinatesText(elNode.textContent ?? ''));
+          if (pts.length > 0) {
+            runs.push({ pts, className: elNode.getAttribute('class') });
+          }
           continue;
         }
       }
       textRun += ` ${node.textContent ?? ''}`;
     }
     flushText();
+    const neighbour = (i: number): (typeof runs)[number] | undefined =>
+      closed ? runs[(i + runs.length) % runs.length] : runs[i];
+    runs.forEach((run, i) => {
+      if (run.className !== null) {
+        toGcrs(run.pts, run.className);
+        return;
+      }
+      const prev = neighbour(i - 1);
+      const next = neighbour(i + 1);
+      const before =
+        prev && prev !== run && prev.className !== null ? prev.pts[prev.pts.length - 1] : undefined;
+      const after = next && next !== run && next.className !== null ? next.pts[0] : undefined;
+      toGcrs([...(before ? [before] : []), ...run.pts, ...(after ? [after] : [])], null);
+    });
   }
   return segments;
 }
