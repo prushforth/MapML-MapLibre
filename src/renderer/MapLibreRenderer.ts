@@ -1256,6 +1256,7 @@ export class MapLibreRenderer implements MapRenderer {
       total
     );
     popup.setDOMContent(content);
+    this.#autoPanContentPopup();
     // Move the on-map highlight to the newly-shown feature so the
     // overlay tracks the popup one feature at a time.
     if (this.#contentPopupIsQuery) this.#refreshQueryHighlight();
@@ -1566,6 +1567,7 @@ export class MapLibreRenderer implements MapRenderer {
         const el = this.#featureContentPopup?.getElement();
         if (!el) return;
         el.setAttribute('role', 'dialog');
+        this.#autoPanContentPopup();
         // MapLibre's `focusAfterOpen: true` picks the first focusable
         // descendant, which — with `closeButton: true` — is the close
         // button. MapML.js instead focuses the popup *content
@@ -1625,6 +1627,38 @@ export class MapLibreRenderer implements MapRenderer {
       });
     }
     return this.#featureContentPopup;
+  }
+
+  /**
+   * Pan the map so the content popup lies inside it, 5px clear of its
+   * edges: MapML.js's Leaflet popups `autoPan` (`L.Popup._adjustPan`,
+   * default `autoPanPadding` [5, 5]) on opening and on new content;
+   * MapLibre's popups don't. Without it a popup opened over the lower
+   * half of the map runs past the bottom edge, clipped, and its nav
+   * bar (Focus Controls among it) can't be reached with a pointer. When
+   * the popup is larger than the map, its top left wins, as in Leaflet.
+   * Measured as if the map container were not scrolled: focusing
+   * something the edge clips scrolls it (MapLibre then scrolls it back).
+   */
+  #autoPanContentPopup(): void {
+    const map = this.#map;
+    const el = this.#featureContentPopup?.getElement();
+    if (!map || !el) return;
+    const PADDING = 5;
+    const container = map.getContainer();
+    const view = container.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const left = box.left + container.scrollLeft;
+    const right = box.right + container.scrollLeft;
+    const top = box.top + container.scrollTop;
+    const bottom = box.bottom + container.scrollTop;
+    let dx = 0;
+    let dy = 0;
+    if (right + PADDING > view.right) dx = right + PADDING - view.right;
+    if (left - dx - PADDING < view.left) dx = left - PADDING - view.left;
+    if (bottom + PADDING > view.bottom) dy = bottom + PADDING - view.bottom;
+    if (top - dy - PADDING < view.top) dy = top - PADDING - view.top;
+    if (dx || dy) map.panBy([dx, dy]);
   }
 
   /**
