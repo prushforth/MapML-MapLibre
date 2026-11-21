@@ -49,6 +49,13 @@ export const featurePopupCss = /* css */ `
   /* Explicit box-sizing prevents the padding from double-counting
      when the flex layout below computes its column heights. */
   box-sizing: border-box;
+  /* A flex column, so the cap above reaches the \`.mapml-popup-content\`
+     child: a percentage \`max-height\` can't resolve against a parent
+     that only has a \`max-height\`, which let the content overflow and
+     pushed the nav bar out of the panel. (MapLibre's absolutely
+     positioned close button is unaffected.) */
+  display: flex;
+  flex-direction: column;
 }
 
 /*
@@ -61,9 +68,10 @@ export const featurePopupCss = /* css */ `
 .mapml-popup-content {
   display: flex;
   flex-direction: column;
-  /* Fill the popup-content padding-box so the flex column has a
+  /* Shrink to the popup-content's capped height (\`min-height: 0\` lets
+     a flex item go below its content size) so the flex column has a
      concrete height to distribute. */
-  max-height: 100%;
+  flex: 0 1 auto;
   min-height: 0;
 }
 
