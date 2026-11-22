@@ -90,7 +90,11 @@ export interface EnvelopeCorner {
 export interface MapmlExtent {
   topLeft: EnvelopeCorner;
   bottomRight: EnvelopeCorner;
-  /** A `<map-feature>`'s extent also carries its native zoom (`minNativeZoom` / `maxNativeZoom`). */
+  /**
+   * The native zooms (`minNativeZoom` / `maxNativeZoom`): a `<map-feature>`'s
+   * own zoom, and for `<map-layer>` / `<map-extent>` the union of their
+   * content's, as MapML.js's `zoomBounds`.
+   */
   zoom: { minZoom: number; maxZoom: number; minNativeZoom?: number; maxNativeZoom?: number };
   projection: AnyProjection;
 }
@@ -480,7 +484,7 @@ export function projectionMaxZoom(projection: AnyProjection): number {
 export function formatPcrsExtent(
   pcrsBounds: PcrsBounds,
   projection: AnyProjection,
-  zoomRange: { minZoom: number; maxZoom: number }
+  zoomRange: MapmlExtent['zoom']
 ): MapmlExtent {
   const levels = tiledCrs(projection).resolutions.length;
   const tileSize = projectionTileSize(projection);
@@ -529,7 +533,7 @@ export function formatPcrsExtent(
       gcrs: { horizontal: maxLon, vertical: minLat },
       pcrs: { horizontal: maxX, vertical: minY }
     },
-    zoom: { minZoom: zoomRange.minZoom, maxZoom: zoomRange.maxZoom },
+    zoom: { ...zoomRange },
     projection
   };
 }

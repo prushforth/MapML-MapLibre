@@ -5,6 +5,7 @@ import {
   formatPcrsExtent,
   projectionMaxZoom,
   projectionPcrsBounds,
+  type MapmlExtent,
   type PcrsBounds
 } from '../core/crs';
 import { inputsToPcrsBounds, inputsToZoomRange } from '../core/inputBounds';
@@ -317,15 +318,20 @@ export class MapExtent extends HTMLElement {
    * parent `<map-layer>`'s `<map-meta name="zoom">` \u2192
    * `<map-input type="zoom">` min/max), matching `_getZoomBounds` in
    * `map-link.js`. Returns `null` when nothing declares a range.
+   *
+   * The native zooms come only from the `<map-input type="zoom">`, else
+   * equal the range (MapML.js `_getZoomBounds`).
    */
-  get zoomRange(): { minZoom: number; maxZoom: number } | null {
-    const zm = this.zoomMeta;
-    if (zm !== null) return { minZoom: zm.min, maxZoom: zm.max };
-    const parentZm = this.parentLayer?.zoomMeta ?? null;
-    if (parentZm !== null) return { minZoom: parentZm.min, maxZoom: parentZm.max };
-    const inputs = this.getInputs();
-    const iz = inputsToZoomRange(inputs);
-    return iz;
+  get zoomRange(): MapmlExtent['zoom'] | null {
+    const inputZoom = inputsToZoomRange(this.getInputs());
+    const zm = this.zoomMeta ?? this.parentLayer?.zoomMeta ?? null;
+    const range = zm !== null ? { minZoom: zm.min, maxZoom: zm.max } : inputZoom;
+    if (range === null) return null;
+    return {
+      ...range,
+      minNativeZoom: inputZoom?.minZoom ?? range.minZoom,
+      maxNativeZoom: inputZoom?.maxZoom ?? range.maxZoom
+    };
   }
 
   /**
@@ -361,8 +367,13 @@ export class MapExtent extends HTMLElement {
         pcrs = projectionPcrsBounds(projection);
       }
     }
-    const zoom =
-      this.zoomRange ?? { minZoom: 0, maxZoom: projectionMaxZoom(projection) };
+    const maxZoom = projectionMaxZoom(projection);
+    const zoom = this.zoomRange ?? {
+      minZoom: 0,
+      maxZoom,
+      minNativeZoom: 0,
+      maxNativeZoom: maxZoom
+    };
     return formatPcrsExtent(pcrs, projection, zoom);
   }
 

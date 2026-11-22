@@ -592,9 +592,11 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
    *     `bnds.extend(...)` for each `<map-extent>` and each
    *     `MapFeatureLayer`.
    *   - **zoom**: seeded from own `<map-meta name="zoom">`, then
-   *     extended by each `<map-extent>`'s zoom range. When nothing
-   *     contributes, `{ minZoom: 0, maxZoom: 24 }` (the projection's
-   *     native range) is used.
+   *     extended by each `<map-extent>`'s zoom range, each own
+   *     `<map-feature>`'s `min`/`max` and each `<map-tile>`'s zoom, with
+   *     the native zooms (`minNativeZoom` / `maxNativeZoom`) alongside.
+   *     A bound nothing sets is `0` / the projection's maximum zoom, and
+   *     a native zoom nothing sets equals the bound.
    *
    * Returns `null` only when the layer isn't yet attached to a viewer
    * (mirrors MapML.js's `<map-layer>.extent` return of `null` when
@@ -611,31 +613,42 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     const em = this.extentMeta;
     const zm = this.zoomMeta;
     let pcrs: PcrsBounds | null = em?.bounds ?? null;
-    let zoom: { minZoom: number; maxZoom: number } | null =
-      zm !== null ? { minZoom: zm.min, maxZoom: zm.max } : null;
+    // Zoom bounds as MapML.js `_calculateBounds`: seeded from the layer's
+    // own `<map-meta name="zoom">` (whose `value` is a native zoom), then
+    // widened by each extent's, feature's and tile's, native zooms included.
+    let minZoom = zm?.min ?? Infinity;
+    let maxZoom = zm?.max ?? -Infinity;
+    let minNativeZoom = zm?.value ?? Infinity;
+    let maxNativeZoom = zm?.value ?? -Infinity;
+    const widenZoom = (z: MapmlExtent['zoom']): void => {
+      minZoom = Math.min(minZoom, z.minZoom);
+      maxZoom = Math.max(maxZoom, z.maxZoom);
+      minNativeZoom = Math.min(minNativeZoom, z.minNativeZoom ?? z.minZoom);
+      maxNativeZoom = Math.max(maxNativeZoom, z.maxNativeZoom ?? z.maxZoom);
+    };
     for (const ext of this.#extents()) {
       const contribPcrs = (ext as MapExtent).pcrsBounds;
       if (contribPcrs !== null) {
         pcrs = pcrs === null ? contribPcrs : unionPcrsBounds(pcrs, contribPcrs);
       }
       const contribZoom = (ext as MapExtent).zoomRange;
-      if (contribZoom !== null) {
-        zoom =
-          zoom === null
-            ? { ...contribZoom }
-            : {
-                minZoom: Math.min(zoom.minZoom, contribZoom.minZoom),
-                maxZoom: Math.max(zoom.maxZoom, contribZoom.maxZoom)
-              };
-      }
+      if (contribZoom !== null) widenZoom(contribZoom);
     }
-    // Fold in any direct-child `<map-feature>` bounds. Matches
-    // MapML.js's `_calculateBounds`, which unions `MapFeatureLayer`
-    // bounds into `<map-layer>.extent` alongside the extents'.
+    // Fold in the layer's own `<map-feature>`s (MapML.js unions its
+    // `MapFeatureLayer`'s bounds and zoom bounds). Features a `<map-link>`
+    // fetched are its extent's content, already counted above.
     for (const feature of this.#features) {
+      const root = feature.getRootNode();
+      if (root instanceof ShadowRoot && root.host.nodeName === 'MAP-LINK') continue;
       const fpcrs = feature.pcrsBounds;
       if (fpcrs === null) continue;
       pcrs = pcrs === null ? fpcrs : unionPcrsBounds(pcrs, fpcrs);
+      widenZoom({
+        minZoom: feature.min,
+        maxZoom: feature.max,
+        minNativeZoom: feature.zoom,
+        maxNativeZoom: feature.zoom
+      });
     }
     // Fold in each `<map-tile>`'s footprint, and widen the zoom range to
     // the tiles' zooms. Matches MapML.js's `_calculateBounds`, which
@@ -649,16 +662,17 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
         max: [Math.max(west, east), Math.max(south, north)]
       };
       pcrs = pcrs === null ? tpcrs : unionPcrsBounds(pcrs, tpcrs);
-      zoom =
-        zoom === null
-          ? { minZoom: tile.zoom, maxZoom: tile.zoom }
-          : {
-              minZoom: Math.min(zoom.minZoom, tile.zoom),
-              maxZoom: Math.max(zoom.maxZoom, tile.zoom)
-            };
+      widenZoom({ minZoom: tile.zoom, maxZoom: tile.zoom });
     }
     if (pcrs === null) pcrs = projectionPcrsBounds(projection);
-    if (zoom === null) zoom = { minZoom: 0, maxZoom: projectionMaxZoom(projection) };
+    if (minZoom === Infinity) minZoom = 0;
+    if (maxZoom === -Infinity) maxZoom = projectionMaxZoom(projection);
+    const zoom = {
+      minZoom,
+      maxZoom,
+      minNativeZoom: minNativeZoom === Infinity ? minZoom : minNativeZoom,
+      maxNativeZoom: maxNativeZoom === -Infinity ? maxZoom : maxNativeZoom
+    };
     return formatPcrsExtent(pcrs, projection, zoom);
   }
 

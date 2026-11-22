@@ -158,7 +158,15 @@ export class MapTile extends HTMLElement {
     // Snapshot the immutable identity attributes. Any attribute-setter
     // calls the parser made before this point have already landed;
     // from here on `row` / `col` / `zoom` are frozen.
-    this.#initialZoom = parseTileInt(super.getAttribute('zoom'), 0);
+    // Without a `zoom` attribute a tile is at the map's zoom when it
+    // connected (MapML.js map-tile.js `#initialZoom`).
+    const viewerZoom = Number(
+      (shadowCrossingClosestViewer(this) as { zoom?: number } | null)?.zoom
+    );
+    this.#initialZoom = parseTileInt(
+      super.getAttribute('zoom'),
+      Number.isFinite(viewerZoom) ? viewerZoom : 0
+    );
     this.#initialRow = parseTileInt(super.getAttribute('row'), 0);
     this.#initialCol = parseTileInt(super.getAttribute('col'), 0);
     this.#hasConnected = true;

@@ -164,7 +164,7 @@ test.describe('<map-extent>.extent \u2014 envelope shape (MapML.js parity)', () 
             extent: { zoom: { minZoom: number; maxZoom: number } };
           }).extent.zoom
       );
-    expect(zoom).toEqual({ minZoom: 5, maxZoom: 8 });
+    expect(zoom).toEqual({ minZoom: 5, maxZoom: 8, minNativeZoom: 0, maxNativeZoom: 19 });
   });
 
   test('cascades to the parent <map-layer>\u2019s <map-meta name="zoom"> when the extent has none', async ({
@@ -195,7 +195,7 @@ test.describe('<map-extent>.extent \u2014 envelope shape (MapML.js parity)', () 
             extent: { zoom: { minZoom: number; maxZoom: number } };
           }).extent.zoom
       );
-    expect(zoom).toEqual({ minZoom: 3, maxZoom: 3 });
+    expect(zoom).toEqual({ minZoom: 3, maxZoom: 3, minNativeZoom: 0, maxNativeZoom: 19 });
   });
 
   test('falls back to the whole projection extent + native zoom range when nothing is declared', async ({
@@ -245,7 +245,7 @@ test.describe('<map-extent>.extent \u2014 envelope shape (MapML.js parity)', () 
     expect(ext.topLeft.gcrs.horizontal).toBeCloseTo(-180, 6);
     expect(ext.topLeft.gcrs.vertical).toBeCloseTo(WM_LAT, 6);
     // Native OSMTILE zoom range.
-    expect(ext.zoom).toEqual({ minZoom: 0, maxZoom: 24 });
+    expect(ext.zoom).toEqual({ minZoom: 0, maxZoom: 24, minNativeZoom: 0, maxNativeZoom: 24 });
   });
 });
 
@@ -292,7 +292,7 @@ test.describe('<map-layer>.extent \u2014 envelope shape (MapML.js parity)', () =
     expect(ext.bottomRight.gcrs.horizontal).toBeCloseTo(15, 6);
     expect(ext.bottomRight.gcrs.vertical).toBeCloseTo(40, 6);
     // Zoom union: [3, 8].
-    expect(ext.zoom).toEqual({ minZoom: 3, maxZoom: 8 });
+    expect(ext.zoom).toEqual({ minZoom: 3, maxZoom: 8, minNativeZoom: 3, maxNativeZoom: 8 });
     expect(ext.projection).toBe('OSMTILE');
   });
 
@@ -336,7 +336,7 @@ test.describe('<map-layer>.extent \u2014 envelope shape (MapML.js parity)', () =
     expect(ext.bottomRight.gcrs.vertical).toBeCloseTo(49, 6);
     // Zoom cascades: extent has no zoom meta / input min/max, so it
     // picks up the parent layer's meta \u2014 4..4.
-    expect(ext.zoom).toEqual({ minZoom: 4, maxZoom: 4 });
+    expect(ext.zoom).toEqual({ minZoom: 4, maxZoom: 4, minNativeZoom: 4, maxNativeZoom: 4 });
   });
 
   test('updates when a <map-extent> is added and reverts to the whole projection extent when it is removed', async ({
@@ -373,7 +373,7 @@ test.describe('<map-layer>.extent \u2014 envelope shape (MapML.js parity)', () =
     expect(empty.topLeft.pcrs.vertical).toBeCloseTo(HALF_C, 3);
     expect(empty.bottomRight.pcrs.horizontal).toBeCloseTo(HALF_C, 3);
     expect(empty.bottomRight.pcrs.vertical).toBeCloseTo(-HALF_C, 3);
-    expect(empty.zoom).toEqual({ minZoom: 0, maxZoom: 24 });
+    expect(empty.zoom).toEqual({ minZoom: 0, maxZoom: 24, minNativeZoom: 0, maxNativeZoom: 24 });
 
     // Add a bounded <map-extent> (via <map-input> min/max + zoom meta).
     await lyr.evaluate((el) => {
@@ -391,7 +391,7 @@ test.describe('<map-layer>.extent \u2014 envelope shape (MapML.js parity)', () =
     // and the zoom range is the extent's declared 3..6.
     await expect
       .poll(async () => (await readEnvelope()).zoom)
-      .toEqual({ minZoom: 3, maxZoom: 6 });
+      .toEqual({ minZoom: 3, maxZoom: 6, minNativeZoom: 3, maxNativeZoom: 6 });
     const withExtent = await readEnvelope();
     expect(withExtent.topLeft.pcrs.horizontal).toBeGreaterThan(-HALF_C);
     expect(withExtent.bottomRight.pcrs.horizontal).toBeLessThan(HALF_C);
@@ -401,7 +401,7 @@ test.describe('<map-layer>.extent \u2014 envelope shape (MapML.js parity)', () =
 
     await expect
       .poll(async () => (await readEnvelope()).zoom)
-      .toEqual({ minZoom: 0, maxZoom: 24 });
+      .toEqual({ minZoom: 0, maxZoom: 24, minNativeZoom: 0, maxNativeZoom: 24 });
     const reverted = await readEnvelope();
     expect(reverted.topLeft.pcrs.horizontal).toBeCloseTo(-HALF_C, 3);
     expect(reverted.bottomRight.pcrs.horizontal).toBeCloseTo(HALF_C, 3);

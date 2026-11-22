@@ -755,7 +755,7 @@ test.describe('layer-level <map-meta>', () => {
           }).extent
       );
     expect(withMeta.projection).toBe('OSMTILE');
-    expect(withMeta.zoom).toEqual({ minZoom: 3, maxZoom: 6 });
+    expect(withMeta.zoom).toEqual({ minZoom: 3, maxZoom: 6, minNativeZoom: 3, maxNativeZoom: 6 });
     expect(withMeta.topLeft.gcrs.horizontal).toBeCloseTo(-100, 6);
     expect(withMeta.topLeft.gcrs.vertical).toBeCloseTo(50, 6);
     expect(withMeta.bottomRight.gcrs.horizontal).toBeCloseTo(-50, 6);
@@ -778,7 +778,7 @@ test.describe('layer-level <map-meta>', () => {
             };
           }).extent
       );
-    expect(withoutMeta.zoom).toEqual({ minZoom: 0, maxZoom: 24 });
+    expect(withoutMeta.zoom).toEqual({ minZoom: 0, maxZoom: 24, minNativeZoom: 0, maxNativeZoom: 24 });
     expect(withoutMeta.topLeft.gcrs.horizontal).toBeCloseTo(-180, 6);
   });
 

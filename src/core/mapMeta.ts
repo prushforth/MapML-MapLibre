@@ -144,16 +144,20 @@ export function parseExtentMeta(
 export interface ZoomMeta {
   min: number;
   max: number;
+  /** `value=V`, when given: the native zoom (MapML.js `getZoomBoundsFromMeta`). */
+  value?: number;
 }
 
 /**
  * Parse a `<map-meta name="zoom">` content string of the form
- * `min=N,max=M`. Returns `null` if either key is missing or non-numeric.
+ * `min=N,max=M[,value=V]`. Returns `null` if `min` or `max` is missing or
+ * non-numeric.
  */
 export function parseZoomMeta(content: string | null): ZoomMeta | null {
   const kv = parseMetaContent(content);
   const min = Number(kv['min']);
   const max = Number(kv['max']);
   if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
-  return { min, max };
+  const value = kv['value'] === undefined || kv['value'] === '' ? NaN : Number(kv['value']);
+  return Number.isFinite(value) ? { min, max, value } : { min, max };
 }
