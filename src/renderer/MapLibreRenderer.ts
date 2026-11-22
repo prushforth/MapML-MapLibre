@@ -1230,6 +1230,27 @@ export class MapLibreRenderer implements MapRenderer {
   }
 
   /**
+   * The popup's `<` / `>` buttons. A query popup pages through its
+   * features ({@link #navigateFeaturePopup}); a feature's popup, as in
+   * MapML.js (geometry.js `_previousFeature` / `_nextFeature`), closes
+   * and focuses the previous or next feature's stop.
+   */
+  #stepFeaturePopup(delta: number): void {
+    const featureEl = this.#contentPopupFeatureEl;
+    if (this.#contentPopupIsQuery || !featureEl) {
+      this.#navigateFeaturePopup(delta);
+      return;
+    }
+    // Opt out of the popup-close focus-restore to the source feature.
+    this.#popupSourceProxy = null;
+    this.#popupSourceItem = null;
+    this.#featureContentPopup?.remove();
+    if (!this.#featureFocusIndex?.focusAdjacentFeature(featureEl, delta)) {
+      this.#map?.getCanvas().focus();
+    }
+  }
+
+  /**
    * Advance the popup to a new entry within {@link #popupFeatures}
    * by `delta` (typically \u00b11). Rebuilds the popup content in
    * place; the same popup instance stays anchored to the click point
@@ -1489,7 +1510,7 @@ export class MapLibreRenderer implements MapRenderer {
         '&#10094;',
         this.#mapmlLocale.kbdPrevFeature,
         'prev',
-        () => this.#navigateFeaturePopup(-1)
+        () => this.#stepFeaturePopup(-1)
       )
     );
 
@@ -1503,7 +1524,7 @@ export class MapLibreRenderer implements MapRenderer {
         '&#10095;',
         this.#mapmlLocale.kbdNextFeature,
         'next',
-        () => this.#navigateFeaturePopup(1)
+        () => this.#stepFeaturePopup(1)
       )
     );
 
@@ -1514,17 +1535,18 @@ export class MapLibreRenderer implements MapRenderer {
         this.#popupSourceProxy = null;
         this.#popupSourceItem = null;
         this.#featureContentPopup?.remove();
-        // First-focusable-control fallback. MapML.js uses
-        // `map._controlContainer.querySelector('A:not([hidden])')`,
-        // which relies on Leaflet's `<a>`-based control buttons.
-        // MapLibre uses `<button>`s, so query for the first
-        // enabled control button and focus it.
-        const firstControlBtn = map
-          .getContainer()
-          .querySelector<HTMLElement>(
-            '.maplibregl-ctrl button:not([disabled])'
-          );
-        firstControlBtn?.focus();
+        // The controls' first focus stop, where Tab from the features
+        // goes (MapML.js MapLayer.js): zoom in, or with the controls
+        // off, the attribution's toggle. MapLibre's corners are in tab
+        // order in the DOM.
+        const firstControlStop = [
+          ...map
+            .getContainer()
+            .querySelectorAll<HTMLElement>(
+              '.maplibregl-control-container :is(a[href], button, summary, input, select, [tabindex])'
+            )
+        ].find((el) => el.tabIndex >= 0 && el.checkVisibility());
+        firstControlStop?.focus();
       })
     );
 

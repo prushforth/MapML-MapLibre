@@ -395,6 +395,22 @@ export class FeatureFocusIndex implements FeatureIndexHost {
   }
 
   /**
+   * Focus the stop before (`delta` -1) or after (+1) `featureEl`'s own,
+   * clamped to the first and last stop (MapML.js geometry.js
+   * `_previousFeature` / `_nextFeature`). Returns whether a stop took focus.
+   */
+  focusAdjacentFeature(featureEl: HTMLElement, delta: number): boolean {
+    const idx = this.#sorted.findIndex(
+      (e) => e.item.featureEl === featureEl && e.item.partIndex === undefined
+    );
+    if (idx < 0) return false;
+    const target = Math.min(Math.max(idx + delta, 0), this.#sorted.length - 1);
+    this.#setCurrent(target);
+    this.#sorted[target]!.proxy.focus();
+    return true;
+  }
+
+  /**
    * Focus `featureEl`'s own stop (MapML.js `<map-feature>.focus()`).
    * Returns whether it was focused. As MapML.js focuses the feature's
    * rendering wherever it is, a stop out of view (but within its zoom

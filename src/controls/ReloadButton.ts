@@ -92,7 +92,7 @@ export class ReloadButton implements IControl {
   #updateDisabled(): void {
     if (!this.#button) return;
     const enabled = this.#viewer.historyIndex > 0;
-    this.#button.disabled = !enabled;
+    // aria-disabled only, as MapML.js does, so it stays a focus stop
     this.#button.setAttribute('aria-disabled', enabled ? 'false' : 'true');
   }
 }
