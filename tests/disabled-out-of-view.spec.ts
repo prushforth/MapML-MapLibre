@@ -2,9 +2,9 @@ import { test, expect, type Page } from './hermetic-test';
 
 /**
  * End-to-end coverage for the "disable when out of view" behaviour on
- * `<map-layer>` and `<map-extent>`. Complements
- * [tests/disabled-layers.spec.ts](disabled-layers.spec.ts) which
- * exercises the projection-mismatch trigger; here we exercise the
+ * `<map-layer>` and `<map-extent>`. Complements mapml-test's
+ * core/mismatchedLayerWithMap.test.js, which exercises the
+ * projection-mismatch trigger; here we exercise the
  * bounds/zoom-intersection trigger.
  *
  * Fixture: [demo/disabled-out-of-view.html](../demo/disabled-out-of-view.html)
