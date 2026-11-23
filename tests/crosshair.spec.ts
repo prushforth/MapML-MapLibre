@@ -1,21 +1,11 @@
-import { expect, test, type Page, type Request, type Route } from './hermetic-test';
+import { expect, test, type Page, type Route } from './hermetic-test';
 
 /**
- * Crosshair (keyboard-query centre reticle) tests: the query that Space and
- * Enter fire at the reticle, and MapML.js's arrow-key pan bindings. The
- * reticle's visibility tests moved to mapml-test
+ * MapML.js's arrow-key pan bindings on the map canvas. The crosshair
+ * (keyboard-query centre reticle) tests that were here, its visibility and
+ * the Space/Enter query at it, moved to mapml-test
  * test/e2e/core/reticle.test.js (the port of MapML.js's), which also covers
  * them on MapML.js and MapML-OpenLayers.
- *
- * The crosshair reticle appears when:
- *   1. The map canvas is *keyboard*-focused (as opposed to
- *      mouse-focused), AND
- *   2. There is at least one `<map-link rel="query">` whose parent
- *      `<map-layer>` + `<map-extent>` are `checked`, whose extent is
- *      `renders`, and whose zoom/bounds cover the current view.
- *
- * Space or Enter with the crosshair visible fires a synthetic click at the
- * map centre.
  */
 
 const FIXTURE = '/demo/wms-query.html';
@@ -26,9 +16,8 @@ const EMPTY_FC = JSON.stringify({
 });
 
 /**
- * Route both fixture backends to empty FeatureCollection responses.
- * Sufficient for visibility tests (which don't need real data) and
- * suppresses the popup so it doesn't cover the crosshair.
+ * Route both fixture backends to empty FeatureCollection responses, so
+ * the pan tests make no network requests and open no popup.
  */
 async function stubEmpty(page: Page): Promise<void> {
   const empty = (route: Route): Promise<void> =>
@@ -52,15 +41,6 @@ async function waitForReady(page: Page): Promise<void> {
   });
 }
 
-async function crosshairHidden(page: Page): Promise<boolean> {
-  return page.evaluate(() => {
-    const v = document.querySelector('mapml-viewer') as HTMLElement;
-    const el = v.shadowRoot!.querySelector('.mapml-crosshair');
-    if (!el) return true; // treat "not mounted yet" as hidden
-    return el.hasAttribute('hidden');
-  });
-}
-
 async function focusCanvas(page: Page): Promise<void> {
   // MapLibre's canvas has `tabindex="0"`. Focus it directly rather
   // than through Tab so the test is deterministic across host-page
@@ -71,224 +51,6 @@ async function focusCanvas(page: Page): Promise<void> {
     canvas?.focus();
   });
 }
-
-test.describe('crosshair \u2014 keyboard-triggered query', () => {
-  /**
-   * The Space and Enter handlers fire a synthetic click at the map
-   * centre through the same query-click coordinator that mouse
-   * clicks flow through. So we can verify the behaviour end-to-end
-   * by: (a) confirming the outbound fetch fires, (b) confirming the
-   * URL carries the map-centre lng/lat values, and (c) confirming
-   * the popup opens with the response.
-   */
-
-  async function stubGcrsResponse(
-    page: Page,
-    body: string,
-    contentType = 'application/geo+json'
-  ): Promise<void> {
-    await page.route('**/q-gcrs.example.test/**', (route: Route) =>
-      route.fulfill({ status: 200, contentType, body })
-    );
-    await page.route('**/q-mapij.example.test/**', (route: Route) =>
-      // Non-empty response too, so the aggregation coordinator has
-      // something from every visible link; test uses only the gcrs
-      // one for assertions.
-      route.fulfill({
-        status: 200,
-        contentType: 'application/geo+json',
-        body: JSON.stringify({
-          type: 'FeatureCollection',
-          features: [
-            {
-              type: 'Feature',
-              geometry: null,
-              properties: { source: 'mapij' }
-            }
-          ]
-        })
-      })
-    );
-  }
-
-  test('Space at the map centre fires a query and opens a popup', async ({
-    page
-  }) => {
-    // Q.28.6: Space is the primary keyboard-query trigger.
-    const gcrsBody = JSON.stringify({
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [-75, 45] },
-          properties: { name: 'CentreFeature' }
-        }
-      ]
-    });
-    await stubGcrsResponse(page, gcrsBody);
-
-    const gcrsRequests: string[] = [];
-    page.on('request', (req: Request) => {
-      if (/q-gcrs\.example\.test/.test(req.url())) gcrsRequests.push(req.url());
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForReady(page);
-    await focusCanvas(page);
-    // Any keydown flips into keyboard-focus mode; then Space fires
-    // the query.
-    await page.keyboard.press(' ');
-
-    // A request must have gone out to the gcrs backend.
-    await expect.poll(() => gcrsRequests.length).toBeGreaterThan(0);
-
-    // The URL substitutes the click's lng/lat with the map centre.
-    // Fixture centre = (lat=45, lon=-75).
-    const first = gcrsRequests[0]!;
-    const params = new URLSearchParams(first.split('?')[1]);
-    expect(Number(params.get('lon'))).toBeCloseTo(-75, 4);
-    expect(Number(params.get('lat'))).toBeCloseTo(45, 4);
-
-    // Popup opens with the response feature.
-    const popupSeen = await page.evaluate(async () => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const sr = v.shadowRoot!;
-      for (let i = 0; i < 80; i++) {
-        if (sr.querySelector('.mapml-feature-content-popup .mapml-feature-count'))
-          return true;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      return false;
-    });
-    expect(popupSeen).toBe(true);
-  });
-
-  test('Enter at the map centre also fires a query', async ({ page }) => {
-    // Q.28.7: Enter parity with Space.
-    const gcrsBody = JSON.stringify({
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [-75, 45] },
-          properties: { name: 'CentreFeature' }
-        }
-      ]
-    });
-    await stubGcrsResponse(page, gcrsBody);
-
-    const gcrsRequests: string[] = [];
-    page.on('request', (req: Request) => {
-      if (/q-gcrs\.example\.test/.test(req.url())) gcrsRequests.push(req.url());
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForReady(page);
-    await focusCanvas(page);
-    await page.keyboard.press('Enter');
-
-    await expect.poll(() => gcrsRequests.length).toBeGreaterThan(0);
-  });
-
-  test('Space fires no query when the crosshair is hidden (no queryable layer)', async ({
-    page
-  }) => {
-    // Q.28.8: guard \u2014 pressing Space without a queryable layer
-    // must not fire a random fetch.
-    await stubEmpty(page);
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForReady(page);
-    await focusCanvas(page);
-
-    // Un-check both queryable layers so the reticle stays hidden.
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      for (const layer of v.querySelectorAll('map-layer')) {
-        layer.removeAttribute('checked');
-      }
-    });
-    await expect.poll(() => crosshairHidden(page)).toBe(true);
-
-    const gcrsRequests: string[] = [];
-    const mapijRequests: string[] = [];
-    page.on('request', (req: Request) => {
-      if (/q-gcrs\.example\.test/.test(req.url())) gcrsRequests.push(req.url());
-      if (/q-mapij\.example\.test/.test(req.url())) mapijRequests.push(req.url());
-    });
-
-    await page.keyboard.press(' ');
-    await page.keyboard.press('Enter');
-    await page.waitForTimeout(300);
-
-    expect(gcrsRequests).toEqual([]);
-    expect(mapijRequests).toEqual([]);
-  });
-
-  test('Space preventDefault: does not scroll the host page', async ({ page }) => {
-    // Q.28.9: without preventDefault, Space with the canvas focused
-    // could scroll the page (Space is the browser's default page-
-    // down when nothing intercepts it). The keyboard handler must
-    // call preventDefault before firing the synthetic click.
-    await stubEmpty(page);
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    // Add scrollable content below the viewer so a page-scroll
-    // would be observable.
-    await page.evaluate(() => {
-      const spacer = document.createElement('div');
-      spacer.style.height = '3000px';
-      document.body.appendChild(spacer);
-    });
-    await waitForReady(page);
-    await focusCanvas(page);
-    await page.keyboard.press('ArrowUp'); // flip into keyboard-focus mode
-
-    const before = await page.evaluate(() => window.scrollY);
-    await page.keyboard.press(' ');
-    await page.waitForTimeout(200);
-    const after = await page.evaluate(() => window.scrollY);
-    expect(after).toBe(before);
-  });
-
-  test('keyboard-triggered query sends integer I/J (matches mouse path; WMS GetFeatureInfo requires it)', async ({
-    page
-  }) => {
-    // Regression: mouse events report integer pixel coordinates, but
-    // `map.project(map.getCenter())` \u2014 which the keyboard handler
-    // uses to synthesise a click at the reticle \u2014 typically
-    // returns fractional pixels. Some servers (GeoServer WMS
-    // GetFeatureInfo) reject fractional `I` / `J` with an
-    // `InvalidPoint` service exception. The click snapshot rounds
-    // `iPx` / `jPx` at construction, so both mouse and keyboard
-    // paths produce identical integer template substitution.
-    await stubEmpty(page);
-    const mapijRequests: string[] = [];
-    page.on('request', (req: Request) => {
-      if (/q-mapij\.example\.test/.test(req.url())) mapijRequests.push(req.url());
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForReady(page);
-    await focusCanvas(page);
-    await page.keyboard.press(' ');
-
-    await expect.poll(() => mapijRequests.length).toBeGreaterThan(0);
-    const params = new URLSearchParams(mapijRequests[0]!.split('?')[1]);
-    const iStr = params.get('I');
-    const jStr = params.get('J');
-    expect(iStr).not.toBeNull();
-    expect(jStr).not.toBeNull();
-    // Integer-shaped (no decimal point).
-    expect(iStr).toMatch(/^-?\d+$/);
-    expect(jStr).toMatch(/^-?\d+$/);
-    // And numerically equal to the rounded map centre in CSS pixels.
-    const expected = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      return { w: v.clientWidth, h: v.clientHeight };
-    });
-    expect(Number(iStr)).toBe(Math.round(expected.w / 2));
-    expect(Number(jStr)).toBe(Math.round(expected.h / 2));
-  });
-});
 
 /**
  * Arrow-key pan bindings. MapLibre's default keyboard handler is
