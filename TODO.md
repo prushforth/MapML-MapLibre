@@ -231,11 +231,12 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   Tests: mapml-test `api/events/map-projectionchange` (now 3/3) and the
   projection flips in `api/matchMedia/*`; converted specs 159 of 161
   (2 skipped: custom projection).
-  Not done: layer-driven switching, MapML.js's
-  `selectAlternateOrChangeProjection` path B (a lone `<map-layer>` whose
-  CRS differs from the map's, with no alternate, switches the map to
-  its CRS) — `#selectAlternate` still warns and leaves the layer
-  disabled.
+  Layer-driven switching (MapML.js `selectAlternateOrChangeProjection`
+  path B: a lone `<map-layer>` whose CRS differs from the map's, with no
+  alternate, switches the map to its CRS) is in `#selectAlternate`; a
+  fetched doc stays unloaded until the switch re-attaches it, so its
+  `whenReady()` settles after the switch, and `handleFeatureLink` then
+  zooms to it. Tests: mapml-test `core/projectionChange`.
 - Phase 7 — `defineCustomProjection`; Phase 8 — cross-port tests
   (`customTCRS`, `CustomProjectionLayers`, etc.).
 

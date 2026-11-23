@@ -10,6 +10,7 @@ import {
   type PcrsBounds
 } from '../core/crs';
 import { resolvedOuterHTML } from '../core/outerHTML';
+import { isMapmlProjection } from '../core/projection';
 import {
   parseExtentMeta,
   parseZoomMeta,
@@ -2247,7 +2248,10 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
    * Read the layer's declared projection from its content.
    * Precedence mirrors MapML.js:
    *   1. `<map-meta name="projection" content="...">`.
-   *   2. Fallback: the first `<map-extent units="...">` in DOM order.
+   *   2. Fallback: the `units` of its `<map-extent>`s, when they all
+   *      agree. Extents in several projections offer content for each,
+   *      so the layer matches any of them: `null`, as MapML.js's
+   *      `getProjection()` gives the map's own projection then.
    *
    * Reads through {@link contentRoot}, so a fetched document is read
    * from the shadow root and inline authoring from the light DOM -
@@ -2268,14 +2272,17 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
         if (content) return content.trim();
       }
     }
-    // Fallback to the first `<map-extent units>` in DOM order.
+    // Fallback to the `<map-extent units>`, if they all agree.
+    let extentProjection: string | null = null;
     for (const child of root.children) {
       if (child.tagName.toLowerCase() === 'map-extent') {
-        const units = child.getAttribute('units');
-        if (units) return units.trim();
+        const units = child.getAttribute('units')?.trim();
+        if (!units) continue;
+        if (extentProjection !== null && units !== extentProjection) return null;
+        extentProjection = units;
       }
     }
-    return null;
+    return extentProjection;
   }
 
   /**
@@ -2322,11 +2329,14 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
    *      `attributeChangedCallback('src', \u2026)` and triggers a fresh
    *      `#loadRemote()` pass.
    *
-   * Returns `true` when a re-fetch was kicked off (caller bails);
-   * `false` when the projection matches, or no matching alternate
-   * exists (a fetched doc then finalises its load with a console
-   * warn \u2014 v1 renders in the native projection, which for
-   * OSMTILE-only support means visibly-wrong tiles). Matches
+   * With no matching alternate, a layer that is its map's only one
+   * switches the map to its own projection instead (MapML.js "Path B").
+   *
+   * Returns `true` when a re-fetch or a projection switch was kicked
+   * off (caller bails); `false` when the projection matches, or no
+   * matching alternate exists on a map with other layers (a fetched doc
+   * then finalises its load with a console warn and the layer is
+   * disabled). Matches
    * MapML.js's `selectAlternateOrChangeProjection` at
    * `src/layer.js:409-433`.
    *
@@ -2358,6 +2368,18 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
       }
     }
     if (alternate === null) {
+      // MapML.js "Path B": the map's only layer, in another projection,
+      // switches the map to its own (a link traversal that replaces every
+      // layer relies on it). The viewer's switch re-attaches this layer,
+      // which then loads in the matching projection; until then a fetched
+      // doc stays unloaded, so `whenReady()` settles after the switch, as
+      // MapML.js's does.
+      const viewer = this.viewer;
+      if (viewer && viewer.layers.length === 1 && isMapmlProjection(layerProj)) {
+        console.log(`Changing map projection to match layer: ${layerProj}`);
+        viewer.projection = layerProj;
+        return true;
+      }
       // Only a fetched doc warns: it asked for a resource that turned
       // out to be unusable. Inline content stays put and is left
       // disabled by the usual extent tally.

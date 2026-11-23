@@ -72,10 +72,10 @@ export function featureLinkFromElement(a: Element | null): FeatureLinkProperties
  *     every layer (`_parent`) or replaces the owning layer (`_self` and
  *     anything else, keeping its opacity).
  *
- * Unless the link is `inplace`, once the new layer is ready (and, for
- * `_parent`, the map's projection has changed or 5 s have passed) the
- * map zooms to the hash location, or else to the new layer; then focus
- * returns to the map.
+ * Unless the link is `inplace`, once the new layer is ready (and, if it
+ * has changed the map's projection, the change has finished or 5 s have
+ * passed) the map zooms to the hash location, or else to the new layer;
+ * then focus returns to the map.
  *
  * `owningLayer` is the `<map-layer>` holding the linked feature (MapML.js
  * passes its Leaflet layer).
@@ -135,24 +135,31 @@ export function handleFeatureLink(
         viewer.lon = zoomTo.lng;
         viewer.zoom = zoomTo.z;
       }
-      // Only `_parent` can change the projection (it replaces every layer).
-      const promises: Promise<unknown>[] = [layer.whenReady()];
-      if (target === '_parent') {
-        promises.push(
-          new Promise<void>((resolve) => {
-            const timeout = setTimeout(resolve, 5000);
-            viewer.addEventListener(
-              'map-projectionchange',
-              () => {
-                clearTimeout(timeout);
-                resolve();
-              },
-              { once: true }
-            );
-          })
-        );
-      }
-      Promise.all(promises)
+      // The map's projection changes when the new layer is left alone on it
+      // in another projection (MapML.js `selectAlternateOrChangeProjection`):
+      // after a `_parent` link, or a `_self` link from the map's only layer.
+      // Listen from now on, so the event can't be missed, and once the layer
+      // is ready wait for it if the projection has changed, so that the zoom
+      // below comes after the change has restored the view instead of being
+      // undone by it.
+      const projection = viewer.projection;
+      let onProjectionChange = (): void => {};
+      const projectionChanged = new Promise<void>((resolve) => {
+        const timeout = setTimeout(resolve, 5000);
+        onProjectionChange = () => {
+          clearTimeout(timeout);
+          resolve();
+        };
+        viewer.addEventListener('map-projectionchange', onProjectionChange, { once: true });
+      });
+      layer
+        .whenReady()
+        .then(() => {
+          if (viewer.projection !== projection) return projectionChanged;
+          viewer.removeEventListener('map-projectionchange', onProjectionChange);
+          onProjectionChange();
+          return undefined;
+        })
         .then(() => {
           if (!inPlace && zoomTo) viewer.zoomTo(zoomTo.lat, zoomTo.lng, zoomTo.z);
           else if (!inPlace) layer.zoomTo();
