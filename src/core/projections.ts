@@ -455,3 +455,27 @@ export function getTiledCrs(projection: string): TiledCrs | undefined {
 export function tiledCrs(projection: string): TiledCrs {
   return getTiledCrs(projection) ?? OSMTILE;
 }
+
+/**
+ * The zoom level of `to` whose scale is nearest that of `from` at `zoom`,
+ * so that a projection change keeps the scale rather than the zoom number
+ * (which means a different scale in each CRS). Nearest is by ratio of the
+ * resolutions in metres per pixel (scale is multiplicative), the coarser
+ * level on a tie; a degree of a geographic CRS counts as 2π·6378137/360 m,
+ * as OpenLayers' EPSG:4326 does. Ports MapML.js `Util.nearestScaleZoom`.
+ */
+export function nearestScaleZoom(from: string, zoom: number, to: string): number {
+  const metresPerUnit = (crs: TiledCrs): number =>
+    /\+proj=(longlat|latlong|lonlat|latlon)\b/.test(crs.proj4) ? (2 * Math.PI * 6378137) / 360 : 1;
+  const fromCrs = tiledCrs(from);
+  const toCrs = tiledCrs(to);
+  const level = Math.max(0, Math.min(fromCrs.resolutions.length - 1, Math.round(zoom)));
+  const target = fromCrs.resolutions[level]! * metresPerUnit(fromCrs);
+  const distance = (i: number): number =>
+    Math.abs(Math.log((toCrs.resolutions[i]! * metresPerUnit(toCrs)) / target));
+  let best = 0;
+  for (let i = 1; i < toCrs.resolutions.length; i++) {
+    if (distance(i) < distance(best)) best = i;
+  }
+  return best;
+}

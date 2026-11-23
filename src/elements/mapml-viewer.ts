@@ -24,6 +24,7 @@ import {
 } from '../core/projection';
 import { isMapmlView, isViewAvailable, viewProfile, type MapmlView } from '../core/view';
 import { VIEWER_SELECTOR } from '../core/shadow';
+import { nearestScaleZoom } from '../core/projections';
 import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
 import { isFlatView } from '../renderer/mapLibreMap';
 import type { RendererInitOptions } from '../renderer/MapRenderer';
@@ -1429,9 +1430,10 @@ ${debugOverlayCss}`;
   /**
    * Redraw the map in the CRS `projection` now names. Ports the
    * `projection` case of MapML.js's `attributeChangedCallback`
-   * (`src/mapml-viewer.js`): keep the location and MapML zoom, switch the
-   * map's CRS, re-attach every `<map-layer>` so it rebuilds in the new
-   * CRS, wait for them, re-apply the layers' zoom range and the view,
+   * (`src/mapml-viewer.js`): keep the location and the scale (the zoom
+   * nearest it, {@link nearestScaleZoom}), switch the map's CRS,
+   * re-attach every `<map-layer>` so it rebuilds in the new CRS, wait
+   * for them, re-apply the layers' zoom range and the view,
    * start the history over, rebuild the debug overlay, and only then
    * dispatch `map-projectionchange` — on a timer, so each extent's
    * `disabled` has settled by the time listeners read it. A value that
@@ -1442,7 +1444,9 @@ ${debugOverlayCss}`;
     await this.whenReady();
     const projection = this.projection;
     if (!this.#connected || projection === this.#drawnProjection) return;
-    const { lat, lon, zoom } = this;
+    // Keep the location, and the scale rather than the zoom number.
+    const { lat, lon } = this;
+    const zoom = nearestScaleZoom(this.#drawnProjection, this.zoom, projection);
     this.#drawnProjection = projection;
     this.#switchingProjection = true;
     try {

@@ -211,7 +211,10 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
 - Phase 6 — live projection switching *(done)*. Setting `projection` on
   a connected viewer redraws the map in the new CRS, ported from the
   `projection` case of MapML.js's `attributeChangedCallback`: keep
-  lat / lon / MapML zoom, switch the CRS (`renderer.setProjection`:
+  lat / lon and the scale (the MapML zoom nearest the current resolution
+  in metres per pixel, `nearestScaleZoom`; mapml-test CONTRACT.md
+  "Projection change" — until then the MapML zoom number was kept),
+  switch the CRS (`renderer.setProjection`:
   MapLibre projection, zoom scale and snapping, the projection's zoom
   range, the camera re-centred before anything draws), re-attach every
   `<map-layer>`, re-apply the layers' zoom range and the view, start
