@@ -228,6 +228,12 @@ export class FeatureFocusIndex implements FeatureIndexHost {
    * popup. See {@link FocusCaptionHandler}.
    */
   #onFocusCaption: FocusCaptionHandler;
+  /**
+   * Renderer-supplied callback for the link preview: the linked item a
+   * key was released on, or `null` when a key is pressed on a stop
+   * (MapML.js path.js `attachLinkHandler`'s `keyup` / `keydown`).
+   */
+  #onLinkPreview: (item: FeatureFocusItem | null) => void;
   /** Host container appended between canvas + controls. */
   #container: HTMLDivElement;
   /**
@@ -268,13 +274,15 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     onFocusCaption: FocusCaptionHandler = () => {},
     onActivateLink: ActivateFeatureLinkHandler = () => {},
     closePopup: () => void = () => {},
-    toMapmlZoom: (nativeZoom: number) => number = (z) => z
+    toMapmlZoom: (nativeZoom: number) => number = (z) => z,
+    onLinkPreview: (item: FeatureFocusItem | null) => void = () => {}
   ) {
     this.#map = map;
     this.#toMapmlZoom = toMapmlZoom;
     this.#locale = locale;
     this.#openPopup = openPopup;
     this.#onFocusCaption = onFocusCaption;
+    this.#onLinkPreview = onLinkPreview;
     this.#onActivateLink = onActivateLink;
     this.#closePopup = closePopup;
 
@@ -328,6 +336,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     this.#container.addEventListener('focusin', this.#onFocusIn);
     this.#container.addEventListener('focusout', this.#onFocusOut);
     this.#container.addEventListener('keydown', this.#onKeyDown);
+    this.#container.addEventListener('keyup', this.#onKeyUp);
   }
 
   /** Replace the focus set for `sourceId` (empty array clears it). */
@@ -575,6 +584,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     this.#container.removeEventListener('focusin', this.#onFocusIn);
     this.#container.removeEventListener('focusout', this.#onFocusOut);
     this.#container.removeEventListener('keydown', this.#onKeyDown);
+    this.#container.removeEventListener('keyup', this.#onKeyUp);
     this.#container.remove();
     this.#entries.clear();
     this.#bySource.clear();
@@ -871,11 +881,17 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     this.#focusRing.style.height = `${Math.round(h)}px`;
   };
 
+  #onKeyUp = (e: KeyboardEvent): void => {
+    const entry = this.#sorted.find((entry) => entry.proxy === e.target);
+    if (entry?.item.hasLink) this.#onLinkPreview(entry.item);
+  };
+
   #onKeyDown = (e: KeyboardEvent): void => {
     const target = e.target;
     if (!(target instanceof HTMLButtonElement)) return;
     const idx = this.#sorted.findIndex((entry) => entry.proxy === target);
     if (idx < 0) return;
+    this.#onLinkPreview(null);
     switch (e.key) {
       case 'ArrowLeft':
       case 'ArrowUp': {

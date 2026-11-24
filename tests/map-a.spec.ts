@@ -28,7 +28,6 @@ import { expect, test, type Page } from './hermetic-test';
  *     (grafts a `<map-title>` so the resulting layer is identifiable).
  *
  * Deferred:
- *   - Link-preview hover toast (`.mapml-link-preview`).
  *   - Visited-state styling.
  */
 

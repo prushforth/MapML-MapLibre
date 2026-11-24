@@ -36,10 +36,11 @@ import type { MapmlViewer } from './mapml-viewer';
  *
  * Deliberately out of scope for the first slice:
  *
- *   - Link-preview hover toast (MapML.js's `.mapml-link-preview` div
- *     showing the resolved `href` on hover).
  *   - Visited-state styling (MapML.js sets `.map-a-visited` + a
  *     purple stroke on the source path after activation).
+ *
+ * The link preview (MapML.js's `.mapml-link-preview` toast showing
+ * the resolved `href`) is the renderer's, see `MapLibreRenderer`.
  */
 export class MapA extends HTMLElement {
   static readonly observedAttributes = ['href', 'target', 'type', 'inplace'] as const;

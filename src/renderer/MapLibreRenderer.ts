@@ -91,6 +91,13 @@ export class MapLibreRenderer implements MapRenderer {
   #featurePopup: maplibregl.Popup | undefined;
 
   /**
+   * MapML.js's link preview (path.js `attachLinkHandler`): a
+   * `.mapml-link-preview` toast at the map's bottom left showing the
+   * resolved `href` of the link under the pointer, or of the linked
+   * stop a key was released on.
+   */
+  #linkPreview: HTMLDivElement | undefined;
+  /**
    * Click-scoped popup for `<map-properties>` content. A separate
    * instance from {@link #featurePopup} so hover-caption + click-open
    * can coexist without stomping each other (MapLibre's `Popup` is
@@ -390,8 +397,14 @@ export class MapLibreRenderer implements MapRenderer {
       () => {
         this.#featureContentPopup?.remove();
       },
-      (nativeZoom) => this.toMapmlZoom(nativeZoom)
+      (nativeZoom) => this.toMapmlZoom(nativeZoom),
+      (item) => this.#setLinkPreview(item?.properties.linkHref)
     );
+    this.#linkPreview = document.createElement('div');
+    this.#linkPreview.className = 'mapml-link-preview';
+    this.#linkPreview.hidden = true;
+    this.#linkPreview.appendChild(document.createElement('p'));
+    map.getContainer().appendChild(this.#linkPreview);
 
     // Build the FeatureHandle environment: bound event handlers, a
     // focus-items publisher, and a "last composite gone" callback
@@ -684,6 +697,8 @@ export class MapLibreRenderer implements MapRenderer {
     this.#featureContentPopup = undefined;
     this.#featureFocusIndex?.destroy();
     this.#featureFocusIndex = undefined;
+    this.#linkPreview?.remove();
+    this.#linkPreview = undefined;
     this.#popupSourceProxy = null;
     this.#popupSourceItem = null;
     this.#popupFeatures = [];
@@ -1016,6 +1031,7 @@ export class MapLibreRenderer implements MapRenderer {
     const map = this.#map;
     if (!map) return;
     map.getCanvas().style.cursor = 'pointer';
+    this.#updateLinkPreviewFromCursor(e);
     // Defer to the shared painter-order pick so the topmost feature
     // wins when concentric layers overlap (e.g. a point on top of a
     // polygon fill — MapLibre fires `mouseenter` per layer with no
@@ -1024,12 +1040,14 @@ export class MapLibreRenderer implements MapRenderer {
   };
 
   #onFeatureMove = (e: maplibregl.MapLayerMouseEvent): void => {
+    this.#updateLinkPreviewFromCursor(e);
     this.#updateFeaturePopupFromCursor(e);
   };
 
   #onFeatureLeave = (e: maplibregl.MapLayerMouseEvent): void => {
     const map = this.#map;
     if (!map) return;
+    this.#updateLinkPreviewFromCursor(e);
     // While the content popup is open the hover popup is suppressed
     // (see `#updateFeaturePopupFromCursor`); nothing to swap onto.
     // Reset the cursor + retract state so a subsequent close of the
@@ -1781,6 +1799,31 @@ export class MapLibreRenderer implements MapRenderer {
       return;
     }
   };
+
+  /**
+   * Show the link a click here would follow (a linked sub-part, else
+   * the topmost linked feature) in the link preview, or hide it.
+   */
+  #updateLinkPreviewFromCursor(e: maplibregl.MapLayerMouseEvent): void {
+    const part = this.#featureFocusIndex?.linkedPartAt(e.point) ?? null;
+    const href =
+      part?.properties.linkHref ?? this.#pickTopFeature(e, 'linkHref')?.properties?.linkHref;
+    this.#setLinkPreview(href);
+  }
+
+  /** Show `href` (resolved, as MapML.js does with an `<a>`), or hide the preview. */
+  #setLinkPreview(href: unknown): void {
+    const preview = this.#linkPreview;
+    if (!preview) return;
+    if (typeof href !== 'string' || href === '') {
+      preview.hidden = true;
+      return;
+    }
+    const resolver = document.createElement('a');
+    resolver.href = href;
+    preview.firstElementChild!.textContent = resolver.href;
+    preview.hidden = false;
+  }
 
   /**
    * Update (or open) the feature-caption popup with whatever the

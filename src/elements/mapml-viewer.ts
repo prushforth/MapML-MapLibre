@@ -57,6 +57,7 @@ import { MapmlGeolocateControl } from '../controls/MapmlGeolocateControl';
 import { MapmlScaleControl } from '../controls/MapmlScaleControl';
 import { crosshairCss, crosshairSvg } from '../controls/crosshair.css';
 import { featurePopupCss } from '../renderer/featurePopup.css';
+import { linkPreviewCss } from '../renderer/linkPreview.css';
 import { featureFocusCss } from '../renderer/FeatureFocusIndex';
 import { FeatureIndexOverlay } from '../renderer/FeatureIndexOverlay';
 import { featureIndexOverlayCss } from '../renderer/featureIndexOverlay.css';
@@ -521,6 +522,7 @@ ${contextMenuCss}
 ${iconOverridesCss}
 ${crosshairCss}
 ${featurePopupCss}
+${linkPreviewCss}
 ${featureFocusCss}
 ${featureIndexOverlayCss}
 ${searchControlCss}
