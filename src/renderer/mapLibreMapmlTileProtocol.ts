@@ -69,6 +69,8 @@ export type MetaTileParsedCallback = (
     x: number;
     y: number;
     doc: XMLDocument;
+    /** The tile document's URL, for resolving relative URLs in it. */
+    url: string;
     runCount: number;
   }
 ) => void;
@@ -139,6 +141,8 @@ interface ParsedMetaTile {
    * fetch / parse failed.
    */
   doc: XMLDocument | null;
+  /** The URL {@link doc} was fetched from. */
+  url: string;
   /** Number of raster runs discovered for this cell (`runs.length`). */
   runCount: number;
 }
@@ -214,21 +218,21 @@ async function parseMetaTile(
       redirect: 'follow',
       headers: { Accept: 'text/mapml' }
     });
-    if (!response.ok) return { runs: [], doc: null, runCount: 0 };
+    if (!response.ok) return { runs: [], doc: null, url, runCount: 0 };
     text = await response.text();
   } catch {
     // Network failure / abort — blank cell, no features.
-    return { runs: [], doc: null, runCount: 0 };
+    return { runs: [], doc: null, url, runCount: 0 };
   }
 
   let doc: XMLDocument;
   try {
     doc = new DOMParser().parseFromString(text, 'application/xml');
   } catch {
-    return { runs: [], doc: null, runCount: 0 };
+    return { runs: [], doc: null, url, runCount: 0 };
   }
   if (doc.querySelector('parsererror')) {
-    return { runs: [], doc: null, runCount: 0 };
+    return { runs: [], doc: null, url, runCount: 0 };
   }
 
   // Match the requested cell exactly, in document order. Mirrors
@@ -258,10 +262,11 @@ async function parseMetaTile(
     x,
     y,
     doc,
+    url,
     runCount
   });
 
-  return { runs, doc, runCount };
+  return { runs, doc, url, runCount };
 }
 
 /**
@@ -324,6 +329,7 @@ export async function harvestMetaTile(
     x,
     y,
     doc: tile.doc,
+    url: tile.url,
     runCount: tile.runCount
   });
 }

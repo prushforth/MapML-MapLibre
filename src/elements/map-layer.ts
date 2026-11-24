@@ -23,6 +23,7 @@ import {
   type Mapml2GeojsonOptions
 } from '../core/mapml2geojson';
 import {
+  compareShadowIncludingTreeOrder,
   directChildMeta,
   shadowCrossingClosestByTag,
   shadowCrossingClosestViewer,
@@ -65,13 +66,18 @@ let nextLayerGroupId = 0;
 
 /**
  * Contract satisfied by every element that contributes CSS text to
- * a `<map-layer>`'s aggregated style. Currently just `<map-style>`;
- * `<map-link rel="stylesheet">` will implement the same shape once
- * Track D lands.
+ * a `<map-layer>`'s aggregated style: `<map-style>` (the element
+ * itself) and `<map-link rel="stylesheet">` (an object standing in
+ * for it, whose `node` is the link).
  */
 export interface StyleContributor {
   readonly cssText: string;
   readonly isActive: boolean;
+  /**
+   * The element whose place in the document places the contribution
+   * in the cascade, when the contributor isn't that element itself.
+   */
+  readonly node?: Node;
 }
 
 /**
@@ -255,10 +261,11 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
    * {@link PaintOverrides} bundle to the renderer via
    * {@link ../renderer/MapRenderer.setFeatureStyle}.
    *
-   * Insertion order matches registration order, which (for elements
-   * connected during initial parse) matches DOM order — CSS cascade
-   * "later wins for equal specificity" falls out naturally from the
-   * compiled `["case", …]` walking the rules in registration order.
+   * Registration order is NOT cascade order: a stylesheet link
+   * registers when it has fetched its CSS, after `<map-style>`s that
+   * follow it. {@link featureStyleRules} sorts them back into
+   * (shadow-including) document order, so CSS's "later wins for equal
+   * specificity" holds.
    */
   #styles = new Set<StyleContributor>();
   /** Microtask coalescing flag for {@link notifyStylesChanged}. */
@@ -916,38 +923,42 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // Layer may have disconnected while we awaited the initial load.
     if (!this.isConnected || this.viewer !== viewer) return;
     if (this.#featureHandle === null) return;
-    const rules: CompiledRule[] = [];
-    for (const style of this.#styles) {
-      if (!style.isActive) continue;
-      const compiled = compileMapStyle(style.cssText);
-      for (const w of compiled.warnings) console.warn(w);
-      rules.push(...compiled.rules);
-    }
+    const rules = this.featureStyleRules({ warn: true });
     const overrides = compilePaintOverrides(rules);
     this.#featureHandle.setStyle(overrides);
   }
 
   /**
-   * Compile this layer's active `<map-style>` contributors into
-   * MapLibre paint overrides — the same bundle `#rebuildStyles`
-   * pushes to the layer's aggregated feature source.
+   * Compile this layer's active style contributors, in cascade order,
+   * into the rules `#rebuildStyles` turns into paint overrides for the
+   * layer's aggregated feature source.
    *
    * Exposed for `<map-link rel="tile" type="text/mapml">`, whose
    * harvested `<map-feature>`s render on a *link-owned* GeoJSON source
    * (not the layer's aggregated source) yet must paint identically:
    * the link re-reads this on each tile flush so late-loading
-   * `<map-style>` blocks are picked up without a subscription.
+   * `<map-style>` blocks are picked up without a subscription, and
+   * follows it with the rules of the tiles' own styles.
    *
    * @internal
    */
-  featurePaintOverrides(): PaintOverrides {
-    const rules: CompiledRule[] = [];
+  featureStyleRules({ warn = false } = {}): CompiledRule[] {
+    const placed: [StyleContributor, Node][] = [];
+    const unplaced: StyleContributor[] = [];
     for (const style of this.#styles) {
       if (!style.isActive) continue;
+      const node = style instanceof Node ? style : style.node;
+      if (node?.isConnected) placed.push([style, node]);
+      else unplaced.push(style);
+    }
+    placed.sort(([, a], [, b]) => compareShadowIncludingTreeOrder(a, b));
+    const rules: CompiledRule[] = [];
+    for (const style of [...placed.map(([s]) => s), ...unplaced]) {
       const compiled = compileMapStyle(style.cssText);
+      if (warn) for (const w of compiled.warnings) console.warn(w);
       rules.push(...compiled.rules);
     }
-    return compilePaintOverrides(rules);
+    return rules;
   }
 
   /**

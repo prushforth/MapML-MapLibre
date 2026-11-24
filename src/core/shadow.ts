@@ -103,6 +103,40 @@ export function shadowCrossingClosestBySelector(
   return null;
 }
 
+/**
+ * Sort comparator for shadow-including tree order: a node's position
+ * when the document is walked depth-first, entering each shadow root
+ * right after its host and before the host's own children.
+ * `compareDocumentPosition` can't do this: nodes in different shadow
+ * trees are merely "disconnected" to it. Used to put a layer's style
+ * sources, some grafted into shadow roots, in cascade order.
+ */
+export function compareShadowIncludingTreeOrder(a: Node, b: Node): number {
+  const pa = shadowIncludingPath(a);
+  const pb = shadowIncludingPath(b);
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return pa.length - pb.length;
+}
+
+/** Child indices from the root down to `node`; -1 steps into a shadow root. */
+function shadowIncludingPath(node: Node): number[] {
+  const path: number[] = [];
+  let current: Node = node;
+  for (let parent = current.parentNode; parent !== null; parent = current.parentNode) {
+    path.push(Array.prototype.indexOf.call(parent.childNodes, current));
+    if (parent instanceof ShadowRoot) {
+      path.push(-1);
+      current = parent.host;
+    } else {
+      current = parent;
+    }
+  }
+  return path.reverse();
+}
+
 /** Resolve the owning viewer of `start`, crossing shadow boundaries. */
 export function shadowCrossingClosestViewer(start: Element): Element | null {
   return shadowCrossingClosestBySelector(start, VIEWER_SELECTOR);

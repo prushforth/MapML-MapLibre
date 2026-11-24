@@ -52,6 +52,8 @@ import { tileZoomOffset, wholeMapmlZoom } from '../core/zoomScale';
 import { tiledCrs } from '../core/projections';
 import { quadZoomForLevel } from '../renderer/regrid';
 import { isWebMercatorProjection } from '../core/projection';
+import { compileMapStyle, type CompiledRule } from '../core/mapStyleCompiler';
+import { compilePaintOverrides } from '../core/paintExpressions';
 
 let nextLinkId = 0;
 
@@ -156,6 +158,41 @@ const VECTOR_TILE_TYPES: readonly string[] = [
  * element can route it correctly.
  */
 const MAPLIBRE_STYLE_JSON_TYPE = 'application/vnd.maplibre-style+json';
+
+/**
+ * A style source of a text/mapml tile document: a `<map-style>`'s CSS,
+ * or the resolved URL of a `<map-link rel="stylesheet">`.
+ */
+type TileStyleSource = { cssText: string } | { href: string };
+
+/**
+ * CSS of the stylesheets text/mapml tile documents link to, by URL
+ * (empty after a failed fetch). Every tile of a layer usually links the
+ * same ones, so each is fetched once.
+ */
+const tileStylesheetText = new Map<string, string>();
+const tileStylesheetFetches = new Map<string, Promise<void>>();
+
+function loadTileStylesheet(url: string): Promise<void> {
+  let pending = tileStylesheetFetches.get(url);
+  if (pending === undefined) {
+    pending = fetch(url)
+      .then((response) => {
+        if (response.ok) return response.text();
+        console.warn(
+          `<map-link rel="stylesheet" href="${url}"> in a tile: ` +
+            `HTTP ${response.status}; ignoring.`
+        );
+        return '';
+      })
+      .catch(() => '')
+      .then((text) => {
+        tileStylesheetText.set(url, text);
+      });
+    tileStylesheetFetches.set(url, pending);
+  }
+  return pending;
+}
 
 /**
  * Selector for finding an applicable MapLibre-style JSON stylesheet
@@ -287,6 +324,13 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    */
   #mapmlTileFeatures = new Map<string, GeoJSON.Feature[]>();
   /**
+   * The style sources of each harvested tile document, in document
+   * order, keyed like {@link #mapmlTileFeatures}. They apply after the
+   * layer's own styles, as in MapML.js, which renders them inside the
+   * tile, within the layer.
+   */
+  #mapmlTileStyles = new Map<string, TileStyleSource[]>();
+  /**
    * The tile zoom currently backing {@link #mapmlTileFeatures}. When a
    * parsed tile arrives at a different zoom (pan across a zoom change,
    * or GeoServer over-zoom clamping), the accumulated features are
@@ -308,7 +352,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * `null` when the link is not (or no longer) a stylesheet. Set in
    * `#applyStylesheet`, cleared in `#teardown`.
    */
-  #stylesheetContributor: { cssText: string; isActive: boolean } | null = null;
+  #stylesheetContributor: { cssText: string; isActive: boolean; node: Node } | null = null;
   /**
    * The `<map-layer>` we registered the stylesheet contributor with.
    * Captured at register time so `#teardown` can unregister even
@@ -1240,6 +1284,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     x: number;
     y: number;
     doc: XMLDocument;
+    url: string;
     runCount: number;
   }): void {
     if (!this.#connected) return;
@@ -1253,7 +1298,56 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // moveend, which lets a mid-flight zoom-transition parse land
     // without wiping the last-visible frame's features.
     this.#mapmlTileFeatures.set(info.key, this.#harvestFeatures(info.doc));
+    this.#mapmlTileStyles.set(info.key, this.#harvestTileStyles(info.doc, info.url));
     this.#scheduleMapmlFeatureFlush();
+  }
+
+  /**
+   * The `<map-style>`s and `<map-link rel="stylesheet">`s of a parsed
+   * tile document, in document order. A linked stylesheet not yet
+   * fetched is fetched, and the features restyled once it has been.
+   */
+  #harvestTileStyles(doc: XMLDocument, url: string): TileStyleSource[] {
+    const out: TileStyleSource[] = [];
+    for (const el of doc.querySelectorAll('map-style, map-link[rel="stylesheet"]')) {
+      if (el.localName === 'map-style') {
+        out.push({ cssText: el.textContent ?? '' });
+        continue;
+      }
+      const href = el.getAttribute('href');
+      if (href === null || el.hasAttribute('disabled')) continue;
+      if (el.getAttribute('type') === MAPLIBRE_STYLE_JSON_TYPE) continue;
+      let resolved: string;
+      try {
+        resolved = new URL(href, url).href;
+      } catch {
+        continue;
+      }
+      out.push({ href: resolved });
+      if (!tileStylesheetText.has(resolved)) {
+        void loadTileStylesheet(resolved).then(() => this.#scheduleMapmlFeatureFlush());
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The rules of the harvested tiles' styles. Tiles of one layer
+   * usually carry the same styles; those are compiled once.
+   */
+  #tileStyleRules(): CompiledRule[] {
+    const rules: CompiledRule[] = [];
+    const seen = new Set<string>();
+    for (const sources of this.#mapmlTileStyles.values()) {
+      const texts = sources.map((source) =>
+        'cssText' in source ? source.cssText : (tileStylesheetText.get(source.href) ?? '')
+      );
+      const key = texts.join('\u0000');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      for (const text of texts) rules.push(...compileMapStyle(text).rules);
+    }
+    return rules;
   }
 
   /**
@@ -1303,7 +1397,8 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
 
   /**
    * Rebuild the link-owned GeoJSON source from every harvested tile and
-   * re-apply the enclosing `<map-layer>`'s compiled paint. The paint
+   * re-apply the enclosing `<map-layer>`'s compiled paint, followed by
+   * the tiles' own styles. The paint
    * re-read each flush lets late-loading `<map-style>` blocks land
    * without a style subscription — tiles keep arriving, so a flush
    * always follows a style load.
@@ -1321,8 +1416,12 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       f.id = i;
     });
     handle.setData({ type: 'FeatureCollection', features });
-    const overrides = this.parentLayer?.featurePaintOverrides();
-    if (overrides) handle.setStyle(overrides);
+    const layer = this.parentLayer;
+    if (layer) {
+      handle.setStyle(
+        compilePaintOverrides([...layer.featureStyleRules(), ...this.#tileStyleRules()])
+      );
+    }
   }
 
   /**
@@ -1401,6 +1500,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       const ky = Number(parts[2]);
       if (kz !== z || kx < x0 || kx > x1 || ky < y0 || ky > y1) {
         this.#mapmlTileFeatures.delete(key);
+        this.#mapmlTileStyles.delete(key);
         changed = true;
       }
     }
@@ -2382,7 +2482,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // layer's aggregator sees the mutated `cssText` without a
     // register / unregister flap.)
     if (this.#stylesheetContributor === null) {
-      this.#stylesheetContributor = { cssText: '', isActive: false };
+      this.#stylesheetContributor = { cssText: '', isActive: false, node: this };
       this.#stylesheetOwner = owner;
       owner.registerStyle(this.#stylesheetContributor);
     } else if (this.#stylesheetOwner !== owner) {
@@ -2870,6 +2970,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     }
     this.#mapmlTileHandle = undefined;
     this.#mapmlTileFeatures.clear();
+    this.#mapmlTileStyles.clear();
     this.#mapmlActiveZoom = undefined;
     this.#mapTiles.clear();
     // Mirror of the `#apply()` revalidation — removing the last
