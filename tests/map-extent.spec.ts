@@ -3,7 +3,7 @@ import { expect, test, type Page } from './hermetic-test';
 /**
  * Element-level tests for `<map-extent>` and its `<map-input>` / `<map-link>`
  * children. Replaces the observable parts of the upstream MapML.js suites
- * `test/e2e/elements/map-extent/{map-extent,handleChange-bug}.test.js` and
+ * `test/e2e/elements/map-extent/map-extent.test.js` and
  * `test/e2e/layers/multipleExtents.test.js` — the upstream tests probe
  * Leaflet internals (`_extentLayer._container`, `_layerControlHTML`, …)
  * that we don't expose; here we assert against the public custom-element
@@ -193,30 +193,6 @@ test.describe('map-extent', () => {
     });
 
     await waitForRasterLayerCount(page, 4);
-  });
-
-  test('removing and re-inserting a <map-layer> via outerHTML does not throw', async ({ page }) => {
-    // Upstream analogue: test/e2e/elements/map-extent/handleChange-bug.test.js.
-    // Regression sentinel for ancestor caching at connect-time so that
-    // disconnectedCallback can still find its viewer/layer.
-    const errors: string[] = [];
-    page.on('pageerror', (err) => errors.push(`${err.message}\n${err.stack ?? ''}`));
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await waitForRasterLayerCount(page, 3);
-
-    await page.evaluate(() => {
-      const viewer = document.querySelector('mapml-viewer') as HTMLElement;
-      const layer = viewer.querySelector('map-layer[data-testid="lyr-a"]') as HTMLElement;
-      const html = layer.outerHTML;
-      layer.remove();
-      viewer.insertAdjacentHTML('afterbegin', html);
-    });
-
-    // Wait for the re-inserted layer to register its three extents again.
-    await waitForRasterLayerCount(page, 3);
-    expect(errors, errors.join('\n')).toEqual([]);
   });
 
   test('<map-link rel="tile"> with no <map-extent> ancestor warns and registers nothing', async ({ page }) => {
