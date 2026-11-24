@@ -521,6 +521,13 @@ export interface MapRenderer {
    */
   getFitZoom(bounds: PcrsBounds): number;
   /**
+   * MapML.js `Util.getMaxZoom(bounds, map, minZoom, maxZoom)`: the deepest
+   * whole MapML level showing all of PCRS `bounds`, searched from the
+   * current zoom. `maxZoom` stops a search that zooms in and `minZoom` one
+   * that zooms out, so the result can be outside `[minZoom, maxZoom]`.
+   */
+  getMaxZoom(bounds: PcrsBounds, minZoom: number, maxZoom: number): number;
+  /**
    * Switch the presentation / camera regime: sets the MapLibre projection
    * and enables or disables interactive rotation + tilt for the given view.
    */

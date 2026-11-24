@@ -560,6 +560,50 @@ export class MapLibreRenderer implements MapRenderer {
       : this.getZoom();
   }
 
+  getMaxZoom(bounds: PcrsBounds, minZoom: number, maxZoom: number): number {
+    const map = this.#map;
+    if (!map) return this.getZoom();
+    const p = this.#projection;
+    const { clientWidth: w, clientHeight: h } = map.getContainer();
+    const cx = (bounds.min[0] + bounds.max[0]) / 2;
+    const cy = (bounds.min[1] + bounds.max[1]) / 2;
+    // The viewport centred on `bounds` at `zoom`, its corners rounded to
+    // whole TCRS pixels, contains `bounds`.
+    const fits = (zoom: number): boolean => {
+      const c = pcrsToTcrs(p, cx, cy, zoom);
+      const [minX, maxY] = tcrsToPcrs(
+        p,
+        Math.round(c.horizontal - w / 2),
+        Math.round(c.vertical - h / 2),
+        zoom
+      );
+      const [maxX, minY] = tcrsToPcrs(
+        p,
+        Math.round(c.horizontal + w / 2),
+        Math.round(c.vertical + h / 2),
+        zoom
+      );
+      return (
+        minX <= bounds.min[0] &&
+        minY <= bounds.min[1] &&
+        maxX >= bounds.max[0] &&
+        maxY >= bounds.max[1]
+      );
+    };
+    let zoom = Math.round(this.getZoom());
+    let contains = fits(zoom);
+    const zoomIn = contains;
+    while (
+      (!zoomIn && !contains && zoom - 1 >= minZoom) ||
+      (zoomIn && contains && zoom + 1 <= maxZoom)
+    ) {
+      zoom += zoomIn ? 1 : -1;
+      contains = fits(zoom);
+    }
+    if (zoomIn && zoom - 1 >= 0 && !(zoom === maxZoom && contains)) zoom--;
+    return zoom;
+  }
+
   /**
    * The view's camera profile, drawn in the viewer's projection. OSMTILE
    * uses the view's MapLibre projection (`mercator` / `globe`); any other

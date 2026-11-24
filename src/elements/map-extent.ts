@@ -473,8 +473,9 @@ export class MapExtent extends HTMLElement {
   /**
    * Pan + zoom the viewer to this extent: MapML.js's
    * `map.setView(center, Util.getMaxZoom(bounds, map, minZoom, maxZoom))`
-   * — the PCRS box's centre at the deepest whole level that shows it,
-   * clamped to `[minZoom, maxZoom]` (`renderer.fitPcrsBounds`).
+   * — the PCRS box's centre at the deepest whole level that shows it
+   * (`renderer.getMaxZoom`), even when that is outside the extent's zoom
+   * range.
    */
   zoomTo(): void {
     const renderer = this.viewer?.renderer;
@@ -482,10 +483,9 @@ export class MapExtent extends HTMLElement {
     if (!renderer || !map) return;
     const ext = this.extent;
     if (ext === null) return;
-    renderer.fitPcrsBounds(extentPcrsBounds(ext), {
-      minZoom: ext.zoom.minZoom,
-      maxZoom: ext.zoom.maxZoom
-    });
+    const bounds = extentPcrsBounds(ext);
+    const zoom = renderer.getMaxZoom(bounds, ext.zoom.minZoom, ext.zoom.maxZoom);
+    renderer.fitPcrsBounds(bounds, { minZoom: zoom, maxZoom: zoom });
   }
 
   /**
