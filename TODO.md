@@ -57,8 +57,9 @@ tests-migration.md). Disposition of the previously-remaining items:
 3. **Step layers** — *skip (out of scope for v1).* `featureStep` /
    `imageStep` / `tileStep` multi-zoom-level scaling
    (`layers/step/*`). Not planned.
-4. **Touch-device layer-control expand** — *unverified*; not yet tested
-   on a real touch device.
+4. **Touch-device layer-control expand** — *done.* Tested with emulated
+   touch (tap, long press) in mapml-test test/e2e/core/touchDevice.test.js;
+   not yet tried on a real touch device.
 
 ## Non-OSMTILE projections (WGS84 / CBMTILE / APSTILE / custom)  *(in progress)*
 
@@ -1181,16 +1182,11 @@ starting" \u2192 "further out".
   [tests/static-attribute.spec.ts](tests/static-attribute.spec.ts).
   Reference: `_toggleStatic` in `../MapML.js/src/mapml-viewer.js` /
   `../MapML.js/test/e2e/mapml-viewer/staticAttribute.test.js`.
-- **Touch: tap the layer control to expand** — on mobile touch
-  devices the layer control should expand on tap / long-press. MapML.js
-  gets this from Leaflet's default touch handlers; the LayerControl
-  today only responds to mouse click / hover. Upstream:
-  [../MapML.js/test/e2e/core/touchDevice.test.js](../MapML.js/test/e2e/core/touchDevice.test.js).
-  *(Related: long-press → **map** context menu now ships — see
-  `#bindToCanvas` in [src/controls/ContextMenu.ts](src/controls/ContextMenu.ts)
-  and the `ContextMenu long-press (touch)` tests in
-  [tests/context-menu.spec.ts](tests/context-menu.spec.ts). This item is
-  only the layer-control tap-to-expand affordance.)*
+- **Touch: tap the layer control to expand** — *done.* A tap or a long
+  press on the closed layer control opens it (and no menu), a tap on the
+  map closes it, and a long press on the map opens the map menu
+  (`#bindToCanvas` in [src/controls/ContextMenu.ts](src/controls/ContextMenu.ts)).
+  Tests: mapml-test test/e2e/core/touchDevice.test.js.
 - **`queryableMapExtent` combination smoke test** — combination
   coverage: a `<map-layer src="…">` whose fetched doc contains a
   `<map-extent>` with a `<map-link rel="query">`. Each piece is
