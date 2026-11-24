@@ -160,6 +160,14 @@ const VECTOR_TILE_TYPES: readonly string[] = [
 const MAPLIBRE_STYLE_JSON_TYPE = 'application/vnd.maplibre-style+json';
 
 /**
+ * Headers for fetching a CSS stylesheet: the Accept header browsers send
+ * for `<link rel="stylesheet">`. A server can answer a plain fetch of a
+ * .css URL with something else; Vite's dev server sends a JavaScript
+ * module that injects the CSS.
+ */
+const CSS_FETCH_INIT: RequestInit = { headers: { Accept: 'text/css,*/*;q=0.1' } };
+
+/**
  * A style source of a text/mapml tile document: a `<map-style>`'s CSS,
  * or the resolved URL of a `<map-link rel="stylesheet">`.
  */
@@ -176,7 +184,7 @@ const tileStylesheetFetches = new Map<string, Promise<void>>();
 function loadTileStylesheet(url: string): Promise<void> {
   let pending = tileStylesheetFetches.get(url);
   if (pending === undefined) {
-    pending = fetch(url)
+    pending = fetch(url, CSS_FETCH_INIT)
       .then((response) => {
         if (response.ok) return response.text();
         console.warn(
@@ -1314,8 +1322,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
         out.push({ cssText: el.textContent ?? '' });
         continue;
       }
-      const href = el.getAttribute('href');
-      if (href === null || el.hasAttribute('disabled')) continue;
+      // An empty href fetches nothing, as for an HTML <link>.
+      const href = el.getAttribute('href')?.trim() ?? '';
+      if (href === '' || el.hasAttribute('disabled')) continue;
       if (el.getAttribute('type') === MAPLIBRE_STYLE_JSON_TYPE) continue;
       let resolved: string;
       try {
@@ -2497,7 +2506,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     const resolvedUrl = this.#resolveAgainstBase(href);
     let text: string;
     try {
-      const response = await fetch(resolvedUrl);
+      const response = await fetch(resolvedUrl, CSS_FETCH_INIT);
       if (!response.ok) {
         console.warn(
           `<map-link rel="stylesheet" href="${href}">: HTTP ${response.status}; ignoring.`
