@@ -794,7 +794,8 @@ export class MapmlSearchControl implements IControl {
       return;
     }
     if (typeof item.lat === 'number' && typeof item.lng === 'number') {
-      map.jumpTo({ center: [item.lng, item.lat], zoom: 14 });
+      // MapML zoom 14 (MapML.js setView), not MapLibre's: zoomTo converts.
+      this.#viewer.zoomTo(item.lat, item.lng, 14);
     }
   }
 
@@ -906,7 +907,7 @@ export class MapmlSearchControl implements IControl {
       const lat = coords[1];
       if (typeof lon === 'number' && typeof lat === 'number') {
         const zoom = readNumber(feature.properties?.['zoom']) ?? 14;
-        map.jumpTo({ center: [lon, lat], zoom });
+        this.#viewer.zoomTo(lat, lon, zoom);
       }
     }
   }
