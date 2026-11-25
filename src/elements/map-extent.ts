@@ -5,6 +5,7 @@ import {
   formatPcrsExtent,
   projectionMaxZoom,
   projectionPcrsBounds,
+  unionPcrsBounds,
   type MapmlExtent,
   type PcrsBounds
 } from '../core/crs';
@@ -290,12 +291,16 @@ export class MapExtent extends HTMLElement {
 
   /**
    * Bounds contributed by this extent to its parent layer's union, in
-   * PCRS meters. Sourced from:
+   * PCRS meters: the union of
    *
-   *   1. `<map-input type="location">` axis pair, via
-   *      {@link inputsToPcrsBounds}.
-   *   2. Direct-child `<map-meta name="extent">` (GCRS \u2192 PCRS).
-   *   3. `null` when neither is present.
+   *   1. its direct-child `<map-meta name="extent">` (GCRS \u2192 PCRS), and
+   *   2. its `<map-input type="location">` axis pair, via
+   *      {@link inputsToPcrsBounds},
+   *
+   * or `null` when neither is present. MapML.js's `_calculateBounds`
+   * starts from the extent's meta and extends it by each template
+   * link's bounds, so a meta box widens the inputs' box rather than
+   * being ignored beside it.
    *
    * The parent `<map-layer>` walks its extents' `pcrsBounds` and unions
    * them; when nothing contributes, the layer falls back to its own
@@ -306,10 +311,11 @@ export class MapExtent extends HTMLElement {
   get pcrsBounds(): PcrsBounds | null {
     const inputs = this.getInputs();
     const inputPcrs = inputsToPcrsBounds(inputs, this.units);
-    if (inputPcrs !== null) return inputPcrs;
-    const em = this.extentMeta;
-    if (em !== null) return em.bounds;
-    return null;
+    const metaPcrs = this.extentMeta?.bounds ?? null;
+    if (inputPcrs !== null && metaPcrs !== null) {
+      return unionPcrsBounds(metaPcrs, inputPcrs);
+    }
+    return inputPcrs ?? metaPcrs;
   }
 
   /**
@@ -551,6 +557,15 @@ export class MapExtent extends HTMLElement {
     // attached across the DOM move. Matches MapML.js's `data-moving`
     // contract in `src/map-extent.js`.
     if (this.closest('[data-moving]')) return;
+    // MapML.js waits (5 s) for `units` to name a defined projection, which
+    // may be a custom one yet to be defined, and then reports it as
+    // undefined. The port has no custom projections, so it reports at
+    // once. The extent stays disabled (#projectionMatch), as it draws
+    // nothing in MapML.js.
+    const rawUnits = this.getAttribute('units') || 'OSMTILE';
+    if (!isMapmlProjection(rawUnits)) {
+      reportError(new Error(`Undefined projection:${rawUnits}`));
+    }
     // Shadow-crossing lookups: remote-hosted extents (Slice B) sit
     // inside `<map-layer>`'s shadow root, so `Element.closest` alone
     // would stop at the shadow boundary and return null.
