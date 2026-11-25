@@ -2174,9 +2174,12 @@ ${debugOverlayCss}`;
    */
   applyExtentReorder(owningLayer: MapLayer, newOrder: readonly MapExtent[]): void {
     if (newOrder.length === 0) return;
+    // A remote layer's extents live in its shadow root (MapML.js appends
+    // to `layerEl.src ? layerEl.shadowRoot : layerEl`).
+    const root = owningLayer.contentRoot;
     for (const extent of newOrder) {
       extent.setAttribute('data-moving', '');
-      owningLayer.appendChild(extent);
+      root.appendChild(extent);
       extent.removeAttribute('data-moving');
     }
     // Reorder the extent groups within their owning layer's group.
