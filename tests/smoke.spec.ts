@@ -368,7 +368,10 @@ test.describe('element API', () => {
       (el as unknown as { projection: string }).projection = 'unknown';
     });
 
-    await expect.poll(() => warnings.find((w) => /Undefined projection: unknown/.test(w))).toBeDefined();
+    // As MapML.js, only once it has waited 5 s for the projection to be defined.
+    await expect
+      .poll(() => warnings.find((w) => /Undefined projection: unknown/.test(w)), { timeout: 10_000 })
+      .toBeDefined();
   });
 
   test('MapML.js projections (WGS84, CBMTILE, APSTILE) are accepted without warning', async ({ page }) => {

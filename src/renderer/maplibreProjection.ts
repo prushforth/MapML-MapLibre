@@ -1,9 +1,10 @@
 /**
  * MapML CRSs as MapLibre projections.
  *
- * OSMTILE is MapLibre's built-in `mercator`. Every other MapML CRS is
- * registered once per page with `maplibregl.addProjection` (MapLibre GL
- * JS ≥ 6.15), under its EPSG code: proj4 for lng/lat ↔ CRS, and the quad
+ * OSMTILE is MapLibre's built-in `mercator`. Every other MapML CRS,
+ * custom ones included, is registered once per page with
+ * `maplibregl.addProjection` (MapLibre GL JS ≥ 6.15), under its EPSG code
+ * ({@link mapLibreProjectionName}): proj4 for lng/lat ↔ CRS, and the quad
  * tile grid from `core/zoomScale.ts` {@link quadGrid}. The registry is
  * global and register-once, so every viewer on a page shares it.
  *
@@ -17,10 +18,16 @@ import projectionHandlerUrl from './projectionHandlerWorker.ts?worker&url';
 import { tiledCrs } from '../core/projections';
 import { quadGrid } from '../core/zoomScale';
 
-/** MapLibre's projection type for a MapML CRS: `mercator` or a registered name. */
+/**
+ * MapLibre's projection type for a MapML CRS: `mercator`, or the name it
+ * is registered under: its EPSG code, or for a custom projection (whose
+ * name MapML forbids a colon in, which MapLibre requires) `mapml:` and
+ * its name.
+ */
 export function mapLibreProjectionName(projection: string): string {
   const crs = tiledCrs(projection);
-  return crs.name === 'OSMTILE' ? 'mercator' : crs.code;
+  if (crs.name === 'OSMTILE') return 'mercator';
+  return crs.code.includes(':') ? crs.code : `mapml:${crs.code}`;
 }
 
 let workersReady: Promise<void> | null = null;

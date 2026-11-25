@@ -16,7 +16,7 @@ import {
   type ExtentMeta,
   type ZoomMeta
 } from '../core/mapMeta';
-import { isMapmlProjection, type MapmlProjection } from '../core/projection';
+import { isMapmlProjection, whenProjectionDefined, type MapmlProjection } from '../core/projection';
 import {
   directChildMeta,
   shadowCrossingClosest,
@@ -557,14 +557,24 @@ export class MapExtent extends HTMLElement {
     // attached across the DOM move. Matches MapML.js's `data-moving`
     // contract in `src/map-extent.js`.
     if (this.closest('[data-moving]')) return;
-    // MapML.js waits (5 s) for `units` to name a defined projection, which
-    // may be a custom one yet to be defined, and then reports it as
-    // undefined. The port has no custom projections, so it reports at
-    // once. The extent stays disabled (#projectionMatch), as it draws
-    // nothing in MapML.js.
+    // As MapML.js, wait (5 s) for `units` to name a defined projection,
+    // which may be a custom one yet to be defined
+    // (`defineCustomProjection`), and then report it as undefined.
+    // Meanwhile the extent is disabled (#projectionMatch), and if none is
+    // defined it stays so, as it draws nothing in MapML.js.
     const rawUnits = this.getAttribute('units') || 'OSMTILE';
     if (!isMapmlProjection(rawUnits)) {
-      reportError(new Error(`Undefined projection:${rawUnits}`));
+      whenProjectionDefined(rawUnits).then(
+        () => {
+          if (!this.isConnected) return;
+          this.#validateDisabled();
+          this.#owningLayer?.validateDisabled();
+          this.#group.setDisabled(this.disabled);
+        },
+        () => {
+          if (this.isConnected) reportError(new Error(`Undefined projection:${rawUnits}`));
+        }
+      );
     }
     // Shadow-crossing lookups: remote-hosted extents (Slice B) sit
     // inside `<map-layer>`'s shadow root, so `Element.closest` alone

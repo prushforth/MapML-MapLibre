@@ -20,11 +20,12 @@ import { prettyPrintMapml } from '../core/prettyPrintMapml';
 import {
   isMapmlProjection,
   isWebMercatorProjection,
+  whenProjectionDefined,
   type MapmlProjection
 } from '../core/projection';
 import { isMapmlView, isViewAvailable, viewProfile, type MapmlView } from '../core/view';
 import { VIEWER_SELECTOR } from '../core/shadow';
-import { nearestScaleZoom } from '../core/projections';
+import { defineCustomTiledCrs, nearestScaleZoom } from '../core/projections';
 import { MapLibreRenderer } from '../renderer/MapLibreRenderer';
 import { isFlatView } from '../renderer/mapLibreMap';
 import type { RendererInitOptions } from '../renderer/MapRenderer';
@@ -236,6 +237,11 @@ class extends Base {
   #zoomRangeFromLayers = false;
   /** {@link #initialView} for the current connection; see {@link whenReady}. */
   #viewReady: Promise<void> | null = null;
+  /**
+   * While connect waits for the `projection` to be defined: the map's
+   * readiness once it has been (see {@link connectedCallback}).
+   */
+  #pendingConnect: Promise<void> | null = null;
   /** The projection the map is drawn in; trails `projection` during a switch. */
   #drawnProjection: MapmlProjection = 'OSMTILE';
   /** Live projection switches, run one after another. */
@@ -555,8 +561,33 @@ ${debugOverlayCss}`;
     return this.#renderRoot;
   }
 
+  /**
+   * As MapML.js, a viewer whose `projection` names no projection yet
+   * waits for one to be defined (`defineCustomProjection`, typically by a
+   * script that runs after the viewer has been parsed) before it builds
+   * the map; {@link whenReady} waits with it. If none is within
+   * MapML.js's 5 seconds, it warns and draws OSMTILE.
+   */
   connectedCallback(): void {
-    if (this.#connected) return;
+    if (this.#connected || this.#pendingConnect) return;
+    const projAttr = this.getAttribute('projection');
+    if (projAttr === null || isMapmlProjection(projAttr)) {
+      this.#connect();
+      return;
+    }
+    const pending: Promise<void> = this.whenProjectionDefined(projAttr)
+      .catch(() => undefined)
+      .then(() => {
+        // Disconnected, or restarted for a new `projection`.
+        if (this.#pendingConnect !== pending) return this.#pendingConnect ?? undefined;
+        this.#pendingConnect = null;
+        this.#connect();
+        return this.whenReady();
+      });
+    this.#pendingConnect = pending;
+  }
+
+  #connect(): void {
     this.#connected = true;
 
     // Snapshot the author's markup once, before we mount any controls
@@ -724,6 +755,10 @@ ${debugOverlayCss}`;
   }
 
   disconnectedCallback(): void {
+    if (!this.#connected) {
+      this.#pendingConnect = null;
+      return;
+    }
     this.#uninstallControls();
     this.#uninstallQueryClickListener();
     this.#queryLinks.clear();
@@ -752,7 +787,14 @@ ${debugOverlayCss}`;
   }
 
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
-    if (!this.#connected) return;
+    if (!this.#connected) {
+      // Connect is waiting for a projection: wait for this one instead.
+      if (name === 'projection' && this.#pendingConnect && oldValue !== newValue) {
+        this.#pendingConnect = null;
+        this.connectedCallback();
+      }
+      return;
+    }
     if (
       name === 'lat' ||
       name === 'lon' ||
@@ -786,9 +828,14 @@ ${debugOverlayCss}`;
       }
       this.#toggleControls();
     } else if (name === 'projection') {
-      if (newValue !== null) this.#warnIfBadProjection(newValue);
       if (oldValue !== newValue) {
+        // As MapML.js, wait for a projection that isn't defined yet.
+        const defined =
+          newValue === null
+            ? Promise.resolve()
+            : this.whenProjectionDefined(newValue).catch(() => this.#warnIfBadProjection(newValue));
         this.#projectionSwitch = this.#projectionSwitch
+          .then(() => defined)
           .then(() => this.#switchProjection())
           .catch((err: unknown) => console.error(err));
       }
@@ -988,7 +1035,7 @@ ${debugOverlayCss}`;
    * `zoom`, as MapML.js's synchronously-built map can't be either.
    */
   whenReady(): Promise<void> {
-    return this.#viewReady ?? this.#renderer.whenReady();
+    return this.#viewReady ?? this.#pendingConnect ?? this.#renderer.whenReady();
   }
 
   /**
@@ -998,7 +1045,7 @@ ${debugOverlayCss}`;
    */
   async whenLayersReady(): Promise<PromiseSettledResult<void>[]> {
     const settled = Promise.allSettled(this.layers.map((layer) => layer.whenReady()));
-    await this.#viewReady?.catch(() => undefined);
+    await (this.#viewReady ?? this.#pendingConnect)?.catch(() => undefined);
     return settled;
   }
 
@@ -1389,6 +1436,26 @@ ${debugOverlayCss}`;
    */
   matchMedia(query: string): MediaQueryList {
     return viewerMatchMedia.call(this, query);
+  }
+
+  /**
+   * Define a custom projection (a TCRS) from a JSON template and return
+   * its name, for `projection`, `<map-meta name="projection">` and
+   * `<map-extent units>`. Ports MapML.js's `defineCustomProjection`; the
+   * definition is global, as MapML.js's `M[name]`, so every viewer on the
+   * page can use it. See {@link defineCustomTiledCrs}.
+   */
+  defineCustomProjection(jsonTemplate: string): string {
+    return defineCustomTiledCrs(jsonTemplate);
+  }
+
+  /**
+   * Resolves once `projection` names a defined projection (built in, or
+   * defined with {@link defineCustomProjection}); rejects after 5 seconds.
+   * Ports MapML.js's `whenProjectionDefined`, polling included.
+   */
+  whenProjectionDefined(projection: string): Promise<void> {
+    return whenProjectionDefined(projection);
   }
 
   #applySizeAttribute(name: 'width' | 'height'): void {

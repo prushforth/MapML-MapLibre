@@ -10,7 +10,8 @@ projection API (`maplibregl.addProjection`, MapLibre GL JS ≥ 6.15) and draw
 flat; `CBMTILE`'s tiles, whose zoom levels aren't a power of two apart, are
 re-gridded onto MapLibre's tile grid. A layer in another projection can offer
 an equivalent with `<map-link rel="alternate" projection="…">`. Custom
-projections (`defineCustomProjection`) are not supported yet.
+projections defined with the viewer's `defineCustomProjection` are
+registered and drawn the same way.
 
 See `plan-portMapMlJsToMapLibre.prompt.md` (in the parent workspace) for the
 porting plan and architectural decisions.

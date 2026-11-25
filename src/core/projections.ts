@@ -99,16 +99,18 @@ const sizeOf = (b: Bounds): [number, number] => [b.max[0] - b.min[0], b.max[1] -
  * The `crs` axes object MapML.js writes out per projection (and builds
  * from a template in `defineCustomProjection`). `gcrsRange` is the EPSG
  * area of use MapML.js hard-codes for its built-in CRSs; without it the
- * range is unprojected from the PCRS bounds, as MapML.js does for
- * OSMTILE and custom projections.
+ * range is the corners of `gcrsFrom()` unprojected: the PCRS bounds by
+ * default, as MapML.js does for OSMTILE, and for custom projections
+ * OSMTILE's bounds, as MapML.js's `defineCustomProjection` does.
  */
 function crsAxes(
   self: () => TiledCrs,
   pcrsNames: [string, string],
-  gcrsRange?: { lon: [number, number]; lat: [number, number] }
+  gcrsRange?: { lon: [number, number]; lat: [number, number] },
+  gcrsFrom?: () => Bounds
 ): CrsAxes {
   const gcrsCorner = (corner: 'min' | 'max') => {
-    const c = self().bounds[corner];
+    const c = (gcrsFrom ? gcrsFrom() : self().bounds)[corner];
     return self().unproject(c[0], c[1]);
   };
   const crs: CrsAxes = {
@@ -257,6 +259,8 @@ export interface TiledCrsDefinition {
   pcrsAxes?: [string, string];
   /** EPSG area of use; derived from `bounds` when omitted. */
   gcrsRange?: { lon: [number, number]; lat: [number, number] };
+  /** The PCRS box whose corners, unprojected, give the gcrs range; `bounds` when omitted. */
+  gcrsFrom?: () => Bounds;
 }
 
 /**
@@ -297,7 +301,8 @@ export function createTiledCrs(def: TiledCrsDefinition): TiledCrs {
   (crsObj as { crs: CrsAxes }).crs = crsAxes(
     () => crsObj,
     def.pcrsAxes ?? ['easting', 'northing'],
-    def.gcrsRange
+    def.gcrsRange,
+    def.gcrsFrom
   );
   return crsObj;
 }
@@ -449,6 +454,74 @@ const registry = new Map<string, TiledCrs>([
 export function getTiledCrs(projection: string): TiledCrs | undefined {
   const name = projection.toUpperCase();
   return registry.get(name === 'GLOBE' ? 'OSMTILE' : name);
+}
+
+/**
+ * The names custom projections were defined under: as given and in upper
+ * case, the two keys MapML.js's `defineCustomProjection` sets on `M`.
+ */
+const customNames = new Set<string>();
+
+/** Whether `name` names a projection defined with {@link defineCustomTiledCrs}. */
+export function isCustomProjection(name: string): boolean {
+  return customNames.has(name);
+}
+
+/**
+ * Define a custom TCRS from MapML.js's JSON template (`projection`,
+ * `proj4string`, `origin`, `resolutions`, `bounds`, optional `tilesize`)
+ * and return its name. Ports MapML.js `defineCustomProjection`
+ * (`src/mapml-viewer.js`): the same errors, and a name already defined
+ * (in any case) returns that name in upper case without redefining it.
+ * As in MapML.js, the gcrs axes' range is the OSMTILE bounds unprojected
+ * in the custom CRS.
+ */
+export function defineCustomTiledCrs(jsonTemplate: string): string {
+  const t = JSON.parse(jsonTemplate) as {
+    projection?: string;
+    proj4string?: string;
+    origin?: [number, number];
+    resolutions?: number[];
+    bounds?: [[number, number], [number, number]];
+    tilesize?: number;
+  };
+  if (
+    t === undefined ||
+    t === null ||
+    !t.proj4string ||
+    !t.projection ||
+    !t.resolutions ||
+    !t.origin ||
+    !t.bounds
+  ) {
+    throw new Error('Incomplete TCRS Definition');
+  }
+  if (t.projection.indexOf(':') >= 0) {
+    throw new Error('":" is not permitted in projection name');
+  }
+  const upper = t.projection.toUpperCase();
+  if (registry.has(upper)) return upper;
+  const [a, b] = t.bounds;
+  const crs = createTiledCrs({
+    name: t.projection,
+    code: t.projection,
+    proj4: t.proj4string,
+    origin: [t.origin[0], t.origin[1]],
+    // Leaflet's bounds(): the box around the two corners, in any order.
+    bounds: {
+      min: [Math.min(a[0], b[0]), Math.min(a[1], b[1])],
+      max: [Math.max(a[0], b[0]), Math.max(a[1], b[1])]
+    },
+    resolutions: t.resolutions,
+    tileSize: [256, 512, 1024, 2048, 4096].includes(t.tilesize as number)
+      ? (t.tilesize as number)
+      : TILE_SIZE,
+    gcrsFrom: () => OSMTILE.bounds
+  });
+  registry.set(upper, crs);
+  customNames.add(t.projection);
+  customNames.add(upper);
+  return t.projection;
 }
 
 /** {@link getTiledCrs}, falling back to OSMTILE (`M.FALLBACK_PROJECTION`). */

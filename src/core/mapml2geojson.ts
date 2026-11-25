@@ -60,6 +60,7 @@ import {
 } from './feature';
 import { parseExtentMeta } from './mapMeta';
 import { VIEWER_SELECTOR } from './shadow';
+import { isMapmlProjection } from './projection';
 
 /** Options accepted by every `mapml2geojson` entry point. */
 export interface Mapml2GeojsonOptions {
@@ -426,10 +427,7 @@ function parentLayerCs(layer: Element): FeatureCS | null {
 function viewerProjection(el: Element): AnyProjection {
   const viewer = el.closest(VIEWER_SELECTOR);
   const attr = viewer?.getAttribute('projection');
-  if (attr === 'OSMTILE' || attr === 'WGS84' || attr === 'CBMTILE' || attr === 'APSTILE') {
-    return attr;
-  }
-  return 'OSMTILE';
+  return attr != null && isMapmlProjection(attr) ? attr : 'OSMTILE';
 }
 
 /**

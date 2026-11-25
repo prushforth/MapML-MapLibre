@@ -238,8 +238,23 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   fetched doc stays unloaded until the switch re-attaches it, so its
   `whenReady()` settles after the switch, and `handleFeatureLink` then
   zooms to it. Tests: mapml-test `core/projectionChange`.
-- Phase 7 — `defineCustomProjection`; Phase 8 — cross-port tests
-  (`customTCRS`, `CustomProjectionLayers`, etc.).
+- Phase 7 — `defineCustomProjection` *(done)*. The viewer's
+  `defineCustomProjection(json)` ports MapML.js's: the same validation
+  and errors, a global definition (`core/projections.ts`
+  `defineCustomTiledCrs`, MapML.js's `M[name]`, under the name as given
+  and in upper case) built with `createTiledCrs`, so the quad grid,
+  zoom scale and MapLibre registration are the built-in CRSs' (MapLibre
+  needs a colon in a registered name, so a custom CRS is registered as
+  `mapml:<name>`). As MapML.js, a viewer whose `projection` isn't
+  defined yet waits for it (`whenProjectionDefined`, 5 s) before it
+  builds the map, and `whenReady()` waits with it; so does a live
+  `projection` change, and a `<map-extent units>` before it reports the
+  projection as undefined. Only if none is defined does the viewer warn
+  and fall back to OSMTILE, as before. Tests: mapml-test
+  `layers/CustomProjectionLayers` and domApi's `@custom-projection`
+  test; mapml-test lists `custom-projection` among MapML-MapLibre's
+  capabilities.
+- Phase 8 — cross-port tests (`customTCRS`, etc.).
 
 ## ReloadButton / navigation history  *(done; gaps below)*
 
