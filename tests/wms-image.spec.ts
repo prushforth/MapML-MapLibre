@@ -324,69 +324,6 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
     expect(badReqs).toEqual([]);
   });
 
-  test('globe view clamps image-source latitudes to the Web Mercator limit', async ({
-    page
-  }) => {
-    await stubFakeHosts(page);
-
-    // MapLibre's image source rejects corner latitudes beyond the Web
-    // Mercator projection limit (±85.05112878°) with
-    // "x=…, y=…, z=… outside of bounds". The globe (and very wide
-    // mercator views) reports getBounds() latitudes up to ±90°, so the
-    // rel="image" pipeline must clamp its GCRS corners before handing
-    // them to MapLibre. This reproduces the reported crash and asserts
-    // the clamp keeps it from happening.
-    const errors: string[] = [];
-    page.on('pageerror', (err) => errors.push(String(err.message)));
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') errors.push(msg.text());
-    });
-
-    const gcrsReqs: ParsedWms[] = [];
-    page.on('request', (req: Request) => {
-      const p = parseWmsRequest(req.url());
-      if (p?.host === 'wms-gcrs') gcrsReqs.push(p);
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBe(2);
-
-    // Switch to the globe and zoom right out; getBounds() now spans past
-    // ±85° latitude.
-    await page.evaluate(async () => {
-      const v = document.querySelector('mapml-viewer') as unknown as {
-        renderer: { map: { once: (e: string, cb: () => void) => void } };
-        setView: (o: { view: string; zoom: number }) => void;
-      };
-      await new Promise<void>((res) => {
-        v.renderer.map.once('moveend', res);
-        v.setView({ view: 'globe', zoom: 0 });
-      });
-    });
-
-    // A fresh GCRS request must have fired for the wide view.
-    await expect.poll(() => gcrsReqs.length).toBeGreaterThan(1);
-
-    const latest = gcrsReqs[gcrsReqs.length - 1]!;
-    const [, south, , north] = latest.params
-      .get('BBOX')!
-      .split(',')
-      .map(Number) as [number, number, number, number];
-
-    // Corner latitudes are clamped to the Mercator limit even though the
-    // globe's own bounds run to ±90°.
-    expect(north).toBeLessThanOrEqual(85.06);
-    expect(south).toBeGreaterThanOrEqual(-85.06);
-
-    // Give MapLibre a beat to finish loading the image source and run
-    // setCoordinates; the out-of-bounds throw (if any) surfaces async.
-    await page.waitForTimeout(200);
-    expect(
-      errors.filter((e) => /outside of bounds/i.test(e))
-    ).toEqual([]);
-  });
-
   test('missing `tref` warns and installs no image layer', async ({ page }) => {
     await stubFakeHosts(page);
 

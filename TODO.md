@@ -620,7 +620,7 @@ on [demo/i18n-options.html](demo/i18n-options.html).
   want it.
 
 
-## `view` attribute — flat / globe / perspective  *(design; not started)*
+## `view` attribute — flat / globe / perspective  *(done; open bugs below)*
 
 MapLibre GL JS supports globe and perspective rendering modes over a
 Mercator tile pyramid. We want to expose that via a new **viewer-level
@@ -663,10 +663,11 @@ should be a drop-in.
 - New **ViewControl** (or a submenu in the ContextMenu) that toggles
   between the valid values for the current projection. Disabled entries
   for globe when projection ≠ OSMTILE.
-- Tests: fixture `demo/view-modes.html`; spec asserts default = flat, that
-  `view="globe"` flips MapLibre's projection and that OSMTILE tiles still
-  load, that non-OSMTILE + globe warns and stays flat, that the control
-  toggles.
+- Tests: mapml-test's `test/e2e/mapml-viewer/viewAttribute.test.js`
+  (capability `view`; skipped on MapML.js and MapML-OpenLayers), which
+  superseded `tests/view-modes.spec.ts` and the globe tests of
+  `tests/projection-viewer.spec.ts`, `tests/wms-image.spec.ts` and
+  `tests/wms-query.spec.ts`. `demo/view-modes.html` stays as a demo.
 - History-ring interaction: `view` changes should probably **not** push
   a history entry (view is a UI mode, not a location). Confirm during
   implementation.
@@ -682,6 +683,33 @@ should be a drop-in.
 Reference for MapLibre side:
 - `renderer.setProjection({type: 'globe' | 'mercator'})`
 - `renderer.setPitch(deg)` / `renderer.setBearing(deg)` for perspective.
+
+### Open bugs  *(observed 2026-11, experiments/rendering-engine/maplibre.html)*
+
+Probed with wheel and drag gestures on MapLibre GL 6.16; not yet fixed.
+
+- **The globe's zoom drifts off whole levels, then settles with a visible
+  "extra zoom".** MapLibre's globe changes the zoom with the centre's
+  latitude (it keeps the globe's apparent size). A 150px vertical drag
+  from 45°N to 55°N took native zoom 3.000 to 2.719 with no
+  `zoomstart`/`zoomend`, so `zoomSnap.ts` never settles it and the
+  `zoom` attribute (3) stops matching the map (MapML 3.72). A wheel-in
+  off-centre moves the latitude too: it ended at 2.126 (lower than it
+  started), and the `zoomend` settle then eased to 3.000 ~400ms later,
+  the second zoom step users see. Whole MapML levels and the globe's
+  latitude-dependent zoom are at odds; decide what `zoom` means on a
+  globe before fixing.
+- **The globe zooms out past its minimum zoom.** Wheeling out at the
+  minimum left native zoom at -1.51 with `minZoom` -1 (MapML `zoom="0"`).
+  `installZoomSnap`'s settle finds the next level (-2) out of range and
+  leaves the map where it is, instead of settling back to the minimum.
+- **Flat map at the minimum: a zoom-out wheel zooms in.** In a map taller
+  than 512px (any view; seen at 520px), MapLibre clamps the minimum to
+  where the world fills the height (native 0.011). Its scroll handler
+  then rounds that clamped target *up* (`evaluateZoomSnap` in the
+  wheel's direction is measured from the snapped current zoom, 0, so
+  +0.011 reads as zooming in), to level 1; the next notch goes back to
+  0.011, and so on.
 
 
 ## GeoJSON API — `M.geojson2mapml` + `M.mapml2geojson`  *(done; gaps below)*

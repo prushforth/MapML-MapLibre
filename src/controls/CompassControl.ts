@@ -56,6 +56,7 @@ export class CompassControl implements IControl {
 
     const container = document.createElement('div');
     container.className = 'maplibregl-ctrl maplibregl-ctrl-group mapml-compass-button';
+    container.dataset.testid = 'compass-control';
 
     const button = document.createElement('button');
     button.type = 'button';

@@ -55,6 +55,7 @@ export class ViewControl implements IControl {
   onAdd(_map: MapLibreMap): HTMLDivElement {
     const container = document.createElement('div');
     container.className = 'maplibregl-ctrl maplibregl-ctrl-group mapml-view-button';
+    container.dataset.testid = 'view-control';
 
     const button = document.createElement('button');
     button.type = 'button';

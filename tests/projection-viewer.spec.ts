@@ -3,9 +3,11 @@ import { expect, test, type Page } from './hermetic-test';
 /**
  * Phase 3 of the non-OSMTILE projections plan: the viewer accepts
  * MapML.js's WGS84, CBMTILE and APSTILE (drawn as projections registered
- * with MapLibre's `addProjection`), keeps `view="globe"` to OSMTILE,
- * stays on whole MapML zoom levels as MapML.js's Leaflet map does
- * (`zoomSnap: 1`), and measures its scale bar in ground distance.
+ * with MapLibre's `addProjection`), still reads the deprecated
+ * `projection="GLOBE"` alias, stays on whole MapML zoom levels as
+ * MapML.js's Leaflet map does (`zoomSnap: 1`), and measures its scale bar
+ * in ground distance. (Its `view` tests moved to mapml-test's
+ * test/e2e/mapml-viewer/viewAttribute.test.js.)
  *
  * Fixture: [demo/projection-viewer.html](../demo/projection-viewer.html),
  * a layer-less 640×480 viewer configured from the query string.
@@ -123,47 +125,14 @@ test.describe('viewer projections', () => {
   });
 });
 
-test.describe('view="globe" is OSMTILE only', () => {
-  test('a CBMTILE globe view warns and draws a flat map', async ({ page }) => {
+test.describe('projection="GLOBE"', () => {
+  test('the deprecated alias resolves the view to globe, drawn in OSMTILE', async ({ page }) => {
     const warnings: string[] = [];
-    await open(page, 'projection=CBMTILE&view=globe', warnings);
-    expect(warnings.some((w) => /view="globe" needs projection="OSMTILE"/.test(w))).toBe(true);
+    await open(page, 'projection=GLOBE', warnings);
+    expect(warnings.some((w) => /projection="GLOBE" is deprecated/.test(w))).toBe(true);
     const s = await state(page);
-    expect(s.view).toBe('map');
-    expect(s.type).toBe('EPSG:3978');
-  });
-
-  test('assigning view="globe" at runtime keeps the flat map', async ({ page }) => {
-    await open(page, 'projection=APSTILE');
-    await viewer(page).evaluate((el) => {
-      (el as Probe).view = 'globe';
-    });
-    const s = await state(page);
-    expect(s.view).toBe('map');
-    expect(s.type).toBe('EPSG:5936');
-  });
-
-  test('the view toggle cycles map -> perspective -> map outside OSMTILE', async ({ page }) => {
-    await open(page, 'projection=CBMTILE');
-    const toggle = viewer(page).locator('.mapml-view-button button');
-    await toggle.click();
-    await settled(page);
-    let s = await state(page);
-    expect(s.view).toBe('perspective');
-    // A tilted camera works on a registered projection.
-    expect(s.pitch).toBeGreaterThan(0);
-    expect(s.type).toBe('EPSG:3978');
-    await toggle.click();
-    await settled(page);
-    s = await state(page);
-    expect(s.view).toBe('map');
-    expect(s.pitch).toBe(0);
-  });
-
-  test('OSMTILE keeps globe in the cycle', async ({ page }) => {
-    await open(page, 'projection=OSMTILE');
-    await viewer(page).locator('.mapml-view-button button').click();
-    expect((await state(page)).view).toBe('globe');
+    expect(s.view).toBe('globe');
+    expect(s.type).toBe('globe');
   });
 });
 
