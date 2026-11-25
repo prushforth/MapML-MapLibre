@@ -4,7 +4,6 @@ import { expect, test, type Page } from './hermetic-test';
  * Consolidated port of MapML.js's five `-in-shadow-root` upstream
  * tests for the child MapML elements:
  *
- *   - test/e2e/elements/map-extent/map-extent-in-shadow-root.test.js
  *   - test/e2e/elements/map-feature/feature-in-shadow-root.test.js
  *   - test/e2e/elements/map-input/map-input-in-shadow-root.test.js
  *   - test/e2e/elements/map-link/map-link-in-shadow-root.test.js
@@ -14,7 +13,10 @@ import { expect, test, type Page } from './hermetic-test';
  * because they exercise fullscreen behaviour rather than the simple
  * ancestor-lookup contract shared by the four child elements.)
  *
- * Contract: each MapML child element (`<map-extent>`, `<map-feature>`,
+ * (`<map-extent>`'s is now tested by mapml-test's
+ * test/e2e/elements/map-extent/map-extent-in-shadow-root.test.js.)
+ *
+ * Contract: each MapML child element (`<map-feature>`,
  * `<map-input>`, `<map-link>`) must resolve its enclosing viewer /
  * layer even when the entire `<mapml-viewer>` subtree lives inside
  * *another* custom element's shadow root. Our port shipping the four
@@ -70,18 +72,6 @@ async function getLayerElId(page: Page, childTestId: string): Promise<string | n
     return layer?.getAttribute('data-testid') ?? null;
   }, childTestId);
 }
-
-test.describe('<map-extent> inside a host shadow root', () => {
-  test('getMapEl() returns the enclosing <mapml-viewer>', async ({ page }) => {
-    await gotoFixture(page);
-    expect(await getMapElId(page, 'test-extent')).toBe('viewer');
-  });
-
-  test('getLayerEl() returns the enclosing <map-layer>', async ({ page }) => {
-    await gotoFixture(page);
-    expect(await getLayerElId(page, 'test-extent')).toBe('test-layer');
-  });
-});
 
 test.describe('<map-feature> inside a host shadow root', () => {
   test('getMapEl() returns the enclosing <mapml-viewer>', async ({ page }) => {
