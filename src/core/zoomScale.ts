@@ -187,3 +187,55 @@ export function toMapmlZoom(projection: Projection, m: number): number {
   }
   return z;
 }
+
+/*
+ * On a globe, MapLibre's zoom is the scale at the centre of the view: it
+ * draws the globe `1 / cos(lat)` larger as the centre moves towards a
+ * pole, and its pans keep the globe's size, so they change its zoom. A
+ * MapML zoom on a globe is the globe's size instead — the zoom-`z` world
+ * wrapped on a sphere, its equator at level `z`'s resolution, as on a
+ * flat Web Mercator map — so a pan keeps it on a whole level.
+ *
+ * MapLibre's `globe` becomes a flat Mercator map between its zooms 11 and
+ * 12, and its pans then keep the zoom instead; there a MapML zoom is the
+ * flat map's. The globe's size is `log2(1 / cos(lat))` levels more than
+ * that, so the correction fades out below zoom 12, over enough levels
+ * (two per level of correction, at least one) that zooming in always
+ * raises the MapML zoom. Pans keep it exactly outside the fade.
+ */
+
+/** MapLibre's `globe` is a flat Mercator map from this zoom. */
+const GLOBE_FLAT_ZOOM = 12;
+/** MapLibre's `planetScaleAtLatitude` stops at the Web Mercator edge. */
+const MAX_GLOBE_LATITUDE = 85.051129;
+
+/** How many levels larger the globe is drawn at `lat` than at the equator. */
+function globeLatitudeLevels(lat: number): number {
+  return -Math.log2(Math.cos((Math.min(Math.abs(lat), MAX_GLOBE_LATITUDE) * Math.PI) / 180));
+}
+
+/** The width, in MapLibre zooms, of the fade below {@link GLOBE_FLAT_ZOOM}. */
+function globeFadeWidth(levels: number): number {
+  return Math.max(1, 2 * levels);
+}
+
+/**
+ * MapLibre globe zoom `m` at latitude `lat` → the zoom a flat MapLibre
+ * map shows the same MapML level at (see above).
+ */
+export function globeToFlatZoom(m: number, lat: number): number {
+  const levels = globeLatitudeLevels(lat);
+  const weight = Math.min(Math.max((GLOBE_FLAT_ZOOM - m) / globeFadeWidth(levels), 0), 1);
+  return m + weight * levels;
+}
+
+/** The inverse of {@link globeToFlatZoom}: flat zoom `f` → globe zoom at `lat`. */
+export function flatToGlobeZoom(f: number, lat: number): number {
+  const levels = globeLatitudeLevels(lat);
+  const width = globeFadeWidth(levels);
+  if (f >= GLOBE_FLAT_ZOOM) return f;
+  if (f <= GLOBE_FLAT_ZOOM - width + levels) return f - levels;
+  // Over the fade f = m + (GLOBE_FLAT_ZOOM − m) · r, with r ≤ 1/2.
+  const r = levels / width;
+  return (f - GLOBE_FLAT_ZOOM * r) / (1 - r);
+}

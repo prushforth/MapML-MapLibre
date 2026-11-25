@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  flatToGlobeZoom,
+  globeToFlatZoom,
   isWholeMapmlLevel,
   mapLibreResolution,
   mapLibreZoomSnap,
@@ -123,5 +125,33 @@ describe('tileZoomOffset', () => {
     expect(tileZoomOffset('APSTILE')).toBe(0);
     expect(tileZoomOffset('WGS84')).toBe(1);
     expect(tileZoomOffset('CBMTILE')).toBeNull();
+  });
+});
+
+describe('globeToFlatZoom / flatToGlobeZoom', () => {
+  // MapLibre's globe pans keep the globe's size: zoom − log2(cos lat).
+  const panned = (m: number, from: number, to: number): number =>
+    m + Math.log2(Math.cos((to * Math.PI) / 180) / Math.cos((from * Math.PI) / 180));
+
+  it('a pan across the globe keeps the zoom below the fade', () => {
+    const m = 3;
+    expect(globeToFlatZoom(panned(m, 45, 55), 55)).toBeCloseTo(globeToFlatZoom(m, 45), 9);
+    expect(globeToFlatZoom(m, 0)).toBe(m);
+  });
+
+  it('is MapLibre zoom from the flat map on (zoom 12)', () => {
+    for (const lat of [0, 45, 70, 85]) expect(globeToFlatZoom(12.5, lat)).toBe(12.5);
+  });
+
+  it('rises with the zoom at every latitude, and inverts', () => {
+    for (const lat of [0, 30, 45, 60, 70, 80, 85, 89]) {
+      let last = -Infinity;
+      for (let m = -2; m <= 14; m += 0.125) {
+        const f = globeToFlatZoom(m, lat);
+        expect(f).toBeGreaterThan(last);
+        expect(flatToGlobeZoom(f, lat)).toBeCloseTo(m, 9);
+        last = f;
+      }
+    }
   });
 });

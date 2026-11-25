@@ -28,13 +28,15 @@ import {
   type PcrsBounds
 } from '../core/crs';
 import {
+  flatToGlobeZoom,
+  globeToFlatZoom,
   mapLibreResolution,
   mapLibreZoomSnap,
   toMapLibreZoom,
   toMapmlZoom,
   wholeMapmlZoom
 } from '../core/zoomScale';
-import { installZoomSnap, type ZoomSnap } from './zoomSnap';
+import { installZoomSnap, type ZoomScale, type ZoomSnap } from './zoomSnap';
 import {
   ensureMapLibreProjection,
   whenProjectionReady
@@ -77,6 +79,12 @@ export class MapLibreRenderer implements MapRenderer {
   #ready: Promise<void> | undefined;
   /** Keeps the map on whole MapML zoom levels (see `zoomSnap.ts`). */
   #zoomSnap: ZoomSnap | undefined;
+  /**
+   * Whether the map is drawn on MapLibre's globe, where a MapML zoom is
+   * the globe's size rather than MapLibre's zoom (see `core/zoomScale.ts`
+   * {@link globeToFlatZoom}).
+   */
+  #globe = false;
   /**
    * Shared popup for `<map-featurecaption>` hover / focus tooltips.
    * One popup is reused across every composite feature layer — MapML.js
@@ -288,6 +296,7 @@ export class MapLibreRenderer implements MapRenderer {
     // deprecated alias the viewer already folds into `view`.
     const initialView = view ?? (projection === 'GLOBE' ? 'globe' : 'map');
     const profile = this.#profileFor(initialView);
+    this.#globe = profile.projection === 'globe';
     const opts: maplibregl.MapOptions = {
       container,
       // Set the projection through the initial style — calling
@@ -300,15 +309,15 @@ export class MapLibreRenderer implements MapRenderer {
         state: { [MAPML_ZOOM_STATE]: { default: wholeMapmlZoom(zoom) } }
       },
       center,
-      zoom: this.toNativeZoom(zoom),
+      zoom: this.toNativeZoom(zoom, center[1]),
       // MapLibre's own defaults (0..22) cut the projection's zoom range
       // at both ends once it is shifted onto MapLibre's scale (OSMTILE's
       // zoom 0 is MapLibre's -1), so always bound it by the projection.
-      minZoom: this.toNativeZoom(minZoom ?? 0),
-      maxZoom: this.toNativeZoom(maxZoom ?? projectionMaxZoom(projection)),
+      minZoom: this.#toNativeZoomBound(minZoom ?? 0),
+      maxZoom: this.#toNativeZoomBound(maxZoom ?? projectionMaxZoom(projection)),
       // Whole MapML levels, as Leaflet's default `zoomSnap: 1` (0 where
       // the levels aren't a uniform MapLibre grid; see installZoomSnap).
-      zoomSnap: mapLibreZoomSnap(projection),
+      zoomSnap: this.#zoomScale.uniform() ? 1 : 0,
       attributionControl: false,
       transformConstrain: this.#transformConstrainFor(profile)
     };
@@ -335,7 +344,7 @@ export class MapLibreRenderer implements MapRenderer {
     this.#map = map;
     // Before anyone else listens for `zoomend`, so `isSettlingZoom()` is
     // current when they run.
-    this.#zoomSnap = installZoomSnap(map, projection);
+    this.#zoomSnap = installZoomSnap(map, this.#zoomScale);
     this.#syncMapmlZoomState(map);
     // Projection is already set via the initial style; apply only the
     // interaction locks (drag-rotate / touch-pitch) for this view, which
@@ -457,16 +466,80 @@ export class MapLibreRenderer implements MapRenderer {
   }
 
   setView(center: [number, number], zoom: number): void {
-    this.#map?.jumpTo({ center, zoom: this.toNativeZoom(zoom) });
+    this.#map?.jumpTo({ center, zoom: this.toNativeZoom(zoom, center[1]) });
   }
 
   getZoom(): number {
     return this.#map ? this.toMapmlZoom(this.#map.getZoom()) : 0;
   }
 
-  toNativeZoom(zoom: number): number {
+  toNativeZoom(zoom: number, lat?: number): number {
+    const flat = toMapLibreZoom(this.#projection, zoom);
+    return this.#globe ? flatToGlobeZoom(flat, lat ?? this.#centerLat()) : flat;
+  }
+
+  toMapmlZoom(nativeZoom: number, lat?: number): number {
+    const flat = this.#globe
+      ? globeToFlatZoom(nativeZoom, lat ?? this.#centerLat())
+      : nativeZoom;
+    return toMapmlZoom(this.#projection, flat);
+  }
+
+  #centerLat(): number {
+    return this.#map?.getCenter().lat ?? 0;
+  }
+
+  /**
+   * The MapLibre zoom bounding a MapML zoom range. MapLibre's own range
+   * is kept in a flat map's zooms; on a globe {@link #globeConstrain}
+   * moves it with the latitude.
+   */
+  #toNativeZoomBound(zoom: number): number {
     return toMapLibreZoom(this.#projection, zoom);
   }
+
+  getZoomRange(): { minZoom: number; maxZoom: number } {
+    const map = this.#map;
+    if (!map) return { minZoom: 0, maxZoom: projectionMaxZoom(this.#projection) };
+    return {
+      minZoom: toMapmlZoom(this.#projection, map.getMinZoom()),
+      maxZoom: toMapmlZoom(this.#projection, map.getMaxZoom())
+    };
+  }
+
+  setZoomRange(minZoom: number, maxZoom: number): void {
+    const map = this.#map;
+    if (!map) return;
+    const min = this.#toNativeZoomBound(minZoom);
+    const max = this.#toNativeZoomBound(maxZoom);
+    // MapLibre refuses a max below the current min (or a min above the
+    // current max), so the order depends on which way the range moves.
+    if (max < map.getMinZoom()) {
+      map.setMinZoom(min);
+      map.setMaxZoom(max);
+    } else {
+      map.setMaxZoom(max);
+      map.setMinZoom(min);
+    }
+  }
+
+  /** The MapML-zoom conversions {@link installZoomSnap} snaps through. */
+  #zoomScale: ZoomScale = {
+    toMapml: (m, lat) => this.toMapmlZoom(m, lat),
+    toNative: (z, lat) => this.toNativeZoom(z, lat),
+    range: () => {
+      const { minZoom, maxZoom } = this.getZoomRange();
+      return { min: minZoom, max: maxZoom };
+    },
+    minNative: () => {
+      const map = this.#map;
+      if (!map) return -Infinity;
+      return this.#globe
+        ? flatToGlobeZoom(map.getMinZoom(), this.#centerLat())
+        : map.getMinZoom(true);
+    },
+    uniform: () => !this.#globe && mapLibreZoomSnap(this.#projection) === 1
+  };
 
   /**
    * Keep {@link MAPML_ZOOM_STATE} at the whole MapML level on screen,
@@ -477,7 +550,7 @@ export class MapLibreRenderer implements MapRenderer {
     let styleLoaded = false;
     const sync = (): void => {
       if (!styleLoaded) return;
-      const level = wholeMapmlZoom(toMapmlZoom(this.#projection, map.getZoom()));
+      const level = wholeMapmlZoom(this.toMapmlZoom(map.getZoom()));
       if (map.getGlobalState()[MAPML_ZOOM_STATE] !== level) {
         map.setGlobalStateProperty(MAPML_ZOOM_STATE, level);
       }
@@ -487,10 +560,6 @@ export class MapLibreRenderer implements MapRenderer {
       sync();
     });
     map.on('zoom', sync);
-  }
-
-  toMapmlZoom(nativeZoom: number): number {
-    return toMapmlZoom(this.#projection, nativeZoom);
   }
 
   isSettlingZoom(): boolean {
@@ -503,13 +572,14 @@ export class MapLibreRenderer implements MapRenderer {
    * the viewport in TCRS pixels at the current zoom, its top-left
    * rounded to a whole pixel as Leaflet rounds its pixel origin
    * (unless `round` is false, for the exact viewport). Ignores bearing
-   * and pitch, which Leaflet doesn't have.
+   * and pitch, which Leaflet doesn't have. On a globe, the viewport is
+   * measured at the scale of its centre.
    */
   getViewPcrsBounds({ round = true }: { round?: boolean } = {}): PcrsBounds | null {
     const map = this.#map;
     if (!map) return null;
     const p = this.#projection;
-    const fractional = this.getZoom();
+    const fractional = toMapmlZoom(p, map.getZoom());
     // A whole level read back through MapLibre's zoom is a hair off it.
     const zoom = isWholeLevel(fractional) ? Math.round(fractional) : fractional;
     const c = map.getCenter();
@@ -540,12 +610,16 @@ export class MapLibreRenderer implements MapRenderer {
     let zoom = this.getFitZoom(bounds);
     if (maxZoom !== undefined) zoom = Math.min(zoom, maxZoom);
     if (minZoom !== undefined) zoom = Math.max(zoom, minZoom);
-    const center = pcrsToGcrs(
+    const center = this.#boundsCenter(bounds);
+    map.jumpTo({ center, zoom: this.toNativeZoom(zoom, center[1]) });
+  }
+
+  #boundsCenter(bounds: PcrsBounds): [number, number] {
+    return pcrsToGcrs(
       this.#projection,
       (bounds.min[0] + bounds.max[0]) / 2,
       (bounds.min[1] + bounds.max[1]) / 2
     );
-    map.jumpTo({ center, zoom: this.toNativeZoom(zoom) });
   }
 
   getFitZoom(bounds: PcrsBounds): number {
@@ -555,9 +629,10 @@ export class MapLibreRenderer implements MapRenderer {
     const height = bounds.max[1] - bounds.min[1];
     const { clientWidth: w, clientHeight: h } = map.getContainer();
     const res = Math.max(width / w, height / h);
-    return res > 0 && Number.isFinite(res)
-      ? Math.floor(this.toMapmlZoom(Math.log2(mapLibreResolution(this.#projection, 0) / res)) + 1e-6)
-      : this.getZoom();
+    if (!(res > 0 && Number.isFinite(res))) return this.getZoom();
+    // The MapLibre zoom that draws `res`, read where the view will be centred.
+    const native = Math.log2(mapLibreResolution(this.#projection, 0) / res);
+    return Math.floor(this.toMapmlZoom(native, this.#boundsCenter(bounds)[1]) + 1e-6);
   }
 
   getMaxZoom(bounds: PcrsBounds, minZoom: number, maxZoom: number): number {
@@ -567,9 +642,12 @@ export class MapLibreRenderer implements MapRenderer {
     const { clientWidth: w, clientHeight: h } = map.getContainer();
     const cx = (bounds.min[0] + bounds.max[0]) / 2;
     const cy = (bounds.min[1] + bounds.max[1]) / 2;
-    // The viewport centred on `bounds` at `zoom`, its corners rounded to
-    // whole TCRS pixels, contains `bounds`.
-    const fits = (zoom: number): boolean => {
+    const lat = this.#boundsCenter(bounds)[1];
+    // The viewport centred on `bounds` at `level`, its corners rounded to
+    // whole TCRS pixels, contains `bounds`. A globe draws its centre at
+    // the scale of another (fractional) level.
+    const fits = (level: number): boolean => {
+      const zoom = toMapmlZoom(p, this.toNativeZoom(level, lat));
       const c = pcrsToTcrs(p, cx, cy, zoom);
       const [minX, maxY] = tcrsToPcrs(
         p,
@@ -628,6 +706,8 @@ export class MapLibreRenderer implements MapRenderer {
     // first `load`). Defer to the `load` event in that case; the
     // handler toggles (which don't need a loaded style) ride along.
     const apply = (): void => {
+      this.#globe = profile.projection === 'globe';
+      this.#zoomSnap?.update();
       map.setTransformConstrain(this.#transformConstrainFor(profile));
       map.setProjection({ type: profile.projection });
       this.#applyViewInteraction(profile);
@@ -655,16 +735,16 @@ export class MapLibreRenderer implements MapRenderer {
     if (!map || projection === this.#projection) return Promise.resolve();
     this.#projection = projection;
     const profile = this.#profileFor(view);
-    this.#zoomSnap?.setProjection(projection);
-    map.setZoomSnap(mapLibreZoomSnap(projection));
+    this.#globe = profile.projection === 'globe';
+    this.#zoomSnap?.update();
     // MapLibre refuses a minimum above the current maximum, so open the
     // range all the way (-2 is MapLibre's floor) before setting it.
     map.setMinZoom(-2);
-    map.setMaxZoom(this.toNativeZoom(projectionMaxZoom(projection)));
-    map.setMinZoom(this.toNativeZoom(0));
+    map.setMaxZoom(this.#toNativeZoomBound(projectionMaxZoom(projection)));
+    map.setMinZoom(this.#toNativeZoomBound(0));
     map.setTransformConstrain(this.#transformConstrainFor(profile));
     map.setProjection({ type: profile.projection });
-    map.jumpTo({ center, zoom: this.toNativeZoom(zoom) });
+    map.jumpTo({ center, zoom: this.toNativeZoom(zoom, center[1]) });
     this.#applyViewInteraction(profile);
     map.setGlobalStateProperty(MAPML_ZOOM_STATE, wholeMapmlZoom(this.getZoom()));
     return whenProjectionReady(projection);
@@ -678,16 +758,40 @@ export class MapLibreRenderer implements MapRenderer {
    * keeps the whole viewport inside the world instead. Like MapLibre's,
    * it still zooms in until the world is as tall as the viewport. A
    * registered CRS's flat map already keeps just its centre in its world
-   * square, and the globe and tilted views keep MapLibre's constraint
-   * (`null`).
+   * square, and the tilted view keeps MapLibre's constraint (`null`). The
+   * globe keeps it too, but with the zoom range moved with the latitude
+   * ({@link #globeConstrain}).
    */
   #transformConstrainFor(
     profile: ReturnType<typeof viewProfile>
   ): maplibregl.TransformConstrainFunction | null {
+    if (profile.projection === 'globe') return this.#globeConstrain;
     return profile.projection === 'mercator' && !profile.allowTilt
       ? this.#centerInWorld
       : null;
   }
+
+  /**
+   * MapLibre's globe constraint with the map's zoom range read as MapML
+   * zooms, i.e. as globe sizes. MapLibre already holds the globe's
+   * minimum size (its `minZoom` at the equator), but not its maximum:
+   * a globe centred at 62°N could otherwise zoom a level past it.
+   */
+  #globeConstrain: maplibregl.TransformConstrainFunction = (lngLat, zoom) => {
+    const map = this.#map;
+    // MapLibre's own, for the centre (it keeps it off the poles once they
+    // are larger than the viewport). Not public, so read off the camera.
+    const defaultConstrain = (
+      map as unknown as {
+        _camera?: { transform?: { defaultConstrain?: maplibregl.TransformConstrainFunction } };
+      } | undefined
+    )?._camera?.transform?.defaultConstrain;
+    const center = defaultConstrain?.(lngLat, zoom)?.center ?? lngLat;
+    if (!map) return { center, zoom };
+    const min = flatToGlobeZoom(map.getMinZoom(), center.lat);
+    const max = flatToGlobeZoom(map.getMaxZoom(), center.lat);
+    return { center, zoom: Math.min(Math.max(zoom, min), max) };
+  };
 
   #centerInWorld: maplibregl.TransformConstrainFunction = (lngLat, zoom) => {
     const map = this.#map;
@@ -1459,7 +1563,7 @@ export class MapLibreRenderer implements MapRenderer {
         ev.preventDefault();
         map.jumpTo({
           center: [centerLng, centerLat],
-          zoom: this.toNativeZoom(zoom)
+          zoom: this.toNativeZoom(zoom, centerLat)
         });
         // Clear the source-proxy focus target so the popup's `close`
         // handler falls through to `map.getCanvas().focus()` instead

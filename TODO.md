@@ -74,8 +74,8 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   `view="globe"` is OSMTILE only (warns, draws a flat map; the view toggle
   skips globe); the map stays on whole MapML zoom levels like Leaflet's
   `zoomSnap: 1` (`renderer/zoomSnap.ts` — MapLibre's own `zoomSnap: 1` where
-  MapML levels are whole MapLibre zooms, CBMTILE's resolution table
-  otherwise); `viewer.extent` is MapML.js's pixel-aligned
+  MapML levels are whole MapLibre zooms, CBMTILE's resolution table or the
+  globe's size otherwise); `viewer.extent` is MapML.js's pixel-aligned
   `pixelToPCRSBounds` outside Web Mercator. The scale bar needed no change:
   MapLibre's, like MapML.js's, measures great-circle distance between two
   unprojected screen points, so it is ground distance in every CRS.
@@ -227,7 +227,7 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   when its projection changes, so the old CRS's tiles were requested
   again. Re-attached layers wait (through `whenReady()`) for the
   workers' projection handler, as at connect. AnnounceMovement is quiet
-  during the switch. `ZoomSnap.setProjection` swaps the snapping without
+  during the switch. `ZoomSnap.update` swaps the snapping without
   moving its listeners, which must stay first on `zoomend`.
   Tests: mapml-test `api/events/map-projectionchange` (now 3/3) and the
   projection flips in `api/matchMedia/*`; converted specs 159 of 161
@@ -684,32 +684,40 @@ Reference for MapLibre side:
 - `renderer.setProjection({type: 'globe' | 'mercator'})`
 - `renderer.setPitch(deg)` / `renderer.setBearing(deg)` for perspective.
 
-### Open bugs  *(observed 2026-11, experiments/rendering-engine/maplibre.html)*
+### Zoom levels on the globe  *(fixed 2026-11)*
 
-Probed with wheel and drag gestures on MapLibre GL 6.16; not yet fixed.
+Three bugs observed in experiments/rendering-engine/maplibre.html, with
+wheel and drag gestures on MapLibre GL 6.16: the globe zoomed a second
+time after a drag or an off-centre wheel notch (MapLibre's pans keep
+the globe's size, so they change its zoom, and the `zoomend` settle
+eased it back onto a whole level); it zoomed out past MapML's minimum
+(MapLibre's globe minimum is its `minZoom` at the equator); and a flat
+map taller than the world at its minimum zoomed *in* on a wheel-out
+(MapLibre's scroll handler measures the snap direction from the level
+nearest the raised minimum).
 
-- **The globe's zoom drifts off whole levels, then settles with a visible
-  "extra zoom".** MapLibre's globe changes the zoom with the centre's
-  latitude (it keeps the globe's apparent size). A 150px vertical drag
-  from 45°N to 55°N took native zoom 3.000 to 2.719 with no
-  `zoomstart`/`zoomend`, so `zoomSnap.ts` never settles it and the
-  `zoom` attribute (3) stops matching the map (MapML 3.72). A wheel-in
-  off-centre moves the latitude too: it ended at 2.126 (lower than it
-  started), and the `zoomend` settle then eased to 3.000 ~400ms later,
-  the second zoom step users see. Whole MapML levels and the globe's
-  latitude-dependent zoom are at odds; decide what `zoom` means on a
-  globe before fixing.
-- **The globe zooms out past its minimum zoom.** Wheeling out at the
-  minimum left native zoom at -1.51 with `minZoom` -1 (MapML `zoom="0"`).
-  `installZoomSnap`'s settle finds the next level (-2) out of range and
-  leaves the map where it is, instead of settling back to the minimum.
-- **Flat map at the minimum: a zoom-out wheel zooms in.** In a map taller
-  than 512px (any view; seen at 520px), MapLibre clamps the minimum to
-  where the world fills the height (native 0.011). Its scroll handler
-  then rounds that clamped target *up* (`evaluateZoomSnap` in the
-  wheel's direction is measured from the snapped current zoom, 0, so
-  +0.011 reads as zooming in), to level 1; the next notch goes back to
-  0.011, and so on.
+Decided: on a globe a MapML zoom is the globe's size — the zoom-`z`
+world wrapped on a sphere, as on a flat Web Mercator map — not
+MapLibre's zoom, which is the scale at the centre. MapLibre's `globe`
+becomes a flat map from its zoom 12, where its pans keep the zoom
+instead, so the latitude correction fades out below that, over at
+least two levels per level of correction so zooming in always raises
+the MapML zoom (`core/zoomScale.ts` `globeToFlatZoom`). Pans keep the
+zoom exactly outside the fade; inside it they settle.
+
+Done: `MapLibreRenderer.toNativeZoom` / `toMapmlZoom` take the latitude
+the camera is centred at; MapLibre's `minZoom` / `maxZoom` stay in flat
+zooms (`getZoomRange` / `setZoomRange`) and a globe constraint moves
+them with the latitude; on a globe the camera methods are snapped
+through the renderer (MapLibre's `zoomSnap` is 0); and
+`zoomSnap.ts` snaps the wheel's target itself, in every view.
+Switching view keeps the MapML zoom. Tests: mapml-test
+`mapml-viewer/viewAttribute.test.js` ("zoom levels"), and unit tests of
+the conversion in `core/zoomScale.test.ts`.
+
+Still between levels: a double-click or pinch on the globe that moves
+the centre's latitude, and a pan within the fade; both settle on the
+nearest level, a short second zoom.
 
 
 ## GeoJSON API — `M.geojson2mapml` + `M.mapml2geojson`  *(done; gaps below)*

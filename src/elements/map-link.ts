@@ -1452,8 +1452,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    */
   #reharvestVisibleMapmlTiles(map: MapLibreMap, id: string): void {
     // The 256 px tiles MapLibre requests (roundZoom off) are at the
-    // floor of the MapML zoom.
-    const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom()) ?? NaN);
+    // floor of the MapML zoom of its own zoom (latitude 0: without a
+    // globe's correction for its size, which its tiles don't follow).
+    const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom(), 0) ?? NaN);
     if (!Number.isFinite(z) || z < 0) return;
     const [nwX, nwY, seX, seY] = this.#viewTileRange(map, z);
     for (let x = nwX; x <= seX; x++) {
@@ -1497,8 +1498,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
   #pruneMapmlTileFeatures(map: MapLibreMap): void {
     // Prune against the *map's* current zoom rather than the last
     // parsed tile's zoom — mid-zoom-transition parses can race with
-    // moveend and would otherwise anchor the prune to a stale z.
-    const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom()) ?? NaN);
+    // moveend and would otherwise anchor the prune to a stale z. The
+    // tiles' zoom, as in #reharvestVisibleMapmlTiles.
+    const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom(), 0) ?? NaN);
     if (!Number.isFinite(z) || z < 0) return;
     const [nwX, nwY, seX, seY] = this.#viewTileRange(map, z);
     const x0 = nwX - 1;

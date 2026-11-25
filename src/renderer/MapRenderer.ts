@@ -495,16 +495,26 @@ export interface MapRenderer {
   setView(center: [number, number], zoom: number): void;
   /**
    * The map's current zoom as a MapML zoom: the level of the viewer's
-   * projection whose resolution is on screen, fractional between levels.
+   * projection whose resolution is on screen (on a globe, at its
+   * equator), fractional between levels.
    * Every zoom the renderer takes or returns is in these units; only
    * {@link toNativeZoom} / {@link toMapmlZoom} cross into the underlying
    * map library's own zoom scale.
    */
   getZoom(): number;
-  /** MapML zoom → the underlying map library's zoom. */
-  toNativeZoom(zoom: number): number;
-  /** The underlying map library's zoom → MapML zoom. */
-  toMapmlZoom(nativeZoom: number): number;
+  /**
+   * MapML zoom → the underlying map library's zoom, for a view centred at
+   * latitude `lat` (default: the map's centre). On a globe a MapML zoom
+   * is the globe's size, so the library's zoom for it varies with the
+   * latitude (`core/zoomScale.ts` `globeToFlatZoom`).
+   */
+  toNativeZoom(zoom: number, lat?: number): number;
+  /** The underlying map library's zoom → MapML zoom (see {@link toNativeZoom}). */
+  toMapmlZoom(nativeZoom: number, lat?: number): number;
+  /** The map's zoom range, as MapML zooms. */
+  getZoomRange(): { minZoom: number; maxZoom: number };
+  /** Limit the map's zoom to a range of MapML zooms, moving it into the range. */
+  setZoomRange(minZoom: number, maxZoom: number): void;
   /**
    * True while a zoom gesture that stopped between MapML levels waits to
    * settle on one: its `zoomend` / `moveend` describe a view that is

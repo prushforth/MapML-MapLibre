@@ -1006,25 +1006,13 @@ ${debugOverlayCss}`;
    * Limit the map's zoom range to its layers' combined range
    * (`extent.zoom`). Ports the body of MapML.js's `setMapMinAndMaxZoom`
    * (`src/mapml-viewer.js`), which runs once the layers are ready and
-   * again on every `<map-layer>` add/remove. MapLibre's `setMaxZoom` /
-   * `setMinZoom` move the camera into the new range, as Leaflet's do,
-   * but refuse a max below the current min (or a min above the current
-   * max), so the order depends on which way the range moves; MapML.js
-   * always sets max first.
+   * again on every `<map-layer>` add/remove. The renderer moves the
+   * camera into the new range, as Leaflet's setters do.
    */
   #setMapMinAndMaxZoom(): void {
-    const map = this.#renderer.map;
     const zoom = this.extent?.zoom;
-    if (!map || !zoom) return;
-    const minZoom = this.#renderer.toNativeZoom(zoom.minZoom);
-    const maxZoom = this.#renderer.toNativeZoom(zoom.maxZoom);
-    if (maxZoom < map.getMinZoom()) {
-      map.setMinZoom(minZoom);
-      map.setMaxZoom(maxZoom);
-    } else {
-      map.setMaxZoom(maxZoom);
-      map.setMinZoom(minZoom);
-    }
+    if (!this.#renderer.map || !zoom) return;
+    this.#renderer.setZoomRange(zoom.minZoom, zoom.maxZoom);
   }
 
   /** {@link #setMapMinAndMaxZoom} once the layers are ready. */
@@ -1185,7 +1173,7 @@ ${debugOverlayCss}`;
     if (!map) return;
     const opts: maplibregl.JumpToOptions = {
       center: [lon, lat],
-      zoom: this.#renderer.toNativeZoom(zoom)
+      zoom: this.#renderer.toNativeZoom(zoom, lat)
     };
     if (bearing !== undefined) opts.bearing = bearing;
     if (pitch !== undefined) opts.pitch = pitch;
@@ -1224,6 +1212,8 @@ ${debugOverlayCss}`;
     if (!map) return;
 
     const switchingView = options.view !== undefined && options.view !== this.#view;
+    // Read before the switch: a globe's MapML zoom is another MapLibre zoom.
+    const zoom = options.zoom ?? this.#renderer.getZoom();
     if (options.view !== undefined) {
       const nextView = isMapmlView(options.view) ? this.#availableView(options.view) : 'map';
       this.#applyView(nextView);
@@ -1231,12 +1221,10 @@ ${debugOverlayCss}`;
 
     const profile = viewProfile(this.#view);
     const center = map.getCenter();
+    const lat = options.lat ?? center.lat;
     const opts: maplibregl.JumpToOptions = {
-      center: [options.lon ?? center.lng, options.lat ?? center.lat],
-      zoom:
-        options.zoom !== undefined
-          ? this.#renderer.toNativeZoom(options.zoom)
-          : map.getZoom()
+      center: [options.lon ?? center.lng, lat],
+      zoom: this.#renderer.toNativeZoom(zoom, lat)
     };
     if (profile.allowTilt) {
       opts.bearing = options.bearing ?? map.getBearing();
@@ -1304,7 +1292,7 @@ ${debugOverlayCss}`;
         if (setView) {
           this.#renderer.map?.jumpTo({
             center: [longitude, latitude],
-            zoom: this.#renderer.toNativeZoom(maxZoom)
+            zoom: this.#renderer.toNativeZoom(maxZoom, latitude)
           });
         }
         this.dispatchEvent(
@@ -1563,8 +1551,7 @@ ${debugOverlayCss}`;
     let minZoom: number;
     let maxZoom: number;
     if (this.#findViewerZoomMeta() !== null) {
-      minZoom = this.#renderer.toMapmlZoom(map.getMinZoom());
-      maxZoom = this.#renderer.toMapmlZoom(map.getMaxZoom());
+      ({ minZoom, maxZoom } = this.#renderer.getZoomRange());
     } else {
       let acc: { minZoom: number; maxZoom: number } | null = null;
       for (const layer of this.#layers) {
@@ -2288,7 +2275,7 @@ ${debugOverlayCss}`;
     this.#applyView(entry.view);
     map.jumpTo({
       center: entry.center,
-      zoom: this.#renderer.toNativeZoom(entry.zoom),
+      zoom: this.#renderer.toNativeZoom(entry.zoom, entry.center[1]),
       bearing: entry.bearing,
       pitch: entry.pitch
     });
@@ -2330,7 +2317,7 @@ ${debugOverlayCss}`;
       // reflects attributes nor records a spurious history entry.
       map.jumpTo({
         center: [this.lon, this.lat],
-        zoom: this.#renderer.toNativeZoom(this.zoom)
+        zoom: this.#renderer.toNativeZoom(this.zoom, this.lat)
       });
     }
 
@@ -3018,8 +3005,7 @@ ${debugOverlayCss}`;
     const currentZoom = wholeMapmlZoom(this.#renderer.getZoom());
     const layerBounds = this.#totalLayerPcrsBounds();
     const viewBounds = this.#currentViewPcrsBounds();
-    const minZoom = this.#renderer.toMapmlZoom(map.getMinZoom());
-    const maxZoom = this.#renderer.toMapmlZoom(map.getMaxZoom());
+    const { minZoom, maxZoom } = this.#renderer.getZoomRange();
 
     // Out-of-bounds check: view must overlap layer bounds, and zoom
     // must sit within the map's declared min / max. Skipped when
