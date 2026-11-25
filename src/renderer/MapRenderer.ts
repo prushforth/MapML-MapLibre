@@ -412,6 +412,13 @@ export interface VectorTileLayerCommonOptions {
    * same font server cost one glyph fetch per range.
    */
   glyphs?: string;
+  /**
+   * Optional sprite (MapLibre style-spec top-level `sprite` field: a
+   * URL, or an array of `{ id, url }`). Required for icons
+   * (`icon-image`) and `*-pattern` fills. Forwarded to
+   * `map.setSprite`, which, like `glyphs`, is one per map.
+   */
+  sprite?: string | Array<{ id: string; url: string }>;
   /** Optional attribution HTML. */
   attribution?: string;
   minzoom?: number;

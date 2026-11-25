@@ -5,6 +5,7 @@ import {
   evaluateImageTemplate,
   evaluateQueryTemplate,
   evaluateTileTemplate,
+  resolveTemplateUrl,
   type ClickSnapshot,
   type MapInputDef,
   type ViewSnapshot
@@ -847,5 +848,23 @@ describe('evaluateFeaturesTemplate', () => {
       view
     );
     expect(result.kind).toBe('features');
+  });
+});
+
+describe('resolveTemplateUrl', () => {
+  const style = 'https://example.test/VectorTileServer/resources/styles/root.json';
+
+  it('resolves a relative URL against the base, keeping its placeholders', () => {
+    expect(resolveTemplateUrl('../fonts/{fontstack}/{range}.pbf', style)).toBe(
+      'https://example.test/VectorTileServer/resources/fonts/{fontstack}/{range}.pbf'
+    );
+    expect(resolveTemplateUrl('../sprites/sprite', style)).toBe(
+      'https://example.test/VectorTileServer/resources/sprites/sprite'
+    );
+  });
+
+  it('returns an absolute URL unchanged, braces and all', () => {
+    const url = 'https://tiles.example.test/{z}/{y}/{x}.pbf';
+    expect(resolveTemplateUrl(url, style)).toBe(url);
   });
 });

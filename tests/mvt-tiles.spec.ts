@@ -426,4 +426,33 @@ test.describe('XYZ MVT vector-tile pipeline', () => {
     expect(center.lat).toBeLessThan(45.5);
     expect(center.zoom).toBeGreaterThan(7);
   });
+
+  test('a stylesheet disabled by its media while the tiles wait for it is passed over silently', async ({
+    page
+  }) => {
+    // The first stylesheet in scope wins, but its media doesn't match
+    // (the page is en-US): it is disabled just after connecting, while
+    // the tile link is already waiting for it. The tile link re-picks
+    // the second; the abandoned wait is not a failure to report.
+    const warnings: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') warnings.push(msg.text());
+    });
+    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
+    await page.waitForLoadState('load');
+    await page.evaluate(() => {
+      const viewer = document.querySelector('mapml-viewer')!;
+      const layer = viewer.querySelector('map-layer')!.cloneNode(true) as HTMLElement;
+      for (const l of viewer.querySelectorAll('map-layer')) l.remove();
+      const light = layer.querySelector('map-link[rel="stylesheet"]')!;
+      const french = light.cloneNode() as HTMLElement;
+      french.setAttribute('href', './data/pmtiles-style-dark.json');
+      french.setAttribute('media', '(prefers-lang: fr)');
+      light.before(french);
+      viewer.append(layer);
+    });
+    // pmtiles-style.json has 8 layers, pmtiles-style-dark.json 4.
+    await expect.poll(async () => (await mvtLayers(page)).length).toBe(8);
+    expect(warnings.filter((w) => /stylesheet failed to load/.test(w))).toEqual([]);
+  });
 });

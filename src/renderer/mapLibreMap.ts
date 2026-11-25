@@ -57,6 +57,11 @@ export interface MapLibreMapLike {
    * `glyphs` field of the MapLibre style spec.
    */
   setGlyphs(glyphsUrl: string | null | undefined): void;
+  /**
+   * Point the map at a sprite (icons and fill patterns), from a
+   * stylesheet's top-level `sprite` field.
+   */
+  setSprite(spriteUrl: maplibregl.SpriteSpecification | null | undefined): void;
 }
 
 /**

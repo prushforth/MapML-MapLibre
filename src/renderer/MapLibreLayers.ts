@@ -891,6 +891,7 @@ export class MapLibreVectorTileHandle implements RendererLayer {
     const {
       styleLayers,
       glyphs,
+      sprite,
       attribution,
       minzoom,
       maxzoom,
@@ -942,6 +943,10 @@ export class MapLibreVectorTileHandle implements RendererLayer {
     // dedupes).
     if (glyphs !== undefined) {
       map.setGlyphs(glyphs);
+    }
+    // Likewise the `sprite`, for `icon-image` and `*-pattern` paint.
+    if (sprite !== undefined) {
+      map.setSprite(sprite);
     }
 
     map.addSource(this.id, source);

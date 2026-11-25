@@ -13,6 +13,7 @@ import {
   MapLibreMapTileRunHandle,
   MapLibreImageHandle,
   MapLibreFeatureHandle,
+  MapLibreVectorTileHandle,
   mapmlWmsTileRegistry,
   featureSubLayerIds,
   type FeatureHandleEnvironment
@@ -364,6 +365,40 @@ describe('MapLibreMapTileRunHandle', () => {
     expect(map.getLayer('t1')).toBeUndefined();
     expect(map.getSource('t1')).toBeUndefined();
     expect(mapmlMapTileRegistry.has('t1')).toBe(false);
+  });
+});
+
+// ─── MapLibreVectorTileHandle ───────────────────────────────────────
+
+describe('MapLibreVectorTileHandle — style resources', () => {
+  const mvt = {
+    id: 'v1',
+    source: 'xyz-mvt' as const,
+    tiles: ['https://example.test/{z}/{x}/{y}.pbf'],
+    styleLayers: [
+      { id: 'shield', type: 'symbol', 'source-layer': 'roads', layout: { 'icon-image': 'shield' } }
+    ]
+  };
+
+  it("hands the stylesheet's sprite and glyphs to the map", () => {
+    const map = new FakeMapLibreMap();
+    new MapLibreVectorTileHandle(map, {
+      ...mvt,
+      glyphs: 'https://example.test/fonts/{fontstack}/{range}.pbf',
+      sprite: 'https://example.test/sprites/sprite'
+    });
+    expect(map.calls('setGlyphs').map((c) => c.args)).toEqual([
+      ['https://example.test/fonts/{fontstack}/{range}.pbf']
+    ]);
+    expect(map.calls('setSprite').map((c) => c.args)).toEqual([
+      ['https://example.test/sprites/sprite']
+    ]);
+  });
+
+  it('leaves the map sprite alone when the stylesheet has none', () => {
+    const map = new FakeMapLibreMap();
+    new MapLibreVectorTileHandle(map, mvt);
+    expect(map.calls('setSprite')).toEqual([]);
   });
 });
 

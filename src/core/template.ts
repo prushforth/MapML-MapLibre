@@ -181,6 +181,33 @@ export interface ClickSnapshot {
 
 const TOKEN_RE = /\{([A-Za-z_][\w-]*)\}/g;
 
+/** `scheme:…` or protocol-relative `//host/…`: nothing to resolve. */
+const ABSOLUTE_URL_RE = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
+
+/**
+ * Resolve `url` against `base`, keeping its `{…}` placeholders literal.
+ *
+ * The WHATWG URL parser percent-encodes `{` and `}`, which would break
+ * MapLibre's URL templates (`{z}/{x}/{y}`, a style's
+ * `{fontstack}/{range}`), so an absolute URL is returned unchanged and a
+ * relative one has its placeholders swapped for URL-safe sentinels while
+ * it is resolved.
+ */
+export function resolveTemplateUrl(url: string, base: string): string {
+  if (ABSOLUTE_URL_RE.test(url)) return url;
+  const placeholders: string[] = [];
+  const marked = url.replace(/\{[^}]+\}/g, (m) => {
+    const key = `__MAPML_PH_${placeholders.length}__`;
+    placeholders.push(m);
+    return key;
+  });
+  const resolved = new URL(marked, base).href;
+  return resolved.replace(
+    /__MAPML_PH_(\d+)__/g,
+    (_m, idx) => placeholders[Number(idx)]!
+  );
+}
+
 /**
  * Return the ordered, unique set of `{name}` tokens referenced by a
  * URL template. Empty when the template has no tokens.

@@ -22,6 +22,7 @@ import {
   evaluateImageTemplate,
   evaluateQueryTemplate,
   evaluateTileTemplate,
+  resolveTemplateUrl,
   trefTokens,
   type ClickSnapshot,
   type ViewSnapshot
@@ -33,7 +34,7 @@ import {
   shadowCrossingClosestByTag,
   shadowCrossingClosestViewer
 } from '../core/shadow';
-import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
+import type { Map as MapLibreMap, MapMouseEvent, SpriteSpecification } from 'maplibre-gl';
 import { MapExtent } from './map-extent';
 import { MapLayer } from './map-layer';
 import { MapFeature } from './map-feature';
@@ -203,6 +204,33 @@ function loadTileStylesheet(url: string): Promise<void> {
 }
 
 /**
+ * A MapLibre style's `glyphs` and `sprite`, with relative URLs resolved
+ * against `styleUrl`, the style's own address. `sprite` is either one
+ * URL or (multiple sprites) an array of `{ id, url }`; anything else is
+ * ignored.
+ */
+function styleResources(
+  json: unknown,
+  styleUrl: string
+): { glyphs?: string; sprite?: SpriteSpecification } {
+  const { glyphs, sprite } = json as { glyphs?: unknown; sprite?: unknown };
+  const out: { glyphs?: string; sprite?: SpriteSpecification } = {};
+  if (typeof glyphs === 'string') out.glyphs = resolveTemplateUrl(glyphs, styleUrl);
+  if (typeof sprite === 'string') {
+    out.sprite = resolveTemplateUrl(sprite, styleUrl);
+  } else if (
+    Array.isArray(sprite) &&
+    sprite.every((s) => typeof s?.id === 'string' && typeof s?.url === 'string')
+  ) {
+    out.sprite = sprite.map((s: { id: string; url: string }) => ({
+      id: s.id,
+      url: resolveTemplateUrl(s.url, styleUrl)
+    }));
+  }
+  return out;
+}
+
+/**
  * Selector for finding an applicable MapLibre-style JSON stylesheet
  * in the link's ancestor chain. Same shape as MapML.js's
  * `map-link[rel="stylesheet"][type="application/pmtiles+stylesheet"]:not([disabled])`,
@@ -210,18 +238,6 @@ function loadTileStylesheet(url: string): Promise<void> {
  */
 const MAPLIBRE_STYLE_SELECTOR =
   `map-link[rel="stylesheet"][type="${MAPLIBRE_STYLE_JSON_TYPE}"]:not([disabled])`;
-
-/**
- * Absolute-URL matcher for the {@link MapLink.#resolveAgainstBase}
- * fast path. Matches:
- *   - `scheme://…` (e.g. `https://tile.example/…`)
- *   - `//host/…` (protocol-relative)
- *   - `data:…` / `blob:…` (opaque schemes)
- *
- * Anything not matching is treated as a relative reference and gets
- * resolved against the link's base URL.
- */
-const ABSOLUTE_URL_RE = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
 
 /**
  * `<map-link>` — minimal skeleton.
@@ -385,6 +401,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
   #pmtilesStyle: {
     layers: ReadonlyArray<Record<string, unknown>>;
     glyphs?: string;
+    sprite?: SpriteSpecification;
   } | null = null;
   /**
    * In-flight (or resolved) promise for the pmtiles JSON stylesheet's
@@ -642,22 +659,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    *      tile templates in a remote MapML doc.
    */
   #resolveAgainstBase(url: string): string {
-    // Fast path: absolute URL (or protocol-relative). Return
-    // unchanged so `{z}` etc. stay literal.
-    if (ABSOLUTE_URL_RE.test(url)) return url;
-    // Relative resolution with placeholder preservation.
-    const placeholders: string[] = [];
-    const marked = url.replace(/\{[^}]+\}/g, (m) => {
-      const key = `__MAPML_PH_${placeholders.length}__`;
-      placeholders.push(m);
-      return key;
-    });
-    const resolved = new URL(marked, this.#getBaseUrl()).href;
-    return resolved.replace(
-      /__MAPML_PH_(\d+)__/g,
-      (_m, idx) => placeholders[Number(idx)]!
-    );
+    return resolveTemplateUrl(url, this.#getBaseUrl());
   }
+
 
   /**
    * The multi-CRS extent envelope for this link's `tref` (matches the
@@ -1524,7 +1528,8 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * Both shapes share the same rendering pipeline: a sibling
    * `<map-link rel="stylesheet"
    * type="application/vnd.maplibre-style+json">` supplies a MapLibre
-   * style-spec `layers[]` array (plus optional top-level `glyphs`),
+   * style-spec `layers[]` array (plus optional top-level `glyphs` and
+   * `sprite`),
    * and the renderer factory creates one MapLibre source + one style
    * layer per stylesheet entry. The two branches diverge only in the
    * source spec shape:
@@ -1594,6 +1599,10 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     try {
       await stylesheetLink.whenPmtilesStyleReady();
     } catch (err) {
+      // A stylesheet torn down while we waited (e.g. disabled by its
+      // `media`) has already made us re-pick and re-apply: this attempt
+      // is superseded, not failed.
+      if (token !== this.#vectorTileApplyToken || !this.#connected) return;
       console.warn(
         `<map-link rel="tile" type="${linkType}"> tref="${tref}": ` +
           `stylesheet failed to load \u2014 ${(err as Error).message ?? String(err)}`
@@ -1675,6 +1684,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       styleLayers: style.layers,
       visible: extent.renders,
       ...(style.glyphs !== undefined ? { glyphs: style.glyphs } : {}),
+      ...(style.sprite !== undefined ? { sprite: style.sprite } : {}),
       ...(attribution !== undefined ? { attribution } : {}),
       ...spec
     };
@@ -1775,6 +1785,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
   get pmtilesStyle(): {
     layers: ReadonlyArray<Record<string, unknown>>;
     glyphs?: string;
+    sprite?: SpriteSpecification;
   } | null {
     return this.#pmtilesStyle;
   }
@@ -2632,14 +2643,13 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     this.#pmtilesStyle = {
       layers: (json as { layers: ReadonlyArray<Record<string, unknown>> })
         .layers,
-      // Forward the optional `glyphs` field so pmtiles tile links can
-      // wire `map.setGlyphs(...)`. The value can be omitted entirely,
-      // in which case any `symbol` layer with a `text-field` will
-      // silently render nothing — the standard MapLibre behaviour
-      // when a font server isn't configured.
-      ...(typeof (json as { glyphs?: unknown }).glyphs === 'string'
-        ? { glyphs: (json as { glyphs: string }).glyphs }
-        : {})
+      // Forward the optional `glyphs` and `sprite` so the tile links can
+      // hand them to the map: without `glyphs` a `symbol` layer's
+      // `text-field` draws nothing, without `sprite` its icons and
+      // `*-pattern` fills don't either. Relative URLs are the style's
+      // (e.g. an ArcGIS VectorTileServer's `../sprites/sprite`), so
+      // resolve them against the stylesheet, not the page.
+      ...styleResources(json, resolvedUrl)
     };
     this.#pmtilesStyleReadyResolve?.();
     this.#pmtilesStyleReadyResolve = null;
