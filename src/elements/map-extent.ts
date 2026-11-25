@@ -943,7 +943,9 @@ export class MapExtent extends HTMLElement {
     (fieldset as HTMLFieldSetElement & { _mapExtent?: MapExtent })._mapExtent = this;
     const viewer = this.viewer;
     const owningLayer = this.parentLayer;
-    const hitTestRoot = viewer?.shadowRoot as ShadowRoot | null;
+    // The layer control is in the viewer's renderRoot: <map is="web-map">
+    // has no shadowRoot of its own (it's on an inner div).
+    const hitTestRoot = viewer?.renderRoot ?? null;
     if (viewer && owningLayer && hitTestRoot) {
       installDragToReorder({
         fieldset,

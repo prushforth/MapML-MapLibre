@@ -1847,7 +1847,9 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // `createLayerControlForLayer.js`.
     (fieldset as HTMLFieldSetElement & { _mapLayer?: MapLayer })._mapLayer = this;
     const viewer = this.viewer;
-    const hitTestRoot = viewer?.shadowRoot as ShadowRoot | null;
+    // The layer control is in the viewer's renderRoot: <map is="web-map">
+    // has no shadowRoot of its own (it's on an inner div).
+    const hitTestRoot = viewer?.renderRoot ?? null;
     if (viewer && hitTestRoot) {
       installDragToReorder({
         fieldset,

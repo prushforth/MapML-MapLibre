@@ -340,7 +340,8 @@ export async function pasteToViewer(
  * GeoJSON-shaped responses through {@link MapmlViewer.geojson2mapml}.
  * Any other content type (including network errors) falls back to
  * appending a `<map-layer src="…">` \u2014 same conservative default
- * MapML.js applies in its `_pasteLayer` else-branch.
+ * MapML.js applies in its `_pasteLayer` else-branch, including removing
+ * the layer again if its content fails to load.
  */
 async function pasteUrlToViewer(
   viewer: MapmlViewer,
@@ -388,10 +389,18 @@ async function pasteUrlToViewer(
     console.warn(`MapML: ignoring paste of URL with disallowed scheme: ${raw}`);
     return;
   }
-  viewer.insertAdjacentHTML(
-    'beforeend',
-    `<map-layer src="${escapeAttr(safeSrc)}" label="${escapeAttr(label)}" checked></map-layer>`
-  );
+  const layer = document.createElement('map-layer') as HTMLElement & {
+    whenReady(): Promise<void>;
+  };
+  layer.setAttribute('src', safeSrc);
+  layer.setAttribute('label', label);
+  layer.setAttribute('checked', '');
+  viewer.appendChild(layer);
+  // As MapML.js: a URL whose content isn't a MapML layer (an HTML page, a
+  // 404) leaves no broken layer behind.
+  layer.whenReady().catch(() => {
+    if (layer.parentNode === viewer) viewer.removeChild(layer);
+  });
 }
 
 function isJsonContentType(ct: string): boolean {
@@ -425,11 +434,6 @@ function isGeoJsonInput(v: unknown): boolean {
     t === 'MultiPolygon' ||
     t === 'GeometryCollection'
   );
-}
-
-/** Minimal attribute-value escaper for the URL branch of paste. */
-function escapeAttr(v: string): string {
-  return v.replace(/"/g, '&quot;');
 }
 
 /**
