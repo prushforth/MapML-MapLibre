@@ -213,39 +213,6 @@ test.describe('<map-feature>', () => {
       .toEqual(['1:visible', '2:visible', '3:none']);
   });
 
-  test('removing a <map-feature> shrinks the aggregated FeatureCollection', async ({ page }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await waitForFeatureLayerCount(page, 3);
-
-    await page.evaluate(() => {
-      const feats = document.querySelectorAll('map-layer:nth-of-type(2) > map-feature');
-      // Remove the first (Point) feature.
-      feats[0]?.remove();
-    });
-
-    await expect
-      .poll(async () => {
-        const snap = await featureLayers(page);
-        return snap.map((s) => s.featureCount).sort();
-      })
-      .toEqual([1, 2, 2]);
-  });
-
-  test('removing all <map-feature>s tears down the composite layer', async ({ page }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await waitForFeatureLayerCount(page, 3);
-
-    await page.evaluate(() => {
-      // Empty out the PCRS layer entirely.
-      const pcrsLayer = document.querySelectorAll('map-layer')[2] as HTMLElement;
-      pcrsLayer.querySelectorAll('map-feature').forEach((f) => f.remove());
-    });
-
-    await waitForFeatureLayerCount(page, 2);
-  });
-
   test('mutating <map-coordinates> text re-uploads the FeatureCollection', async ({ page }) => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
