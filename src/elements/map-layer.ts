@@ -1070,7 +1070,12 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
         featureId: firstId,
         featureEl: child,
         caption,
-        hasPopup: typeof props.propertiesHtml === 'string' && props.propertiesHtml !== '',
+        // A linked feature has no popup, even with <map-properties>: MapML.js
+        // binds one (`onEachFeature`) only to a geometry without a link.
+        hasPopup:
+          featureLink === null &&
+          typeof props.propertiesHtml === 'string' &&
+          props.propertiesHtml !== '',
         hasLink: featureLink !== null,
         centerLng,
         centerLat,

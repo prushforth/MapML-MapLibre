@@ -44,7 +44,10 @@ export interface FeatureFocusItem {
   featureEl: HTMLElement;
   /** Feature accessible name (from `<map-featurecaption>`, may be empty). */
   caption: string;
-  /** True when the feature carries `<map-properties>` and can open a popup. */
+  /**
+   * True when the feature carries `<map-properties>` and no link of its
+   * own, and so can open a popup.
+   */
   hasPopup: boolean;
   /**
    * True when the feature (or, for a sub-part's stop, the sub-part)
