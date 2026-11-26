@@ -1914,6 +1914,10 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // observably empty during the in-flight fetch. Matches upstream's
     // `_onRemove` + `_onAdd` flow.
     shadow.replaceChildren();
+    // A remote layer's content is its document, so any light-DOM content
+    // (e.g. left by an inline layer that was just given a src) goes too.
+    // MapML.js: `if (this.src) this.innerHTML = ''` in `_onRemove`.
+    this.replaceChildren();
     // Feature-layer teardown mirrors `disconnectedCallback` for the
     // pieces that don't require the element to actually detach —
     // shadow content that included `<map-feature>` won't clean up
