@@ -5,7 +5,8 @@ import { expect, test, type Page } from './hermetic-test';
  * viewer's `static` attribute.
  *
  * The underlying `static` attribute behaviour (handler + zoom-button
- * disabling) is covered by `static-attribute.spec.ts`; this spec covers
+ * disabling) is covered by mapml-test's
+ * `test/e2e/mapml-viewer/staticAttribute.test.js`; this spec covers
  * the *control*: that it installs only when opted in, sits below the view
  * control in the top-right well, and drives / reflects the attribute.
  */

@@ -2041,6 +2041,9 @@ ${debugOverlayCss}`;
     // `L.Map.Keyboard.keyCodes` + MapML.js's `handlers/keyboard.js`
     // override.
     if (e.altKey || e.metaKey) return;
+    // A static map doesn't move, as MapML.js's `_toggleStatic` disables
+    // Leaflet's keyboard handler; it still answers queries (above).
+    if (this.hasAttribute('static')) return;
     const map = this.#renderer.map;
     if (!map) return;
     if (
@@ -2730,7 +2733,20 @@ ${debugOverlayCss}`;
     // top-left: zoom, search, reload, fullscreen. Search is opt-in (hidden
     // by default) so, as in MapML.js, it is not charged against the budget.
     if (fits(93)) {
-      this.#controls.nav = new maplibregl.NavigationControl({ showCompass: false });
+      const nav = new maplibregl.NavigationControl({ showCompass: false });
+      // MapLibre re-enables the zoom buttons on every move (bar the one at
+      // the zoom limit). A static map keeps both disabled, as MapML.js's
+      // disabled zoom control does. Wrapped before `onAdd`, which binds it.
+      const updateZoomButtons = nav._updateZoomButtons;
+      nav._updateZoomButtons = () => {
+        updateZoomButtons();
+        if (!this.hasAttribute('static')) return;
+        for (const button of [nav._zoomInButton, nav._zoomOutButton]) {
+          button.disabled = true;
+          button.setAttribute('aria-disabled', 'true');
+        }
+      };
+      this.#controls.nav = nav;
       this.#renderer.addControl(this.#controls.nav, 'top-left');
       this.#controls.nav._container.dataset.testid = 'zoom-control';
       this.#controls.nav._zoomInButton.dataset.testid = 'zoom-in-button';
@@ -3281,14 +3297,11 @@ ${debugOverlayCss}`;
       if (isStatic) h.disable();
       else h.enable();
     }
-    // The `nozoom` controlslist token / `controls` attribute may have
-    // suppressed the nav control entirely; guard with `?.`.
-    const zoomButtons = this.renderRoot?.querySelectorAll<HTMLButtonElement>(
-      '.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out'
-    );
-    zoomButtons?.forEach((btn) => {
-      btn.disabled = isStatic;
-    });
+    // The zoom buttons, through the nav control's own update (wrapped in
+    // #createControls to honour `static`), so a map that stops being static
+    // still keeps the button at its zoom limit disabled. There is no nav
+    // control when the map was too short for it.
+    this.#controls.nav?._updateZoomButtons();
     // Let the StaticControl button (and any author listeners) sync their
     // pressed state to the new attribute value.
     this.dispatchEvent(new CustomEvent('mapml:staticchanged'));
