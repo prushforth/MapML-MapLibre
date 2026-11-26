@@ -1469,6 +1469,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // unconditionally" state a fresh element would have.
     this.#mediaMatches = true;
     this.#mediaDeactivated = false;
+    this.#group.setRendered(true);
   }
 
   attributeChangedCallback(
@@ -2173,10 +2174,13 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
       this.#featureHandle = null;
     }
 
-    // Detach the group from `renderer.root` — this is what actually
-    // stops the layer painting. Child extent / link handles stay in
-    // the group (and re-attach with the group on re-enable), so we
-    // don't need to walk them individually.
+    // Stop the layer painting: the group's own `rendered` axis
+    // cascades `setVisible(false)` to every leaf below it, inline
+    // `<map-extent>` / `<map-link>` handles included. Detaching the
+    // group from `renderer.root` alone hides nothing (no listener
+    // acts on it). The handles stay in the group, so re-enabling
+    // shows them again without walking them individually.
+    this.#group.setRendered(false);
     this.#owningViewer?.renderer.root.removeLayer(this.#group);
     // Unregister from the viewer's layer list — this is what drops
     // the fieldset from the layer control.
@@ -2221,6 +2225,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     if (root && !root.hasLayer(this.#group)) {
       root.addLayer(this.#group);
     }
+    this.#group.setRendered(true);
     this.#group.setChecked(this.checked);
 
     // Clear the media-forced `disabled` state marker before
