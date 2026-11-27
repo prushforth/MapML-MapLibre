@@ -3201,7 +3201,7 @@ function formatLicenseLink(title: string, href: string): string {
   // inert text. `noreferrer` closes the referrer-leak side channel.
   const safeHref = sanitizeHttpUrl(href);
   if (!safeHref) return text;
-  return `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+  return `<a href="${escapeHtml(safeHref)}" title="${escapeHtml(title)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
 }
 
 /**

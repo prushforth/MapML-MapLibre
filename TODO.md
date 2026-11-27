@@ -1215,8 +1215,8 @@ starting" \u2192 "further out".
   `getLayerControlHTML` in
   [src/elements/map-layer.ts](src/elements/map-layer.ts); consumed-but-
   not-rendered note in [src/elements/map-link.ts](src/elements/map-link.ts).
-  Fixture [demo/legend-link.html](demo/legend-link.html); tests
-  [tests/legend-link.spec.ts](tests/legend-link.spec.ts). Reference:
+  Tested in mapml-test
+  `test/e2e/elements/map-link/map-link-security.test.js`. Reference:
   `../MapML.js/src/mapml/elementSupport/layers/createLayerControlForLayer.js`
   + the `layer._legendUrl` assignment in
   `../MapML.js/src/mapml/layers/MapLayer.js`.
