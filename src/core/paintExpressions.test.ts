@@ -187,6 +187,19 @@ describe('compilePaintOverrides', () => {
     expect(out.line).toEqual({});
   });
 
+  it('drops a colour MapLibre cannot parse, keeping the other rules', () => {
+    const out = compilePaintOverrides([
+      rule(['a'], ['stroke', 'burgundy']),
+      rule(['b'], ['stroke', 'green'])
+    ]);
+    expect(out.line['line-color']).toEqual([
+      'case',
+      ['in', 'b', ['coalesce', ['get', 'classNames'], ['literal', []]]],
+      'green',
+      DEFAULT_FEATURE_PAINT['line-color']
+    ]);
+  });
+
   it('maps the `none` paint to a transparent colour', () => {
     const out = compilePaintOverrides([
       rule(['a'], ['fill', 'none'], ['stroke', 'NONE'])

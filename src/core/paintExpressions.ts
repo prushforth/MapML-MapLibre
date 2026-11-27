@@ -40,6 +40,7 @@
  * against strict deep-equal fixtures.
  */
 
+import { Color } from '@maplibre/maplibre-gl-style-spec';
 import type { CompiledRule } from './mapStyleCompiler';
 
 /**
@@ -395,6 +396,9 @@ function parseDashArray(value: string): number[] | null {
  * MapLibre, which rejects the whole expression and with it every
  * author style on the layer; it becomes a transparent colour, leaving
  * the `*-opacity` properties independent, as in CSS.
+ * A value MapLibre can't parse (e.g. `burgundy`) is dropped, as CSS drops
+ * an invalid declaration: MapLibre would reject the whole expression, so
+ * one bad value lost the colours of every rule in the stylesheet.
  */
 function parseCssColor(value: string): string | null {
   const v = value.trim();
@@ -402,5 +406,5 @@ function parseCssColor(value: string): string | null {
     return null;
   }
   if (v.toLowerCase() === 'none') return 'rgba(0, 0, 0, 0)';
-  return v;
+  return Color.parse(v) ? v : null;
 }

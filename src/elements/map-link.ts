@@ -684,9 +684,11 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * shape of `<map-extent>.extent` / `<map-layer>.extent`). Returns
    * `null` for links that don't carry a URL template (`rel="license"`,
    * `rel="self"`, `rel="style"`, `rel="stylesheet"`, `rel="alternate"`
-   * without a tref, \u2026) and for links that aren't inside a
+   * without a tref, \u2026), for links that aren't inside a
    * `<map-extent>` (\u2014 there's no CRS context in which to compute
-   * the envelope).
+   * the envelope) and for a `disabled` link (MapML.js has no template
+   * for a link disabled since it connected, nor for a disabled query
+   * link).
    *
    * Derivation mirrors MapML.js's `<map-link>.getBounds()` +
    * `_getZoomBounds`:
@@ -707,6 +709,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    *     range (0..24 for OSMTILE).
    */
   get extent(): MapmlExtent | null {
+    if (this.disabled) return null;
     // `rel="features"` supports a tref-less inline mode where the
     // link's `<map-feature>` children live directly in the light DOM.
     // Every other rel value (tile/image/query/…) requires a tref to
