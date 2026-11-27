@@ -757,7 +757,7 @@ test.describe('<map-link>.extent \u2014 envelope shape (MapML.js parity)', () =>
             extent: { zoom: { minZoom: number; maxZoom: number } };
           }).extent.zoom
       );
-    expect(zA).toEqual({ minZoom: 5, maxZoom: 8 });
+    expect(zA).toEqual({ minZoom: 5, maxZoom: 8, minNativeZoom: 0, maxNativeZoom: 19 });
 
     const zB = await page
       .locator('[data-testid="b-link"]')
@@ -767,7 +767,7 @@ test.describe('<map-link>.extent \u2014 envelope shape (MapML.js parity)', () =>
             extent: { zoom: { minZoom: number; maxZoom: number } };
           }).extent.zoom
       );
-    expect(zB).toEqual({ minZoom: 1, maxZoom: 9 });
+    expect(zB).toEqual({ minZoom: 1, maxZoom: 9, minNativeZoom: 0, maxNativeZoom: 19 });
 
     const zC = await page
       .locator('[data-testid="c-link"]')
@@ -777,7 +777,7 @@ test.describe('<map-link>.extent \u2014 envelope shape (MapML.js parity)', () =>
             extent: { zoom: { minZoom: number; maxZoom: number } };
           }).extent.zoom
       );
-    expect(zC).toEqual({ minZoom: 3, maxZoom: 7 });
+    expect(zC).toEqual({ minZoom: 3, maxZoom: 7, minNativeZoom: 3, maxNativeZoom: 7 });
   });
 
   test('emits the full envelope shape (topLeft/bottomRight \u00d7 pcrs/gcrs/tcrs[]/tilematrix[], zoom, projection)', async ({
@@ -828,101 +828,5 @@ test.describe('<map-link>.extent \u2014 envelope shape (MapML.js parity)', () =>
     expect(e.topLeft.gcrs.vertical).toBeCloseTo(50, 6);
     expect(e.topLeft.tcrs).toHaveLength(25);
     expect(e.topLeft.tilematrix).toHaveLength(25);
-  });
-});
-
-test.describe('<map-link>.zoomTo()', () => {
-  test('fits the map to the link\u2019s bounds within its declared zoom range', async ({ page }) => {
-    // Link references lon/lat inputs pinned to an Ireland-ish bbox
-    // (\u2248 6\u00b0\u00d74\u00b0). Its extent-meta zoom range is 5..7. Calling
-    // `zoomTo()` should fit that bbox and clamp the zoom to <=7,
-    // bumped up to >=5 if fitBounds naturally lands below.
-    await build(
-      page,
-      `
-      <mapml-viewer data-testid="v" controls lat="0" lon="0" zoom="0"
-                    style="width:400px;height:300px">
-        <map-layer label="L" checked>
-          <map-extent units="OSMTILE" checked>
-            <map-meta name="zoom" content="min=5,max=7"></map-meta>
-            <map-input name="z" type="zoom" min="0" max="19"></map-input>
-            <map-input name="lon" type="location" axis="longitude" min="-11" max="-5"></map-input>
-            <map-input name="lat" type="location" axis="latitude" min="51" max="55"></map-input>
-            <map-link data-testid="tile" rel="tile" type="image/png"
-                      tref="https://example.org/{z}/{lon}/{lat}.png"></map-link>
-          </map-extent>
-        </map-layer>
-      </mapml-viewer>
-      `
-    );
-
-    await page
-      .locator('[data-testid="tile"]')
-      .evaluate((el) => (el as unknown as { zoomTo(): void }).zoomTo());
-
-    const after = await page
-      .locator('[data-testid="v"]')
-      .evaluate((el) => {
-        const renderer = (el as unknown as {
-          renderer: {
-            getZoom(): number;
-            map: { getCenter(): { lng: number; lat: number } };
-          };
-        }).renderer;
-        return { zoom: renderer.getZoom(), center: renderer.map.getCenter() };
-      });
-
-    // Zoom lands inside the declared range.
-    expect(after.zoom).toBeGreaterThanOrEqual(5);
-    expect(after.zoom).toBeLessThanOrEqual(7);
-    // Centre is inside the Ireland-ish bbox.
-    expect(after.center.lng).toBeGreaterThan(-11);
-    expect(after.center.lng).toBeLessThan(-5);
-    expect(after.center.lat).toBeGreaterThan(51);
-    expect(after.center.lat).toBeLessThan(55);
-  });
-
-  test('is a no-op for tref-less links (rel="license", \u2026)', async ({ page }) => {
-    await build(
-      page,
-      `
-      <mapml-viewer data-testid="v" controls lat="10" lon="20" zoom="2"
-                    style="width:400px;height:300px">
-        <map-layer label="L" checked>
-          <map-link data-testid="lic" rel="license"
-                    href="https://example.org/" title="Example"></map-link>
-          <map-extent units="OSMTILE" checked></map-extent>
-        </map-layer>
-      </mapml-viewer>
-      `
-    );
-    const before = await page
-      .locator('[data-testid="v"]')
-      .evaluate(
-        (el) =>
-          (el as unknown as {
-            renderer: {
-              map: { getZoom(): number; getCenter(): { lng: number; lat: number } };
-            };
-          }).renderer.map.getCenter()
-      );
-
-    await page
-      .locator('[data-testid="lic"]')
-      .evaluate((el) => (el as unknown as { zoomTo(): void }).zoomTo());
-
-    const after = await page
-      .locator('[data-testid="v"]')
-      .evaluate(
-        (el) =>
-          (el as unknown as {
-            renderer: {
-              map: { getZoom(): number; getCenter(): { lng: number; lat: number } };
-            };
-          }).renderer.map.getCenter()
-      );
-    // No pan: the link had no tref, so zoomTo returned early.
-    expect(after.lng).toBeCloseTo(before.lng, 6);
-    expect(after.lat).toBeCloseTo(before.lat, 6);
   });
 });

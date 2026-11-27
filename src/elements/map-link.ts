@@ -25,6 +25,7 @@ import {
   resolveTemplateUrl,
   trefTokens,
   type ClickSnapshot,
+  type MapInputDef,
   type ViewSnapshot
 } from '../core/template';
 import { parseQueryResponse, type QueryFeatureProperties } from '../core/queryResponse';
@@ -60,6 +61,21 @@ let nextLinkId = 0;
 
 /** Monotonic id source for `rel="features"` grafted tile-run raster sources. */
 let nextMapTileRunId = 0;
+
+/**
+ * Zoom range of the `<map-input type="zoom">` a link uses: the one its
+ * `tref` references, else its extent's first (MapML.js
+ * `_initTemplateVars` links that one to every template, whether its tref
+ * names it or not).
+ */
+function linkedZoomRange(
+  allInputs: readonly MapInputDef[],
+  referenced: readonly MapInputDef[]
+): { minZoom: number; maxZoom: number } | null {
+  const zoomInput =
+    referenced.find((i) => i.type === 'zoom') ?? allInputs.find((i) => i.type === 'zoom');
+  return zoomInput === undefined ? null : inputsToZoomRange([zoomInput]);
+}
 
 /**
  * Web-Mercator (OSMTILE) slippy-tile coordinate for a lng/lat at an
@@ -726,8 +742,8 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
 
     const extentZm = extent.zoomMeta;
     const layerZm = layer?.zoomMeta ?? null;
-    const inputZ = inputsToZoomRange(referenced);
-    const zoom =
+    const inputZ = linkedZoomRange(allInputs, referenced);
+    const range =
       extentZm !== null
         ? { minZoom: extentZm.min, maxZoom: extentZm.max }
         : layerZm !== null
@@ -735,6 +751,13 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
           : inputZ !== null
             ? inputZ
             : { minZoom: 0, maxZoom: projectionMaxZoom(projection) };
+    // The native zooms come only from the zoom input, else equal the
+    // range (MapML.js `_getZoomBounds`).
+    const zoom = {
+      ...range,
+      minNativeZoom: inputZ?.minZoom ?? range.minZoom,
+      maxNativeZoom: inputZ?.maxZoom ?? range.maxZoom
+    };
 
     return formatPcrsExtent(pcrs, projection, zoom);
   }
@@ -792,14 +815,11 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
   }
 
   /**
-   * Pan + zoom the viewer to this link's bounds. No-op when the link
-   * has no `tref` (there's no CRS context in which to compute the
-   * envelope) or isn't inside a `<map-extent>`.
-   *
-   * Fits the link's PCRS bounds like {@link MapExtent.zoomTo} /
-   * {@link MapLayer.zoomTo} (`renderer.fitPcrsBounds`, clamped to
-   * `.extent.zoom`). Mirrors MapML.js's `<map-link>.zoomTo()` via
-   * `Util.getMaxZoom(bounds, map, minZoom, maxZoom)`.
+   * Pan + zoom the viewer to this link's extent: MapML.js's
+   * `map.setView(center, Util.getMaxZoom(bounds, map, minZoom, maxZoom))`
+   * — the PCRS box's centre at the deepest whole level that shows it
+   * (`renderer.getMaxZoom`), even when that is outside the link's zoom
+   * range. No-op when the link has no extent.
    */
   zoomTo(): void {
     const renderer = this.viewer?.renderer;
@@ -807,10 +827,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     if (!renderer || !map) return;
     const ext = this.extent;
     if (ext === null) return;
-    renderer.fitPcrsBounds(extentPcrsBounds(ext), {
-      minZoom: ext.zoom.minZoom,
-      maxZoom: ext.zoom.maxZoom
-    });
+    const bounds = extentPcrsBounds(ext);
+    const zoom = renderer.getMaxZoom(bounds, ext.zoom.minZoom, ext.zoom.maxZoom);
+    renderer.fitPcrsBounds(bounds, { minZoom: zoom, maxZoom: zoom });
   }
 
   connectedCallback(): void {
@@ -3053,7 +3072,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // any `<map-meta name="zoom">` in scope.
     const extentZm = parent.zoomMeta;
     const layerZm = this.parentLayer?.zoomMeta ?? null;
-    const inputZ = inputsToZoomRange(referenced);
+    const inputZ = linkedZoomRange(allInputs, referenced);
     if (extentZm !== null) {
       out.minzoom = extentZm.min;
       out.maxzoom = extentZm.max;
