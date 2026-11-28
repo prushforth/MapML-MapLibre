@@ -1091,13 +1091,23 @@ ${debugOverlayCss}`;
     return getViewerLocale(this);
   }
 
-  /** Reflected projection — value is one of {@link MapmlProjection}. */
+  /**
+   * Reflected projection — value is one of {@link MapmlProjection}. As
+   * MapML.js, setting it waits for the projection to be defined, then
+   * sets the attribute; if none is, it reports `Undefined projection: …`
+   * and leaves the viewer as it was.
+   */
   get projection(): MapmlProjection {
     const a = this.getAttribute('projection');
     return a !== null && isMapmlProjection(a) ? a : 'OSMTILE';
   }
   set projection(value: string) {
-    this.setAttribute('projection', value);
+    if (!value) return;
+    this.whenProjectionDefined(value)
+      .then(() => this.setAttribute('projection', value))
+      .catch(() => {
+        throw new Error(`Undefined projection: ${value}`);
+      });
   }
 
   /**

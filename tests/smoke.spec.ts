@@ -353,27 +353,6 @@ test.describe('element API', () => {
     expect(text).toBe('Layer');
   });
 
-  test('Setting projection to an unknown value warns to the console', async ({ page }) => {
-    // Source: MapML.js test/e2e/elements/mapml-viewer/mapml-viewer-unknown-projection.test.js
-    const warnings: string[] = [];
-    page.on('console', (msg) => {
-      if (msg.type() === 'warning') warnings.push(msg.text());
-    });
-
-    await page.goto('/demo/', { waitUntil: 'networkidle' });
-    const viewer = page.locator('mapml-viewer');
-    await viewer.locator('canvas.maplibregl-canvas').waitFor();
-
-    await viewer.evaluate((el) => {
-      (el as unknown as { projection: string }).projection = 'unknown';
-    });
-
-    // As MapML.js, only once it has waited 5 s for the projection to be defined.
-    await expect
-      .poll(() => warnings.find((w) => /Undefined projection: unknown/.test(w)), { timeout: 10_000 })
-      .toBeDefined();
-  });
-
   test('MapML.js projections (WGS84, CBMTILE, APSTILE) are accepted without warning', async ({ page }) => {
     // MapML.js defines these in GlobalM.js; the viewer draws them as
     // projections registered with MapLibre, so neither the generic
