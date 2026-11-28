@@ -3005,6 +3005,16 @@ ${debugOverlayCss}`;
   }
 
   /**
+   * The view's PCRS bounds as {@link extent} gives them, without its
+   * zoom range, which reads every layer's extent (and so can't be asked
+   * for while a layer's content is still being parsed). `null` before
+   * the map exists.
+   */
+  viewPcrsBounds(): PcrsBounds | null {
+    return this.#viewPcrsBounds({ wrap: false });
+  }
+
+  /**
    * Compute the current map view's PCRS bounds. Mirrors the bounds
    * math in {@link MapmlViewer.extent}'s getter but returns just the
    * `PcrsBounds` needed for overlap testing.

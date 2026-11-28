@@ -1,6 +1,7 @@
 import {
   extentPcrsBounds,
   formatPcrsExtent,
+  pcrsBoundsOverlap,
   pcrsToGcrs,
   projectionMaxZoom,
   projectionPcrsBounds,
@@ -11,6 +12,7 @@ import {
 } from '../core/crs';
 import { resolvedOuterHTML } from '../core/outerHTML';
 import { isMapmlProjection } from '../core/projection';
+import { wholeMapmlZoom } from '../core/zoomScale';
 import {
   parseExtentMeta,
   parseZoomMeta,
@@ -799,7 +801,8 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     this.#mapTilesChangeScheduled = true;
     queueMicrotask(() => {
       this.#mapTilesChangeScheduled = false;
-      void this.#rebuildTiles();
+      // The tiles count toward `disabled`, as in MapML.js.
+      void this.#rebuildTiles().then(() => this.validateDisabled());
     });
   }
 
@@ -973,7 +976,8 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     this.#featuresChangeScheduled = true;
     queueMicrotask(() => {
       this.#featuresChangeScheduled = false;
-      void this.#rebuildFeatures();
+      // The features count toward `disabled`, as in MapML.js.
+      void this.#rebuildFeatures().then(() => this.validateDisabled());
     });
   }
 
@@ -1567,15 +1571,17 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   }
 
   /**
-   * Tally direct-child `<map-extent>` elements to derive this layer's
-   * own `disabled` state and reflect it to the attribute. Matches
-   * MapML.js's `map-layer._validateDisabled`: the layer becomes
-   * disabled when it has at least one non-hidden extent and every one
-   * of them is disabled.
+   * Tally direct-child `<map-extent>` elements, and the runs of inline
+   * `<map-feature>`s and `<map-tile>`s, to derive this layer's own
+   * `disabled` state and reflect it to the attribute. Matches MapML.js's
+   * `map-layer._validateDisabled`: the layer becomes disabled when it
+   * has at least one of them and every extent is disabled and every run
+   * out of view.
    *
    * Called by each `<map-extent>` after its own `#validateDisabled`
-   * flips state, and by `connectedCallback` so a layer with no
-   * extents lands in a defined state.
+   * flips state, after its features or tiles change, on every map move,
+   * and by `connectedCallback` so a layer with no content lands in a
+   * defined state.
    */
   validateDisabled(): boolean {
     // Every `<map-extent>` calls this as it connects, which makes it
@@ -1598,6 +1604,12 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
       total += 1;
       if (ext.disabled) disabled += 1;
     }
+    // So does each run of inline `<map-feature>`s or `<map-tile>`s, as
+    // MapML.js counts its `MapFeatureLayer`s and `MapTileLayer`s.
+    for (const inView of this.#inlineRunsInView()) {
+      total += 1;
+      if (!inView) disabled += 1;
+    }
     const shouldBeDisabled = total > 0 && disabled === total;
     const isDisabled = this.hasAttribute('disabled');
     if (shouldBeDisabled === isDisabled) return shouldBeDisabled;
@@ -1610,6 +1622,62 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     }
     this.viewer?.notifyLayersChanged();
     return shouldBeDisabled;
+  }
+
+  /**
+   * For each run of adjacent `<map-feature>`s or `<map-tile>`s among this
+   * layer's content (as MapML.js's `calculatePosition` groups them into
+   * one `MapFeatureLayer` or `MapTileLayer`), whether it is in view: the
+   * map's zoom is within the run's zoom range and the run's bounds
+   * overlap the map's (MapML.js `isVisible()`). Nothing while the map
+   * isn't there yet.
+   */
+  *#inlineRunsInView(): IterableIterator<boolean> {
+    const viewer = this.viewer;
+    const view = viewer?.viewPcrsBounds() ?? null;
+    if (!viewer || view === null) return;
+    const projection = viewer.projection;
+    const zoom = wholeMapmlZoom(viewer.renderer.getZoom());
+    let run: { tag: string; pcrs: PcrsBounds | null; minZoom: number; maxZoom: number } | null =
+      null;
+    const inView = (r: NonNullable<typeof run>): boolean =>
+      r.pcrs !== null && zoom >= r.minZoom && zoom <= r.maxZoom && pcrsBoundsOverlap(r.pcrs, view);
+    for (const child of this.contentRoot.children) {
+      const tag = child.localName;
+      if (tag !== 'map-feature' && tag !== 'map-tile' && tag !== 'map-extent') continue;
+      if (run !== null && run.tag !== tag) {
+        yield inView(run);
+        run = null;
+      }
+      let pcrs: PcrsBounds | null = null;
+      let minZoom: number;
+      let maxZoom: number;
+      if (tag === 'map-feature' && this.#features.has(child as MapFeature)) {
+        const feature = child as MapFeature;
+        pcrs = feature.pcrsBounds;
+        minZoom = feature.min;
+        maxZoom = feature.max;
+      } else if (tag === 'map-tile' && this.#mapTiles.has(child as MapTile)) {
+        const tile = child as MapTile;
+        const [west, north] = tilematrixToPcrs(projection, tile.col, tile.row, tile.zoom);
+        const [east, south] = tilematrixToPcrs(projection, tile.col + 1, tile.row + 1, tile.zoom);
+        pcrs = {
+          min: [Math.min(west, east), Math.min(south, north)],
+          max: [Math.max(west, east), Math.max(south, north)]
+        };
+        minZoom = maxZoom = tile.zoom;
+      } else {
+        continue;
+      }
+      if (run === null) {
+        run = { tag, pcrs, minZoom, maxZoom };
+      } else {
+        if (pcrs !== null) run.pcrs = run.pcrs === null ? pcrs : unionPcrsBounds(run.pcrs, pcrs);
+        run.minZoom = Math.min(run.minZoom, minZoom);
+        run.maxZoom = Math.max(run.maxZoom, maxZoom);
+      }
+    }
+    if (run !== null) yield inView(run);
   }
 
   *#extents(): IterableIterator<MapExtent> {
