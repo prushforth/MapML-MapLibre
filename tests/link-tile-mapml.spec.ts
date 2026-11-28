@@ -366,19 +366,19 @@ test.describe('<map-link rel="tile" type="text/mapml">', () => {
     expect(zoom).toBe(mapZoom);
 
     // The returned feature opens a popup.
-    const caption = await page.evaluate(async () => {
+    const properties = await page.evaluate(async () => {
       const v = document.querySelector('mapml-viewer') as HTMLElement & {
         shadowRoot: ShadowRoot;
       };
       for (let n = 0; n < 60; n++) {
-        const h3 = v.shadowRoot.querySelector(
-          '.mapml-feature-content-popup .mapml-popup-content h3'
+        const iframe = v.shadowRoot.querySelector<HTMLIFrameElement>(
+          '.mapml-feature-content-popup .mapml-popup-content iframe'
         );
-        if (h3) return h3.textContent;
+        if (iframe) return iframe.srcdoc;
         await new Promise((r) => setTimeout(r, 50));
       }
       return null;
     });
-    expect(caption).toContain('Queried stream');
+    expect(properties).toContain('name: Queried stream');
   });
 });

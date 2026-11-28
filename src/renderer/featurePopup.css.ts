@@ -81,22 +81,12 @@ export const featurePopupCss = /* css */ `
 
 /*
  * Author-facing typography defaults for the popup body. These target
- * the DOM {@link MapLibreRenderer.#buildFeatureContentDom} emits:
- * an \`<h3>\` heading with the feature caption, a
+ * the DOM {@link MapLibreRenderer.#buildFeatureContentDom} emits: a
  * \`.mapml-popup-properties\` wrapper holding the author's
  * \`<map-properties>\` innerHTML verbatim, and an \`.mapml-zoom-link\`
  * anchor. All rules are unopinionated (no !important) so page-level
  * stylesheets can override any of them.
  */
-.mapml-popup-content h3 {
-  margin: 0 0 0.25rem;
-  font-size: 1rem;
-  /* Header never scrolls or shrinks; if the caption is long, wrap
-     it onto multiple lines rather than clipping. */
-  flex: 0 0 auto;
-  word-break: break-word;
-}
-
 .mapml-popup-content .mapml-popup-properties {
   margin: 0 0 0.25rem;
   font-size: 0.9rem;

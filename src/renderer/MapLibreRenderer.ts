@@ -1482,7 +1482,6 @@ export class MapLibreRenderer implements MapRenderer {
    * mirrors MapML.js's `MapLayer._attachSkipButtons` output:
    *
    *   <div class="mapml-popup-content" role="document" tabindex="-1">
-   *     <h3>{caption or dfFeatureCaption}</h3>
    *     {propertiesHtml — verbatim from <map-properties>}
    *     <a class="mapml-zoom-link">Zoom to here</a>
    *     <hr class="mapml-popup-divider">
@@ -1495,11 +1494,10 @@ export class MapLibreRenderer implements MapRenderer {
    *     </nav>
    *   </div>
    *
-   * The zoom-link is wired directly to `map.jumpTo` using the
-   * per-feature `centerLng` / `centerLat` / `zoom` properties baked
-   * in by {@link MapFeature.toGeoJsonFeatures}, so the popup pipeline
-   * doesn't need to reach back into the DOM for a `<map-feature>`
-   * element.
+   * The zoom-link calls the popup's `<map-feature>`'s `zoomTo()`, as
+   * MapML.js does; a query popup, whose features have no element,
+   * jumps to the `centerLng` / `centerLat` / `zoom` properties baked
+   * in by {@link MapFeature.toGeoJsonFeatures}.
    *
    * `index` (0-based) + `total` drive the `n/total` counter. Prev /
    * next are always disabled today — MapML.js's parity behaviour is
@@ -1519,17 +1517,8 @@ export class MapLibreRenderer implements MapRenderer {
     wrapper.setAttribute('role', 'document');
     wrapper.tabIndex = -1;
 
-    // Heading = caption when present, else the locale's
-    // dfFeatureCaption fallback (matches MapML.js's
-    // `_geometryToLayer`'s `title` derivation).
-    const caption = properties.caption;
-    const heading = document.createElement('h3');
-    heading.textContent =
-      typeof caption === 'string' && caption !== ''
-        ? caption
-        : this.#mapmlLocale.dfFeatureCaption;
-    wrapper.appendChild(heading);
-
+    // As MapML.js, the popup holds the `<map-properties>` content only:
+    // the caption is the feature's tooltip and accessible name.
     // Properties HTML — insertAdjacentHTML matches MapML.js's
     // `options.properties.insertAdjacentHTML('afterbegin', ...)`.
     // The HTML is author-controlled inline markup; no sanitizer is
@@ -1561,10 +1550,20 @@ export class MapLibreRenderer implements MapRenderer {
       zoomLink.textContent = this.#mapmlLocale.popupZoom;
       const jump = (ev: Event): void => {
         ev.preventDefault();
-        map.jumpTo({
-          center: [centerLng, centerLat],
-          zoom: this.toNativeZoom(zoom, centerLat)
-        });
+        // As MapML.js, a feature's popup zooms with the feature's own
+        // `zoomTo()` (its `getZoomToZoom()`, within its layer's zoom
+        // range); a query popup's features have no element.
+        const featureEl = this.#contentPopupIsQuery
+          ? null
+          : (this.#contentPopupFeatureEl as (HTMLElement & { zoomTo?: () => void }) | null);
+        if (typeof featureEl?.zoomTo === 'function') {
+          featureEl.zoomTo();
+        } else {
+          map.jumpTo({
+            center: [centerLng, centerLat],
+            zoom: this.toNativeZoom(zoom, centerLat)
+          });
+        }
         // Clear the source-proxy focus target so the popup's `close`
         // handler falls through to `map.getCanvas().focus()` instead
         // of returning focus to the feature that opened the popup.
@@ -1981,9 +1980,7 @@ export class MapLibreRenderer implements MapRenderer {
    * layer.
    *
    * Suppressed entirely while the content popup is open, so the
-   * hover tooltip doesn't paint over the click-popup's text (the
-   * caption is already the popup's `<h3>` heading — a second copy
-   * over the top would just obscure the properties body).
+   * hover tooltip doesn't paint over the click-popup's text.
    */
   #updateFeaturePopupFromCursor(e: maplibregl.MapLayerMouseEvent): void {
     const map = this.#map;

@@ -533,15 +533,15 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       const v = document.querySelector('mapml-viewer') as HTMLElement;
       const sr = v.shadowRoot!;
       for (let i = 0; i < 80; i++) {
-        const heading = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-popup-content h3'
+        const properties = sr.querySelector(
+          '.mapml-feature-content-popup .mapml-popup-content iframe'
         );
         const counter = sr.querySelector(
           '.mapml-feature-content-popup .mapml-feature-count'
         );
-        if (heading && counter) {
+        if (properties && counter) {
           return {
-            heading: heading.textContent,
+            properties: properties.getAttribute('srcdoc'),
             counter: counter.textContent
           };
         }
@@ -550,7 +550,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       return null;
     });
     void popup;
-    expect(initialHeading?.heading).toBe('Alpha');
+    expect(initialHeading?.properties).toContain('alpha');
     expect(initialHeading?.counter).toBe('1/3');
 
     // At 1/3, prev is disabled and next is enabled.
@@ -591,20 +591,20 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       const v = document.querySelector('mapml-viewer') as HTMLElement;
       const sr = v.shadowRoot!;
       for (let i = 0; i < 20; i++) {
-        const heading = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-popup-content h3'
+        const properties = sr.querySelector(
+          '.mapml-feature-content-popup .mapml-popup-content iframe'
         );
         const counter = sr.querySelector(
           '.mapml-feature-content-popup .mapml-feature-count'
         );
-        if (heading?.textContent === 'Bravo') {
+        if (properties?.getAttribute('srcdoc')?.includes('bravo')) {
           const buttons = Array.from(
             sr.querySelectorAll<HTMLButtonElement>(
               '.mapml-focus-buttons button'
             )
           );
           return {
-            heading: heading.textContent,
+            properties: properties.getAttribute('srcdoc'),
             counter: counter?.textContent,
             prevDisabled: buttons[1]?.disabled,
             nextDisabled: buttons[2]?.disabled
@@ -614,7 +614,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       }
       return null;
     });
-    expect(secondState?.heading).toBe('Bravo');
+    expect(secondState?.properties).toContain('bravo');
     expect(secondState?.counter).toBe('2/3');
     expect(secondState?.prevDisabled).toBe(false);
     expect(secondState?.nextDisabled).toBe(false);
@@ -634,10 +634,10 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       const v = document.querySelector('mapml-viewer') as HTMLElement;
       const sr = v.shadowRoot!;
       for (let i = 0; i < 20; i++) {
-        const heading = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-popup-content h3'
+        const properties = sr.querySelector(
+          '.mapml-feature-content-popup .mapml-popup-content iframe'
         );
-        if (heading?.textContent === 'Charlie') {
+        if (properties?.getAttribute('srcdoc')?.includes('charlie')) {
           const counter = sr.querySelector(
             '.mapml-feature-content-popup .mapml-feature-count'
           );
@@ -647,7 +647,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
             )
           );
           return {
-            heading: heading.textContent,
+            properties: properties.getAttribute('srcdoc'),
             counter: counter?.textContent,
             prevDisabled: buttons[1]?.disabled,
             nextDisabled: buttons[2]?.disabled
@@ -657,7 +657,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       }
       return null;
     });
-    expect(thirdState?.heading).toBe('Charlie');
+    expect(thirdState?.properties).toContain('charlie');
     expect(thirdState?.counter).toBe('3/3');
     expect(thirdState?.prevDisabled).toBe(false);
     // MapML.js parity: Next stays enabled even at the last entry —
@@ -679,20 +679,20 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       const v = document.querySelector('mapml-viewer') as HTMLElement;
       const sr = v.shadowRoot!;
       for (let i = 0; i < 20; i++) {
-        const heading = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-popup-content h3'
+        const properties = sr.querySelector(
+          '.mapml-feature-content-popup .mapml-popup-content iframe'
         );
-        if (heading?.textContent === 'Bravo') {
+        if (properties?.getAttribute('srcdoc')?.includes('bravo')) {
           const counter = sr.querySelector(
             '.mapml-feature-content-popup .mapml-feature-count'
           );
-          return { heading: heading.textContent, counter: counter?.textContent };
+          return { properties: properties.getAttribute('srcdoc'), counter: counter?.textContent };
         }
         await new Promise((r) => setTimeout(r, 50));
       }
       return null;
     });
-    expect(backState?.heading).toBe('Bravo');
+    expect(backState?.properties).toContain('bravo');
     expect(backState?.counter).toBe('2/3');
   });
 
@@ -1562,13 +1562,13 @@ test.describe('<map-link rel="query"> (click identify)', () => {
         const counter = sr.querySelector(
           '.mapml-feature-content-popup .mapml-feature-count'
         );
-        const heading = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-popup-content h3'
+        const properties = sr.querySelector(
+          '.mapml-feature-content-popup .mapml-popup-content iframe'
         );
-        if (counter?.textContent && heading?.textContent) {
+        if (counter?.textContent && properties?.getAttribute('srcdoc')) {
           return {
             counter: counter.textContent,
-            heading: heading.textContent
+            properties: properties.getAttribute('srcdoc')
           };
         }
         await new Promise((r) => setTimeout(r, 50));
@@ -1578,7 +1578,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     expect(initial?.counter).toBe('1/5');
     // DOM order: lyr-mapij is first in the fixture, so its MapML
     // features come first. "Alpha" is the first MapML feature.
-    expect(initial?.heading).toBe('Alpha');
+    expect(initial?.properties).toContain('alpha');
 
     // Walk forward: 2/5 (Bravo), 3/5 (Charlie), 4/5 (first GeoJSON
     // feature \u2014 the layer label falls in for the caption since
@@ -1586,7 +1586,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     // (second GeoJSON feature).
     const clickNext = async (): Promise<{
       counter: string | null | undefined;
-      heading: string | null | undefined;
+      properties: string | null | undefined;
     }> => {
       await page.evaluate(() => {
         const v = document.querySelector('mapml-viewer') as HTMLElement;
@@ -1598,7 +1598,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
         // Nav bar order: |< < counter > >|
         buttons[2]?.click();
       });
-      // Wait for the popup to swap in the new heading.
+      // Wait for the popup to swap in the new properties.
       await page.waitForTimeout(80);
       return page.evaluate(() => {
         const v = document.querySelector('mapml-viewer') as HTMLElement;
@@ -1606,23 +1606,23 @@ test.describe('<map-link rel="query"> (click identify)', () => {
         const counter = sr.querySelector(
           '.mapml-feature-content-popup .mapml-feature-count'
         );
-        const heading = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-popup-content h3'
+        const properties = sr.querySelector(
+          '.mapml-feature-content-popup .mapml-popup-content iframe'
         );
         return {
           counter: counter?.textContent,
-          heading: heading?.textContent
+          properties: properties?.getAttribute('srcdoc')
         };
       });
     };
 
     const s2 = await clickNext();
     expect(s2.counter).toBe('2/5');
-    expect(s2.heading).toBe('Bravo');
+    expect(s2.properties).toContain('bravo');
 
     const s3 = await clickNext();
     expect(s3.counter).toBe('3/5');
-    expect(s3.heading).toBe('Charlie');
+    expect(s3.properties).toContain('charlie');
 
     const s4 = await clickNext();
     expect(s4.counter).toBe('4/5');

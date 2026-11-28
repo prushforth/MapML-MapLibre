@@ -170,7 +170,7 @@ parity for the underlying behaviour.
 
 | Source | Bucket | Status | Notes |
 |---|---|---|---|
-| features/mapFeature.test.js | DEFER | pending | Single test (`test('test', …)`) — likely scratch; phase D. |
+| features/mapFeature.test.js | PORT | done | mapml-test `test/e2e/features/mapFeature.test.js` | Clicking a linked polygon follows its link to a place; clicking a point opens its popup, whose "Zoom to here" calls the feature's `zoomTo()` (its `getZoomToZoom()`, kept within the layer's `<map-meta name="zoom">` min). As MapML.js, the popup holds the `<map-properties>` content only (no caption `<h3>`). Tested in the cross-port suite, in OSMTILE and CBMTILE. |
 
 ---
 

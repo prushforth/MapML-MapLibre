@@ -36,8 +36,7 @@ export interface QueryFeatureProperties {
    */
   [key: string]: unknown;
   /**
-   * Rendered as the popup's `<h3>` heading. Empty string falls
-   * through to the localized `dfFeatureCaption` label.
+   * The feature's `<map-featurecaption>`, or the empty string.
    */
   caption: string;
   /**

@@ -144,17 +144,17 @@ test.describe('<map-link rel="query"> tile-shaped (units="tilematrix")', () => {
     await waitForMapReady(page);
     await clickMapCentre(page);
 
-    const caption = await page.evaluate(async () => {
+    const properties = await page.evaluate(async () => {
       const v = document.querySelector('mapml-viewer') as HTMLElement & { shadowRoot: ShadowRoot };
       for (let n = 0; n < 60; n++) {
-        const h3 = v.shadowRoot.querySelector(
-          '.mapml-feature-content-popup .mapml-popup-content h3'
+        const iframe = v.shadowRoot.querySelector<HTMLIFrameElement>(
+          '.mapml-feature-content-popup .mapml-popup-content iframe'
         );
-        if (h3) return h3.textContent;
+        if (iframe) return iframe.srcdoc;
         await new Promise((r) => setTimeout(r, 50));
       }
       return null;
     });
-    expect(caption).toContain('Tasmania boundary');
+    expect(properties).toContain('name: Tasmania boundary');
   });
 });
