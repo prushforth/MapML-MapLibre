@@ -26,10 +26,12 @@
  *     with a small gap. Without this rule the counter's `<p>` is a
  *     block element and the buttons wrap to three lines
  *     (button-button / counter / button-button).
- *   - `.mapml-popup-content` is a flex column whose *body* (the
- *     properties wrapper or the query-response iframe wrapper)
- *     shrinks + scrolls internally when it would exceed the popup's
- *     `max-height`. The zoom-link, divider, and nav bar stay
+ *   - As in MapML.js, `.mapml-popup-content` holds the feature's
+ *     content only; the zoom-link, divider and nav bar follow it in
+ *     MapLibre's `.maplibregl-popup-content`, a flex column. Its
+ *     *body* (the properties wrapper or the query-response iframe
+ *     wrapper) shrinks + scrolls internally when it would exceed the
+ *     popup's `max-height`. The zoom-link, divider, and nav bar stay
  *     pinned to the bottom of the popup regardless of how long the
  *     properties body is — matches MapML.js's Leaflet popup which
  *     applies `maxHeight` to the popup container and lets Leaflet
@@ -59,11 +61,11 @@ export const featurePopupCss = /* css */ `
 }
 
 /*
- * The immediate child of the maplibregl popup-content div is our own
- * \`.mapml-popup-content\` wrapper. Lay it out as a flex column so the
- * middle sections (properties body / query-response iframe) can
- * shrink and scroll while the header, zoom-link, divider, and nav
- * bar stay at their natural size.
+ * The first child of the maplibregl popup-content div is our own
+ * \`.mapml-popup-content\` wrapper. Lay it out as a flex column so its
+ * body (properties / query-response iframe) can shrink and scroll
+ * while the zoom-link, divider, and nav bar after it stay at their
+ * natural size.
  */
 .mapml-popup-content {
   display: flex;
@@ -83,8 +85,8 @@ export const featurePopupCss = /* css */ `
  * Author-facing typography defaults for the popup body. These target
  * the DOM {@link MapLibreRenderer.#buildFeatureContentDom} emits: a
  * \`.mapml-popup-properties\` wrapper holding the author's
- * \`<map-properties>\` innerHTML verbatim, and an \`.mapml-zoom-link\`
- * anchor. All rules are unopinionated (no !important) so page-level
+ * \`<map-properties>\` innerHTML verbatim, and the \`.mapml-zoom-link\`
+ * anchor after it. All rules are unopinionated (no !important) so page-level
  * stylesheets can override any of them.
  */
 .mapml-popup-content .mapml-popup-properties {
@@ -167,15 +169,17 @@ export const featurePopupCss = /* css */ `
   line-height: 1.35;
 }
 
-.mapml-popup-content .mapml-zoom-link {
-  display: inline-block;
+/* Centred on its own row, as MapML.js's mapml.css has it. */
+.mapml-feature-content-popup .mapml-zoom-link {
+  display: block;
+  text-align: center;
   margin-top: 0.25rem;
   /* Pinned to the natural row below the scrollable body; never
      shrinks, never grows. */
   flex: 0 0 auto;
 }
 
-.mapml-popup-content .mapml-popup-divider {
+.mapml-feature-content-popup .mapml-popup-divider {
   border: 0;
   border-top: 1px solid #ccc;
   margin: 0.5rem 0 0.25rem;
@@ -183,7 +187,7 @@ export const featurePopupCss = /* css */ `
   flex: 0 0 auto;
 }
 
-.mapml-popup-content nav.mapml-focus-buttons {
+.mapml-feature-content-popup nav.mapml-focus-buttons {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -196,7 +200,7 @@ export const featurePopupCss = /* css */ `
   flex: 0 0 auto;
 }
 
-.mapml-popup-content nav.mapml-focus-buttons .mapml-popup-button {
+.mapml-feature-content-popup nav.mapml-focus-buttons .mapml-popup-button {
   /* Small square buttons matching the arrow-glyph aspect ratio. */
   min-width: 24px;
   height: 24px;
@@ -210,16 +214,16 @@ export const featurePopupCss = /* css */ `
   cursor: pointer;
 }
 
-.mapml-popup-content nav.mapml-focus-buttons .mapml-popup-button:hover:not([disabled]) {
+.mapml-feature-content-popup nav.mapml-focus-buttons .mapml-popup-button:hover:not([disabled]) {
   background: #ececec;
 }
 
-.mapml-popup-content nav.mapml-focus-buttons .mapml-popup-button:disabled {
+.mapml-feature-content-popup nav.mapml-focus-buttons .mapml-popup-button:disabled {
   color: #bbb;
   cursor: default;
 }
 
-.mapml-popup-content nav.mapml-focus-buttons .mapml-feature-count {
+.mapml-feature-content-popup nav.mapml-focus-buttons .mapml-feature-count {
   /* Kill the browser default \`p\` block margin so the counter sits on
      the same baseline as the buttons instead of wrapping to its own
      row. Small horizontal padding keeps it visually separated. */

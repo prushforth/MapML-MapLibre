@@ -440,12 +440,27 @@ export class MapFeature extends HTMLElement {
    * geometry or the map isn't ready.
    */
   zoomTo(): void {
-    const renderer = this.viewer?.renderer;
-    if (!renderer?.map) return;
+    const target = this.zoomToTarget();
+    if (target === null) return;
+    this.viewer?.renderer?.fitPcrsBounds(target.bounds, {
+      minZoom: target.zoom,
+      maxZoom: target.zoom
+    });
+  }
+
+  /**
+   * Where {@link zoomTo} goes: the extent's PCRS bounds, centred at
+   * {@link getZoomToZoom}, or `null` when the feature has no map. A
+   * popup keeps it for its "Zoom to here" link, which must work after
+   * the feature it was opened on is replaced (a templated layer
+   * re-fetches when the popup pans the map into view).
+   * @internal
+   */
+  zoomToTarget(): { bounds: ReturnType<typeof extentPcrsBounds>; zoom: number } | null {
+    if (!this.viewer?.renderer?.map) return null;
     const ext = this.extent;
-    if (ext === null) return;
-    const zoom = this.getZoomToZoom();
-    renderer.fitPcrsBounds(extentPcrsBounds(ext), { minZoom: zoom, maxZoom: zoom });
+    if (ext === null) return null;
+    return { bounds: extentPcrsBounds(ext), zoom: this.getZoomToZoom() };
   }
 
   /**

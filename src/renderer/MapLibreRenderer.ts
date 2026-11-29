@@ -1289,17 +1289,16 @@ export class MapLibreRenderer implements MapRenderer {
       e.lngLat,
       [feature.properties ?? {}],
       0,
-      null
+      null,
+      this.#featureFocusIndex?.getFeatureEl(
+        String(feature.source ?? ''),
+        Number(feature.id ?? -1)
+      ) ?? null
     );
     // Bind the popup to the composite it was opened from so it
     // retracts when that `<map-layer>` is unchecked / removed.
     this.#contentPopupSourceId =
       typeof feature.source === 'string' ? feature.source : null;
-    this.#contentPopupFeatureEl =
-      this.#featureFocusIndex?.getFeatureEl(
-        String(feature.source ?? ''),
-        Number(feature.id ?? -1)
-      ) ?? null;
   };
 
   /** Focus `featureEl`'s focus stop, if it is rendered. */
@@ -1337,9 +1336,14 @@ export class MapLibreRenderer implements MapRenderer {
     if (popup?.isOpen() && this.#contentPopupFeatureEl === featureEl) {
       popup.remove();
     } else if (!event.cancelBubble) {
-      this.#openFeatureContentPopupAt([item.centerLng, item.centerLat], [item.properties], 0, null);
+      this.#openFeatureContentPopupAt(
+        [item.centerLng, item.centerLat],
+        [item.properties],
+        0,
+        null,
+        featureEl
+      );
       this.#contentPopupSourceId = item.sourceId;
-      this.#contentPopupFeatureEl = featureEl;
     }
   }
 
@@ -1363,7 +1367,8 @@ export class MapLibreRenderer implements MapRenderer {
     lngLat: maplibregl.LngLatLike,
     features: ReadonlyArray<Record<string, unknown>>,
     index: number,
-    source: { sourceProxy: HTMLElement; sourceItem: FeatureFocusItem } | null
+    source: { sourceProxy: HTMLElement; sourceItem: FeatureFocusItem } | null,
+    featureEl: HTMLElement | null = source?.sourceItem.featureEl ?? null
   ): void {
     const map = this.#map;
     if (!map) return;
@@ -1386,9 +1391,10 @@ export class MapLibreRenderer implements MapRenderer {
     this.#contentPopupIsQuery = false;
     // Keyboard-opened feature popups carry their owning composite's
     // source id; the mouse-click path sets it after this call, query
-    // popups leave it null.
+    // popups leave it null. The feature comes before the content is
+    // built, whose "Zoom to here" link takes its destination from it.
     this.#contentPopupSourceId = source?.sourceItem.sourceId ?? null;
-    this.#contentPopupFeatureEl = source?.sourceItem.featureEl ?? null;
+    this.#contentPopupFeatureEl = featureEl;
     this.#popupIndex = Math.min(Math.max(index, 0), features.length - 1);
     const content = this.#buildFeatureContentDom(
       features[this.#popupIndex]!,
@@ -1482,20 +1488,26 @@ export class MapLibreRenderer implements MapRenderer {
 
   /**
    * Build the DOM tree used inside the feature content-popup. Shape
-   * mirrors MapML.js's `MapLayer._attachSkipButtons` output:
+   * mirrors MapML.js's `MapLayer._attachSkipButtons` output, where the
+   * `.mapml-popup-content` holds the feature's content only and the
+   * zoom link, divider and nav bar follow it in the popup's wrapper:
    *
    *   <div class="mapml-popup-content" role="document" tabindex="-1">
    *     {propertiesHtml — verbatim from <map-properties>}
-   *     <a class="mapml-zoom-link">Zoom to here</a>
-   *     <hr class="mapml-popup-divider">
-   *     <nav class="mapml-focus-buttons">
-   *       <button>|&#10094;</button>   <!-- focus map -->
-   *       <button>&#10094;</button>    <!-- previous feature -->
-   *       <p>n/total</p>
-   *       <button>&#10095;</button>    <!-- next feature -->
-   *       <button>&#10095;|</button>   <!-- focus controls -->
-   *     </nav>
    *   </div>
+   *   <a class="mapml-zoom-link">Zoom to here</a>
+   *   <hr class="mapml-popup-divider">
+   *   <nav class="mapml-focus-buttons">
+   *     <button>|&#10094;</button>   <!-- focus map -->
+   *     <button>&#10094;</button>    <!-- previous feature -->
+   *     <p>n/total</p>
+   *     <button>&#10095;</button>    <!-- next feature -->
+   *     <button>&#10095;|</button>   <!-- focus controls -->
+   *   </nav>
+   *
+   * Returned as a fragment, so MapLibre's `setDOMContent` puts these
+   * straight into its `.maplibregl-popup-content`, before its close
+   * button (the last focus stop, as in MapML.js).
    *
    * The zoom-link calls the popup's `<map-feature>`'s `zoomTo()`, as
    * MapML.js does; a query popup, whose features have no element,
@@ -1513,8 +1525,9 @@ export class MapLibreRenderer implements MapRenderer {
     properties: Record<string, unknown>,
     index: number,
     total: number
-  ): HTMLElement {
+  ): DocumentFragment {
     const map = this.#requireMap();
+    const popupContent = document.createDocumentFragment();
     const wrapper = document.createElement('div');
     wrapper.className = 'mapml-popup-content';
     wrapper.setAttribute('role', 'document');
@@ -1533,6 +1546,7 @@ export class MapLibreRenderer implements MapRenderer {
       props.insertAdjacentHTML('afterbegin', html);
       wrapper.appendChild(props);
     }
+    popupContent.appendChild(wrapper);
 
     // Zoom-to-here link. Anchor `href` is a placeholder — clicks are
     // intercepted so the browser doesn't navigate.
@@ -1551,16 +1565,28 @@ export class MapLibreRenderer implements MapRenderer {
       zoomLink.className = 'mapml-zoom-link';
       zoomLink.href = `#${zoom},${centerLng},${centerLat}`;
       zoomLink.textContent = this.#mapmlLocale.popupZoom;
+      // As MapML.js, a feature's popup zooms with the feature's own
+      // `zoomTo()` (its `getZoomToZoom()`, within its layer's zoom
+      // range); a query popup's features have no element. A templated
+      // layer re-fetches when the popup pans the map into view,
+      // replacing the feature, so the destination is taken now, as
+      // MapML.js writes it into the link's href, for a feature gone by
+      // the time the link is followed.
+      const featureEl = this.#contentPopupIsQuery
+        ? null
+        : (this.#contentPopupFeatureEl as
+            | (HTMLElement & {
+                zoomTo?: () => void;
+                zoomToTarget?: () => ZoomToTarget | null;
+              })
+            | null);
+      const target = featureEl?.zoomToTarget?.() ?? null;
       const jump = (ev: Event): void => {
         ev.preventDefault();
-        // As MapML.js, a feature's popup zooms with the feature's own
-        // `zoomTo()` (its `getZoomToZoom()`, within its layer's zoom
-        // range); a query popup's features have no element.
-        const featureEl = this.#contentPopupIsQuery
-          ? null
-          : (this.#contentPopupFeatureEl as (HTMLElement & { zoomTo?: () => void }) | null);
-        if (typeof featureEl?.zoomTo === 'function') {
+        if (featureEl?.isConnected && typeof featureEl.zoomTo === 'function') {
           featureEl.zoomTo();
+        } else if (target !== null) {
+          this.fitPcrsBounds(target.bounds, { minZoom: target.zoom, maxZoom: target.zoom });
         } else {
           map.jumpTo({
             center: [centerLng, centerLat],
@@ -1585,7 +1611,7 @@ export class MapLibreRenderer implements MapRenderer {
       zoomLink.addEventListener('keydown', (ev) => {
         if ((ev as KeyboardEvent).key === 'Enter') jump(ev);
       });
-      wrapper.appendChild(zoomLink);
+      popupContent.appendChild(zoomLink);
     }
 
     // Nav bar. Rendered even for a single-feature popup so the
@@ -1593,10 +1619,10 @@ export class MapLibreRenderer implements MapRenderer {
     // reachable. Prev / next are disabled when total <= 1.
     const divider = document.createElement('hr');
     divider.className = 'mapml-popup-divider';
-    wrapper.appendChild(divider);
-    wrapper.appendChild(this.#buildFeatureNavBar(index, total));
+    popupContent.appendChild(divider);
+    popupContent.appendChild(this.#buildFeatureNavBar(index, total));
 
-    return wrapper;
+    return popupContent;
   }
 
   /**
@@ -2097,6 +2123,12 @@ export class MapLibreRenderer implements MapRenderer {
     return this.#map;
   }
 }
+
+/** Where a `<map-feature>`'s `zoomTo()` goes (its `zoomToTarget()`). */
+type ZoomToTarget = {
+  bounds: Parameters<MapLibreRenderer['fitPcrsBounds']>[0];
+  zoom: number;
+};
 
 /** Feature properties {@link MapLibreRenderer} picks hits by. */
 type PickProperty = 'caption' | 'propertiesHtml' | 'linkHref';
