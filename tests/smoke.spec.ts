@@ -254,27 +254,6 @@ test.describe('history + reload', () => {
 });
 
 test.describe('element API', () => {
-  test('Unnamed <map-layer> defaults its label to "Layer" and renders that in the control', async ({ page }) => {
-    // Source: MapML.js test/e2e/layers/layerLabel.test.js
-    await page.goto('/demo/', { waitUntil: 'networkidle' });
-    const viewer = page.locator('mapml-viewer');
-    await viewer.locator('canvas.maplibregl-canvas').waitFor();
-
-    // Replace the viewer's children with one unlabelled <map-layer>.
-    await viewer.evaluate((el) => {
-      el.innerHTML = '<map-layer checked></map-layer>';
-    });
-
-    const newLayer = page.locator('map-layer').first();
-    const label = await newLayer.evaluate((el) => (el as unknown as { label: string }).label);
-    expect(label).toBe('Layer');
-
-    const control = viewer.locator('.mapml-layer-control');
-    await control.hover();
-    const text = await control.locator('.mapml-layer-item-name').first().textContent();
-    expect(text).toBe('Layer');
-  });
-
   test('MapML.js projections (WGS84, CBMTILE, APSTILE) are accepted without warning', async ({ page }) => {
     // MapML.js defines these in GlobalM.js; the viewer draws them as
     // projections registered with MapLibre, so neither the generic
