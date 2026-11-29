@@ -1060,6 +1060,10 @@ ${debugOverlayCss}`;
     const zoom = this.extent?.zoom;
     if (!this.#renderer.map || !zoom) return;
     this.#renderer.setZoomRange(zoom.minZoom, zoom.maxZoom);
+    // The nav control only updates its buttons on `move`, and a range that
+    // still holds the current zoom doesn't move the map; Leaflet's zoom
+    // control updates on `zoomlevelschange`.
+    this.#controls.nav?._updateZoomButtons();
   }
 
   /** {@link #setMapMinAndMaxZoom} once the layers are ready. */

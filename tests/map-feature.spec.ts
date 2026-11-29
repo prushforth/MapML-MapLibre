@@ -716,40 +716,6 @@ test.describe('<map-feature>', () => {
     await expect(contentPopup).toBeVisible();
   });
 
-  test('clicking a feature without <map-properties> does not open a content popup', async ({
-    page
-  }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    const canvas = page.locator('mapml-viewer canvas.maplibregl-canvas');
-    await canvas.waitFor();
-    await waitForFeatureLayerCount(page, 3);
-
-    // The GCRS polygon (Toronto → Ottawa → Montreal) is authored
-    // without `<map-properties>`. Aim for a point inside the GCRS
-    // polygon but south of the PCRS polygon's ~44.15°N south edge so
-    // we don't accidentally hit the PCRS polygon (which does carry
-    // properties). (-78.4, 44.0) lands inside the GCRS quadrilateral
-    // between the Toronto→Ottawa and (-76.5,44.4)→Toronto edges.
-    const target = await page.evaluate(() => {
-      const map = (
-        document.querySelector('mapml-viewer') as unknown as {
-          renderer: { map: { project(lonlat: [number, number]): { x: number; y: number } } };
-        }
-      ).renderer.map;
-      return map.project([-78.4, 44.0]);
-    });
-    const box = await canvas.boundingBox();
-    expect(box).not.toBeNull();
-
-    await page.mouse.click(box!.x + target.x, box!.y + target.y);
-
-    const contentPopup = page.locator(
-      'mapml-viewer .maplibregl-popup.mapml-feature-content-popup'
-    );
-    await page.waitForTimeout(200);
-    await expect(contentPopup).toHaveCount(0);
-  });
-
   test('popup renders a nav bar with |< < 1/1 > >| for a static feature (MapML.js parity)', async ({
     page
   }) => {

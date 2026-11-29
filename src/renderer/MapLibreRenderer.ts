@@ -1271,8 +1271,11 @@ export class MapLibreRenderer implements MapRenderer {
     }
     // Then, as MapML.js's `<g>` click listener, the clicked
     // `<map-feature>` gets a `click`, whose handlers can keep the popup
-    // closed with `originalEvent.stopPropagation()`.
-    const top = part === null ? this.#pickTopFeature(e) : null;
+    // closed with `originalEvent.stopPropagation()`. Only a feature with
+    // `<map-properties>` or a link is interactive (MapML.js adds
+    // `leaflet-interactive` only then): the pointer goes through any
+    // other, so it gets no `click`.
+    const top = part === null ? this.#pickTopFeature(e, ['propertiesHtml', 'linkHref']) : null;
     const featureEl =
       part?.featureEl ??
       (top !== null
@@ -2015,15 +2018,15 @@ export class MapLibreRenderer implements MapRenderer {
 
   /**
    * Painter-order-aware feature pick at the given cursor point. Returns
-   * the topmost hit whose `properties[requireProperty]` is a non-empty
-   * string, or (when `requireProperty` is omitted) the first hit
-   * regardless of properties. Preference order between geometry roles
+   * the topmost hit whose `properties[requireProperty]` (or, given a
+   * list, any of them) is a non-empty string, or (when `requireProperty`
+   * is omitted) the first hit regardless of properties. Preference order between geometry roles
    * is point (circle) → linestring (line) → polygon (fill), so a
    * small hit target isn't masked by a large polygon underneath it.
    */
   #pickTopFeature(
     e: maplibregl.MapLayerMouseEvent,
-    requireProperty?: 'caption' | 'propertiesHtml' | 'linkHref'
+    requireProperty?: PickProperty | PickProperty[]
   ): maplibregl.MapGeoJSONFeature | null {
     const map = this.#map;
     if (!map) return null;
@@ -2042,8 +2045,11 @@ export class MapLibreRenderer implements MapRenderer {
       const hits = map.queryRenderedFeatures(e.point, { layers: bucket });
       for (const hit of hits) {
         if (requireProperty === undefined) return hit;
-        const val = hit.properties?.[requireProperty];
-        if (typeof val === 'string' && val !== '') return hit;
+        const required = Array.isArray(requireProperty) ? requireProperty : [requireProperty];
+        for (const name of required) {
+          const val = hit.properties?.[name];
+          if (typeof val === 'string' && val !== '') return hit;
+        }
       }
     }
     return null;
@@ -2091,6 +2097,9 @@ export class MapLibreRenderer implements MapRenderer {
     return this.#map;
   }
 }
+
+/** Feature properties {@link MapLibreRenderer} picks hits by. */
+type PickProperty = 'caption' | 'propertiesHtml' | 'linkHref';
 
 /**
  * Dispatch on `featureEl` the cancelable `click` MapML.js gives a
