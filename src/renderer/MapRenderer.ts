@@ -229,6 +229,31 @@ export interface MapTileRunLayerOptions {
  * {@link MapmlTileLayerOptions.projection}'s matrix (OSMTILE, WGS84 or
  * APSTILE).
  */
+/**
+ * Options for a `<map-link rel="tile">` without a `tref`: tiles drawn
+ * by the author (MapML.js's custom tiles). The renderer gives each tile
+ * covering the map an empty `<div>` laid out over it, and reports it
+ * through {@link onTile} so the link can announce it.
+ */
+export interface CustomTileLayerOptions {
+  /** Stable id assigned by the caller. */
+  id: string;
+  /** The MapML CRS whose tile matrix the tiles are cut in. */
+  projection: string;
+  /**
+   * The tile zooms (the link's zoom input's `min`/`max`): beyond them
+   * the nearest one's tiles are shown, scaled.
+   */
+  minNativeZoom: number;
+  maxNativeZoom: number;
+  /** When false, nothing is drawn. */
+  visible?: boolean;
+  /** Whether the link is in view (its zoom range and extent). */
+  inView: () => boolean;
+  /** A tile's `<div>` was created: `x`/`y` are its column and row. */
+  onTile: (tile: { x: number; y: number; zoom: number; element: HTMLElement }) => void;
+}
+
 export interface MapmlTileLayerOptions {
   /** Stable id assigned by the caller; used by `remove`. */
   id: string;
@@ -600,6 +625,11 @@ export interface MapRenderer {
    * demand. See {@link MapmlTileLayerOptions}.
    */
   createMapmlTileLayer(options: MapmlTileLayerOptions): MapmlTileRendererLayer;
+  /**
+   * Create the layer of a `<map-link rel="tile">` without a `tref`,
+   * whose tiles the author draws. See {@link CustomTileLayerOptions}.
+   */
+  createCustomTileLayer(options: CustomTileLayerOptions): RendererLayer;
   createImageLayer(options: ImageLayerOptions): ImageRendererLayer;
   createFeatureCollectionLayer(
     options: FeatureCollectionLayerOptions

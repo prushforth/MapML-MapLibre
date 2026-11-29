@@ -717,7 +717,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // fetch, so `.extent` is meaningless.
     const isInlineFeatures =
       this.rel === 'features' && !this.hasAttribute('tref');
-    if (!this.hasAttribute('tref') && !isInlineFeatures) return null;
+    if (!this.hasAttribute('tref') && !isInlineFeatures && !this.#isCustomTile) {
+      return null;
+    }
     const extent = this.parentExtent;
     if (extent === null) return null;
     const projection = extent.units;
@@ -784,7 +786,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     if (this.disabled) return false;
     const isInlineFeatures =
       this.rel === 'features' && !this.hasAttribute('tref');
-    if (!this.hasAttribute('tref') && !isInlineFeatures) return false;
+    if (!this.hasAttribute('tref') && !isInlineFeatures && !this.#isCustomTile) {
+      return false;
+    }
     const linkExt = this.extent;
     if (linkExt === null) return false;
     const viewer = this.viewer;
@@ -1055,7 +1059,58 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // Other rel values are not yet supported by this renderer skeleton.
   }
 
+  /**
+   * A `rel="tile"` link without a `tref`: its tiles are drawn by the
+   * author, from its `tileloadstart` event (MapML.js's custom tiles,
+   * web-map-doc's "Custom Rendering API"). As in MapML.js, whose
+   * template for it references every input of its extent, its extent
+   * and zoom range are those of all those inputs.
+   */
+  get #isCustomTile(): boolean {
+    return this.rel === 'tile' && !this.hasAttribute('tref');
+  }
+
+  async #applyCustomTile(viewer: MapmlViewer): Promise<void> {
+    const extent = this.parentExtent;
+    if (!extent) return;
+    await viewer.whenReady();
+    if (!this.#connected) return;
+    const zoom = this.extent?.zoom;
+    if (!zoom) return;
+    const id = `map-link-${++nextLinkId}`;
+    this.#handle = viewer.renderer.createCustomTileLayer({
+      id,
+      projection: extent.units,
+      minNativeZoom: zoom.minNativeZoom ?? zoom.minZoom,
+      maxNativeZoom: zoom.maxNativeZoom ?? zoom.maxZoom,
+      visible: extent.renders,
+      inView: () => this.isVisible(),
+      onTile: ({ x, y, zoom: tileZoom, element }) => {
+        this.dispatchEvent(
+          new CustomEvent('tileloadstart', {
+            detail: {
+              x,
+              y,
+              zoom: tileZoom,
+              appendTile: (elem: Element) => {
+                element.appendChild(elem);
+              }
+            }
+          })
+        );
+      }
+    });
+    this.#registeredId = id;
+    extent.group.addLayer(this.#handle);
+    extent.viewer?.notifyLayersChanged();
+    extent.validateDisabled();
+  }
+
   async #applyTile(viewer: MapmlViewer): Promise<void> {
+    if (this.#isCustomTile) {
+      await this.#applyCustomTile(viewer);
+      return;
+    }
     // Vector-tile branch. Both `application/pmtiles` (archive
     // delivery) and `application/vnd.mapbox-vector-tile` (XYZ HTTP
     // delivery) share the same stylesheet contract \u2014 a sibling

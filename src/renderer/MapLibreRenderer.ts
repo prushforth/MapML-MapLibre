@@ -6,6 +6,7 @@ import type {
   ImageLayerOptions,
   ImageLayerUpdate,
   MapmlTileLayerOptions,
+  CustomTileLayerOptions,
   MapRenderer,
   MapTileRunLayerOptions,
   RasterTileLayerOptions,
@@ -60,6 +61,7 @@ import {
   MAPML_ZOOM_STATE,
   type FeatureHandleEnvironment
 } from './MapLibreLayers';
+import { MapLibreCustomTileHandle } from './MapLibreCustomTiles';
 
 const isWholeLevel = (zoom: number): boolean => Math.abs(zoom - Math.round(zoom)) < 1e-6;
 
@@ -880,6 +882,10 @@ export class MapLibreRenderer implements MapRenderer {
 
   createMapmlTileLayer(options: MapmlTileLayerOptions): MapmlTileRendererLayer {
     return new MapLibreMapmlTileHandle(this.#requireMap(), options);
+  }
+
+  createCustomTileLayer(options: CustomTileLayerOptions): RendererLayer {
+    return new MapLibreCustomTileHandle(this.#requireMap(), this, options);
   }
 
   createImageLayer(options: ImageLayerOptions): ImageRendererLayer {

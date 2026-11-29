@@ -43,7 +43,8 @@ export interface RendererLayer {
     | 'feature-collection'
     | 'vector-tile'
     | 'map-tile-run'
-    | 'mapml-tile';
+    | 'mapml-tile'
+    | 'custom-tile';
   /**
    * MapLibre-side stacking anchor: the id of the real renderer layer
    * that sits at the top of this handle's stack. For simple handles
