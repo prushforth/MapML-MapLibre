@@ -1836,8 +1836,9 @@ ${debugOverlayCss}`;
    * Iteration walks that layer's `<map-link rel="query">`
    * descendants in document order (rather than the register-time
    * `#queryLinks` set, which doesn't preserve DOM order after
-   * append/remove churn). Only links that are registered *and*
-   * currently visible participate. Failed fetches or empty
+   * append/remove churn). Only registered links whose
+   * {@link MapLink.queriesAt} holds for the click participate.
+   * Failed fetches or empty
    * responses contribute zero features but don't abort the group;
    * `Promise.allSettled` matches MapML.js's `_query` semantics.
    *
@@ -1858,21 +1859,12 @@ ${debugOverlayCss}`;
 
     // DOM order: walk `<map-link>` descendants and filter to the
     // subset that (a) registered themselves with the coordinator,
-    // (b) satisfy {@link MapLink.isVisible} (tref present, not
-    // disabled, current zoom in-range, bounds overlap the viewport)
-    // and (c) whose owning `<map-extent>.renders` is true
-    // (`checked` on both the extent and the parent `<map-layer>`).
-    // An unchecked extent must not fire its query links even though
-    // MapLibre's `click` event still fires on the canvas \u2014 matches
-    // MapML.js's `queryable()`, which gates on
-    // `layer.checked && !layer.hidden && rel="query"` before
-    // enrolling a template in the click dispatch.
-    // DOM order: walk `<map-link>` descendants and filter to the
-    // subset that (a) registered themselves with the coordinator,
-    // (b) satisfy {@link MapLink.isVisible} (tref present, not
-    // disabled, current zoom in-range, bounds overlap the viewport)
-    // and (c) whose owning `<map-extent>.renders` is true
-    // (`checked` on both the extent and the parent `<map-layer>`).
+    // (b) satisfy {@link MapLink.queriesAt} for the click (not
+    // disabled, current zoom in range, the click inside the link's
+    // extent, as MapML.js's `MapLayer.getQueryTemplates`; not
+    // whether the link is in view) and (c) whose owning
+    // `<map-extent>.renders` is true (`checked` on both the extent
+    // and the parent `<map-layer>`).
     // An unchecked extent must not fire its query links even though
     // MapLibre's `click` event still fires on the canvas — matches
     // MapML.js's `queryable()`, which gates on
@@ -1905,7 +1897,7 @@ ${debugOverlayCss}`;
     if (!top) return;
     const domLinks: MapLink[] = [];
     for (const el of layerLinks(top)) {
-      if (!el.isVisible()) continue;
+      if (!el.queriesAt(clickLng, clickLat)) continue;
       if (el.parentExtent?.renders !== true) continue;
       domLinks.push(el);
     }

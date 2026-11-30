@@ -822,6 +822,24 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
   }
 
   /**
+   * True when a click at `lng`/`lat` queries this `rel="query"` link: it
+   * isn't disabled, the map's zoom is within its `extent.zoom` and its
+   * `extent`'s PCRS box contains the click, edges included (MapML.js
+   * `MapLayer.getQueryTemplates`). Where the view is doesn't matter.
+   */
+  queriesAt(lng: number, lat: number): boolean {
+    if (this.disabled) return false;
+    const viewer = this.viewer;
+    const ext = this.extent;
+    if (!viewer || ext === null) return false;
+    const z = wholeMapmlZoom(viewer.renderer.getZoom());
+    if (z < ext.zoom.minZoom || z > ext.zoom.maxZoom) return false;
+    const [x, y] = gcrsToPcrs(viewer.projection, lng, lat);
+    const b = extentPcrsBounds(ext);
+    return b.min[0] <= x && x <= b.max[0] && b.min[1] <= y && y <= b.max[1];
+  }
+
+  /**
    * Pan + zoom the viewer to this link's extent: MapML.js's
    * `map.setView(center, Util.getMaxZoom(bounds, map, minZoom, maxZoom))`
    * — the PCRS box's centre at the deepest whole level that shows it
