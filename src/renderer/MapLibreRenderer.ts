@@ -1457,7 +1457,19 @@ export class MapLibreRenderer implements MapRenderer {
       next,
       total
     );
+    const closeLabel = popup
+      .getElement()
+      ?.querySelector('.maplibregl-popup-close-button')
+      ?.getAttribute('aria-label');
     popup.setDOMContent(content);
+    // MapLibre labels its close button only when the popup is first
+    // shown; the one setDOMContent rebuilds is just "×".
+    if (closeLabel) {
+      popup
+        .getElement()
+        ?.querySelector('.maplibregl-popup-close-button')
+        ?.setAttribute('aria-label', closeLabel);
+    }
     this.#autoPanContentPopup();
     // Move the on-map highlight to the newly-shown feature so the
     // overlay tracks the popup one feature at a time.

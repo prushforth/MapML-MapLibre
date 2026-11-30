@@ -20,26 +20,28 @@
   </head>
   <body>
     <!--
-      Two <map-layer>s exercising different `rel="query"` template
-      shapes against fake hosts intercepted by page.route:
+      One <map-layer> whose two <map-extent>s exercise different
+      `rel="query"` template shapes against fake hosts intercepted by
+      page.route (only the top queryable layer is queried, as in
+      MapML.js, so links meant to be queried together share a layer):
 
-      - lyr-mapij: WMS GetFeatureInfo-shape (i/j pixel + bbox + width/height).
+      - ext-mapij: WMS GetFeatureInfo-shape (i/j pixel + bbox + width/height).
         `text/html` response → sandboxed iframe in the popup.
 
-      - lyr-gcrs: bare cursor GCRS location (lon/lat, no position).
+      - ext-gcrs: bare cursor GCRS location (lon/lat, no position).
         `text/plain` response → <pre> in the popup.
 
       Both extents cover the whole world (no min/max) so any click
       within the fixture viewport triggers a fetch.
     -->
     <mapml-viewer projection="OSMTILE" lat="45" lon="-75" zoom="4" controls>
-      <map-layer data-testid="lyr-mapij" label="Map i/j Query" checked>
+      <map-layer data-testid="lyr-query" label="Query" checked>
         <map-link
           rel="license"
           title="MapIJ License"
           href="https://q-mapij.example.test/license"
         ></map-link>
-        <map-extent units="OSMTILE" checked hidden>
+        <map-extent data-testid="ext-mapij" units="OSMTILE" checked hidden>
           <map-input name="z" type="zoom" min="0" max="18"></map-input>
           <map-input name="w" type="width"></map-input>
           <map-input name="h" type="height"></map-input>
@@ -78,10 +80,8 @@
             tref="https://q-mapij.example.test/wms?SERVICE=WMS&amp;REQUEST=GetFeatureInfo&amp;INFO_FORMAT=text/html&amp;CRS=EPSG:3857&amp;WIDTH={w}&amp;HEIGHT={h}&amp;I={i}&amp;J={j}&amp;BBOX={xmin},{ymin},{xmax},{ymax}"
           ></map-link>
         </map-extent>
-      </map-layer>
 
-      <map-layer data-testid="lyr-gcrs" label="GCRS Query" checked>
-        <map-extent units="OSMTILE" checked hidden>
+        <map-extent data-testid="ext-gcrs" units="OSMTILE" checked hidden>
           <map-input name="lon" type="location" units="gcrs" axis="longitude"></map-input>
           <map-input name="lat" type="location" units="gcrs" axis="latitude"></map-input>
           <map-link
@@ -89,7 +89,6 @@
             tref="https://q-gcrs.example.test/identify?lon={lon}&amp;lat={lat}"
           ></map-link>
         </map-extent>
-
       </map-layer>
     </mapml-viewer>
 

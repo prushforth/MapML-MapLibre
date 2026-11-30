@@ -1728,9 +1728,9 @@ ${debugOverlayCss}`;
    * of the previous per-link `map.on('click', ...)`.
    *
    * The coordinator maintains a single map-level `click` listener
-   * that, on each click, walks *all* registered query links in DOM
-   * order, filters by {@link MapLink.isVisible}, fires every
-   * matching link's fetch in parallel, and opens a *single* popup
+   * that, on each click, walks the registered query links of the top
+   * queryable layer in DOM order, filters by {@link MapLink.isVisible},
+   * fires every matching link's fetch in parallel, and opens a *single* popup
    * with the concatenated features. This aggregation is the
    * behaviour authors expect when multiple queryable extents cover
    * the same click point \u2014 matches MapML.js's
@@ -1829,10 +1829,11 @@ ${debugOverlayCss}`;
   }
 
   /**
-   * Dispatch a map-canvas click across every registered query link
-   * and open a single aggregated popup with the merged results.
+   * Dispatch a map-canvas click across the registered query links of
+   * the top queryable layer and open a single aggregated popup with
+   * the merged results.
    *
-   * Iteration walks the light-DOM `<map-link rel="query">`
+   * Iteration walks that layer's `<map-link rel="query">`
    * descendants in document order (rather than the register-time
    * `#queryLinks` set, which doesn't preserve DOM order after
    * append/remove churn). Only links that are registered *and*
@@ -1881,14 +1882,32 @@ ${debugOverlayCss}`;
     // `<map-layer src="…">` grafts extents + links into its shadow
     // root; we walk each layer's `contentRoot` so shadow-hosted
     // query links are found alongside inline ones, in DOM order.
+    //
+    // Only the top queryable layer is queried, as MapML.js's
+    // `QueryHandler._getTopQueryableLayer` (last in DOM order whose
+    // `queryable()` holds: checked, not hidden, with a query link in a
+    // checked extent that isn't disabled), whether or not the click is
+    // where its links are; the layers below it are not.
+    const layerLinks = (layer: MapLayer): MapLink[] =>
+      Array.from(
+        layer.contentRoot.querySelectorAll<MapLink>('map-link')
+      ).filter((el) => registered.has(el));
+    const top = [...this.#layers]
+      .reverse()
+      .find(
+        (layer) =>
+          layer.checked &&
+          !layer.hidden &&
+          layerLinks(layer).some(
+            (el) => !el.disabled && el.parentExtent?.checked === true
+          )
+      );
+    if (!top) return;
     const domLinks: MapLink[] = [];
-    for (const layer of this.#layers) {
-      for (const el of layer.contentRoot.querySelectorAll<MapLink>('map-link')) {
-        if (!registered.has(el)) continue;
-        if (!el.isVisible()) continue;
-        if (el.parentExtent?.renders !== true) continue;
-        domLinks.push(el);
-      }
+    for (const el of layerLinks(top)) {
+      if (!el.isVisible()) continue;
+      if (el.parentExtent?.renders !== true) continue;
+      domLinks.push(el);
     }
     if (domLinks.length === 0) return;
 

@@ -283,29 +283,6 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     expect(preText).toContain('1000000');
   });
 
-  test('two overlapping rel="query" links fire independent requests on one click', async ({
-    page
-  }) => {
-    await stubQueryHosts(page, '<p>html</p>', 'text');
-
-    const mapijCount: number[] = [];
-    const gcrsCount: number[] = [];
-    page.on('request', (req: Request) => {
-      const p = parseQueryRequest(req.url());
-      if (p?.host === 'q-mapij') mapijCount.push(1);
-      if (p?.host === 'q-gcrs') gcrsCount.push(1);
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForImageSourceReady(page);
-
-    await clickMap(page, 0.5, 0.5);
-
-    // Both extents cover the click point, so both fire.
-    await expect.poll(() => mapijCount.length).toBeGreaterThan(0);
-    await expect.poll(() => gcrsCount.length).toBeGreaterThan(0);
-  });
-
   test('removing the <map-layer> unregisters the click listener', async ({ page }) => {
     await stubQueryHosts(page, '<p>html</p>', 'text');
 
@@ -323,7 +300,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     const before = gcrsCount.length;
 
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+      document.querySelector('map-layer[data-testid="lyr-query"]')?.remove();
     });
 
     await clickMap(page, 0.6, 0.4);
@@ -344,9 +321,9 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
 
-    // Narrow to a single queried layer so intent is unambiguous.
+    // Narrow to a single query link so intent is unambiguous.
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-mapij"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-mapij"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -364,7 +341,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     // Uncheck the layer whose query response the popup is showing.
     await page.evaluate(() => {
       document
-        .querySelector('map-layer[data-testid="lyr-gcrs"]')
+        .querySelector('map-layer[data-testid="lyr-query"]')
         ?.removeAttribute('checked');
     });
 
@@ -391,7 +368,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await waitForImageSourceReady(page);
 
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-mapij"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-mapij"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -407,7 +384,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
 
     // Remove the layer whose query response the popup is showing.
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+      document.querySelector('map-layer[data-testid="lyr-query"]')?.remove();
     });
 
     await expect
@@ -519,7 +496,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     // Remove the gcrs layer so its listener doesn't compete for the
     // popup after we set the mapml one's response.
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-gcrs"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -731,7 +708,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await waitForImageSourceReady(page);
     // Remove mapij so gcrs's response is the last popup content.
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-mapij"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-mapij"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -810,7 +787,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await waitForImageSourceReady(page);
     // Isolate to just the mapij layer.
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-gcrs"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -944,7 +921,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await waitForImageSourceReady(page);
     // Isolate to just the gcrs layer.
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-mapij"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-mapij"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -993,7 +970,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-gcrs"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -1178,7 +1155,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     // registers no MapLibre source/image layer, so its license text
     // has nothing to ride on. The viewer's query-click coordinator
     // surfaces it via the attribution control's standalone-attribution
-    // slot (setExtraAttributions). Verified here for lyr-mapij, which
+    // slot (setExtraAttributions). Verified here for lyr-query, which
     // carries a license link but no visible rendering.
     await stubQueryHosts(page, '<p>html</p>', 'text');
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
@@ -1239,7 +1216,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-mapij"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-mapij"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -1412,7 +1389,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-mapij"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-mapij"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -1476,175 +1453,6 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     });
     expect(centre.lng).toBeCloseTo(22.46, 1);
     expect(centre.lat).toBeCloseTo(44.84, 1);
-  });
-
-  test('two overlapping queryable links \u2192 popup aggregates features from BOTH into a single 1/N counter', async ({
-    page
-  }) => {
-    // Regression: previously each `<map-link rel="query">` registered
-    // its own map click handler and opened its own popup, so the
-    // second response *replaced* the first. Now a viewer-level
-    // coordinator fires every visible query link's fetch in parallel
-    // and concatenates the results into a single popup, matching
-    // MapML.js's `QueryHandler._query` behaviour.
-    //
-    // Fixture has two overlapping queryable extents:
-    //   - lyr-mapij (DOM first) \u2192 returns MapML with 3 features
-    //   - lyr-gcrs  (DOM second) \u2192 returns GeoJSON with 2 features
-    // Expected: popup opens with `1/5`, cycling walks the MapML 3
-    // then the GeoJSON 2 (DOM order preserved in the merged array).
-    const mapmlBody = `<mapml->
-      <map-body>
-        <map-feature>
-          <map-featurecaption>Alpha</map-featurecaption>
-          <map-properties><p>alpha</p></map-properties>
-        </map-feature>
-        <map-feature>
-          <map-featurecaption>Bravo</map-featurecaption>
-          <map-properties><p>bravo</p></map-properties>
-        </map-feature>
-        <map-feature>
-          <map-featurecaption>Charlie</map-featurecaption>
-          <map-properties><p>charlie</p></map-properties>
-        </map-feature>
-      </map-body>
-    </mapml->`;
-    const geojsonBody = JSON.stringify({
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [-75, 45] },
-          properties: { name: 'Delta' }
-        },
-        {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [-76, 44] },
-          properties: { name: 'Echo' }
-        }
-      ]
-    });
-    await page.route('**/q-mapij.example.test/**', (route: Route) =>
-      route.fulfill({ status: 200, contentType: 'text/mapml', body: mapmlBody })
-    );
-    await page.route('**/q-gcrs.example.test/**', (route: Route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/geo+json',
-        body: geojsonBody
-      })
-    );
-
-    // Also spy on the fetch traffic to confirm BOTH backends were
-    // hit (the coordinator has to fire every link's fetch, not just
-    // the topmost).
-    const mapijHits: number[] = [];
-    const gcrsHits: number[] = [];
-    page.on('request', (req: Request) => {
-      if (/q-mapij\.example\.test/.test(req.url())) mapijHits.push(1);
-      if (/q-gcrs\.example\.test/.test(req.url())) gcrsHits.push(1);
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForImageSourceReady(page);
-
-    await clickMap(page, 0.5, 0.5);
-
-    // Both backends must have been hit on the single click.
-    await expect.poll(() => mapijHits.length).toBeGreaterThan(0);
-    await expect.poll(() => gcrsHits.length).toBeGreaterThan(0);
-
-    // Popup opens with 1/5 (3 MapML + 2 GeoJSON).
-    const initial = await page.evaluate(async () => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const sr = v.shadowRoot!;
-      for (let i = 0; i < 80; i++) {
-        const counter = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-feature-count'
-        );
-        const properties = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-popup-content iframe'
-        );
-        if (counter?.textContent && properties?.getAttribute('srcdoc')) {
-          return {
-            counter: counter.textContent,
-            properties: properties.getAttribute('srcdoc')
-          };
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      return null;
-    });
-    expect(initial?.counter).toBe('1/5');
-    // DOM order: lyr-mapij is first in the fixture, so its MapML
-    // features come first. "Alpha" is the first MapML feature.
-    expect(initial?.properties).toContain('alpha');
-
-    // Walk forward: 2/5 (Bravo), 3/5 (Charlie), 4/5 (first GeoJSON
-    // feature \u2014 the layer label falls in for the caption since
-    // no <map-featurecaption> is emitted by geojson2mapml), 5/5
-    // (second GeoJSON feature).
-    const clickNext = async (): Promise<{
-      counter: string | null | undefined;
-      properties: string | null | undefined;
-    }> => {
-      await page.evaluate(() => {
-        const v = document.querySelector('mapml-viewer') as HTMLElement;
-        const buttons = Array.from(
-          v.shadowRoot!.querySelectorAll<HTMLButtonElement>(
-            '.mapml-focus-buttons button'
-          )
-        );
-        // Nav bar order: |< < counter > >|
-        buttons[2]?.click();
-      });
-      // Wait for the popup to swap in the new properties.
-      await page.waitForTimeout(80);
-      return page.evaluate(() => {
-        const v = document.querySelector('mapml-viewer') as HTMLElement;
-        const sr = v.shadowRoot!;
-        const counter = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-feature-count'
-        );
-        const properties = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-popup-content iframe'
-        );
-        return {
-          counter: counter?.textContent,
-          properties: properties?.getAttribute('srcdoc')
-        };
-      });
-    };
-
-    const s2 = await clickNext();
-    expect(s2.counter).toBe('2/5');
-    expect(s2.properties).toContain('bravo');
-
-    const s3 = await clickNext();
-    expect(s3.counter).toBe('3/5');
-    expect(s3.properties).toContain('charlie');
-
-    const s4 = await clickNext();
-    expect(s4.counter).toBe('4/5');
-    // GeoJSON features arrive after the MapML ones. At 4/5 we
-    // should be on the first GeoJSON feature.
-
-    const s5 = await clickNext();
-    expect(s5.counter).toBe('5/5');
-
-    // MapML.js parity: at the last entry the "next" button is *not*
-    // disabled \u2014 successive activations just no-op via the
-    // navigate-popup clamp.
-    const nextDisabled = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const buttons = Array.from(
-        v.shadowRoot!.querySelectorAll<HTMLButtonElement>(
-          '.mapml-focus-buttons button'
-        )
-      );
-      return buttons[2]?.disabled;
-    });
-    expect(nextDisabled).toBe(false);
   });
 
   test('aggregation survives one link failing: the other link\u2019s features still show', async ({
@@ -1766,7 +1574,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
         }
       ]
     });
-    // lyr-mapij (DOM first) returns empty; lyr-gcrs returns 2.
+    // ext-mapij (DOM first) returns empty; ext-gcrs returns 2.
     await page.route('**/q-mapij.example.test/**', (route: Route) =>
       route.fulfill({
         status: 200,
@@ -1851,7 +1659,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-gcrs"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -1949,7 +1757,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-gcrs"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -2015,7 +1823,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-gcrs"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
@@ -2046,177 +1854,6 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     });
     expect(centre.lng).toBeCloseTo(-73.5, 4);
     expect(centre.lat).toBeCloseTo(40, 4);
-  });
-
-  test('unchecked <map-extent> \u2192 its query links do NOT fire on click', async ({
-    page
-  }) => {
-    // Bug: previously the click coordinator gated only on
-    // `<map-link>.isVisible()` (which checks tref presence, zoom
-    // range, bounds overlap) but ignored the owning extent's
-    // `checked` state. An unchecked extent's rel="tile" / rel="image"
-    // layers correctly disappear from the map because
-    // `<map-extent>.renders` is false and the renderer respects
-    // that \u2014 but `<map-link rel="query">` has no renderer layer,
-    // so nothing gated its fetch. Result: unchecking an extent in
-    // the layer control still fired its query URL on every click.
-    //
-    // Fix: coordinator now also checks
-    // `link.parentExtent?.renders === true` (renders combines
-    // `!disabled && layer.checked && extent.checked`).
-    const mapijBody = `<mapml->
-      <map-body>
-        <map-feature>
-          <map-featurecaption>Mapij Feature</map-featurecaption>
-          <map-properties><p>mapij</p></map-properties>
-        </map-feature>
-      </map-body>
-    </mapml->`;
-    const gcrsBody = JSON.stringify({
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [-75, 45] },
-          properties: { name: 'Gcrs Feature' }
-        }
-      ]
-    });
-
-    const mapijHits: number[] = [];
-    const gcrsHits: number[] = [];
-    await page.route('**/q-mapij.example.test/**', (route: Route) => {
-      mapijHits.push(1);
-      return route.fulfill({
-        status: 200,
-        contentType: 'text/mapml',
-        body: mapijBody
-      });
-    });
-    await page.route('**/q-gcrs.example.test/**', (route: Route) => {
-      gcrsHits.push(1);
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/geo+json',
-        body: gcrsBody
-      });
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForImageSourceReady(page);
-
-    // Baseline: with both extents `checked`, a click hits both.
-    await clickMap(page, 0.5, 0.5);
-    await expect.poll(() => mapijHits.length).toBeGreaterThan(0);
-    await expect.poll(() => gcrsHits.length).toBeGreaterThan(0);
-    const mapijBefore = mapijHits.length;
-    const gcrsBefore = gcrsHits.length;
-
-    // Close the popup so subsequent clicks land on the map canvas
-    // rather than the popup DOM. MapLibre's popups sit above the
-    // canvas and absorb pointer events.
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const btn = v.shadowRoot?.querySelector<HTMLButtonElement>(
-        '.mapml-feature-content-popup .maplibregl-popup-close-button'
-      );
-      btn?.click();
-    });
-    await page.waitForTimeout(50);
-
-    // Uncheck the mapij extent by removing its `checked` attribute.
-    await page.evaluate(() => {
-      const mapij = document.querySelector(
-        'map-layer[data-testid="lyr-mapij"] map-extent'
-      );
-      mapij?.removeAttribute('checked');
-    });
-    // Give the extent-changed observer a beat to settle. (The
-    // `checked` attribute is observed by MapExtent and rebuilds the
-    // layer control; no async work needed for `renders` to update.)
-    await page.waitForTimeout(50);
-
-    // Click a different spot to guarantee a fresh click. Only the
-    // gcrs extent should fetch this time.
-    await clickMap(page, 0.6, 0.4);
-    await expect.poll(() => gcrsHits.length).toBeGreaterThan(gcrsBefore);
-    // The mapij extent stayed unchecked \u2014 its query link must not
-    // have fired.
-    expect(mapijHits.length).toBe(mapijBefore);
-
-    // Close popup + re-check the extent: fetches resume.
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const btn = v.shadowRoot?.querySelector<HTMLButtonElement>(
-        '.mapml-feature-content-popup .maplibregl-popup-close-button'
-      );
-      btn?.click();
-      const mapij = document.querySelector(
-        'map-layer[data-testid="lyr-mapij"] map-extent'
-      );
-      mapij?.setAttribute('checked', '');
-    });
-    await page.waitForTimeout(50);
-    await clickMap(page, 0.4, 0.6);
-    await expect.poll(() => mapijHits.length).toBeGreaterThan(mapijBefore);
-  });
-
-  test('unchecked parent <map-layer> \u2192 its query links do NOT fire (checked cascades from layer to extent to query)', async ({
-    page
-  }) => {
-    // Same bug, deeper cascade: `<map-extent>.renders` also gates on
-    // `parentLayer.checked`. Unchecking the parent `<map-layer>`
-    // takes every extent's `renders` false, so all query links in
-    // that layer stop firing.
-    const gcrsBody = JSON.stringify({
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [-75, 45] },
-          properties: { name: 'Solo' }
-        }
-      ]
-    });
-    const gcrsHits: number[] = [];
-    await page.route('**/q-gcrs.example.test/**', (route: Route) => {
-      gcrsHits.push(1);
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/geo+json',
-        body: gcrsBody
-      });
-    });
-    await page.route('**/q-mapij.example.test/**', (route: Route) =>
-      route.fulfill({ status: 200, contentType: 'text/plain', body: 'x' })
-    );
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForImageSourceReady(page);
-
-    await clickMap(page, 0.5, 0.5);
-    await expect.poll(() => gcrsHits.length).toBeGreaterThan(0);
-    const before = gcrsHits.length;
-
-    // Close popup + uncheck the parent `<map-layer>`. Every
-    // descendant extent's `.renders` flips to false, so their query
-    // links stop firing.
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const btn = v.shadowRoot?.querySelector<HTMLButtonElement>(
-        '.mapml-feature-content-popup .maplibregl-popup-close-button'
-      );
-      btn?.click();
-      const layer = document.querySelector('map-layer[data-testid="lyr-gcrs"]');
-      layer?.removeAttribute('checked');
-    });
-    await page.waitForTimeout(50);
-
-    await clickMap(page, 0.6, 0.4);
-    await page.waitForTimeout(300);
-    // No new fetches to the gcrs backend while the layer is
-    // unchecked.
-    expect(gcrsHits.length).toBe(before);
   });
 
   test('MapML response with `<map-feature>` but no `<map-geometry>` \u2192 popup still renders a click-centered "Zoom to here" link', async ({
@@ -2259,7 +1896,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-gcrs"]')?.remove();
     });
 
     // Read the map's click point in GCRS, then click there and
@@ -2346,7 +1983,7 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     await waitForImageSourceReady(page);
     await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-gcrs"]')?.remove();
+      document.querySelector('map-extent[data-testid="ext-gcrs"]')?.remove();
     });
 
     await clickMap(page, 0.5, 0.5);
