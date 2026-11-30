@@ -155,6 +155,12 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
    * `_layerControlCheckbox`).
    */
   #layerControlCheckbox: HTMLInputElement | null = null;
+  /**
+   * The layer-control opacity slider from the latest rebuild, so an
+   * opacity change can update it in place (MapML.js MapLayer.js
+   * `changeOpacity` sets `_opacitySlider.value`).
+   */
+  #opacitySlider: HTMLInputElement | null = null;
 
   /**
    * Bound listener for the `changestyle` `CustomEvent` dispatched by
@@ -713,6 +719,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   setOpacity(value: number): void {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
     this.#group.setOpacity(clamped);
+    if (this.#opacitySlider) this.#opacitySlider.value = String(clamped);
   }
 
   /**
@@ -1562,11 +1569,9 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     } else if (name === 'opacity') {
       // Parse the attribute; missing/blank/non-numeric falls back to 1.
       const parsed = newValue === null ? 1 : Number(newValue);
+      // setOpacity updates the slider in place: rebuilding the layer
+      // control would close the settings the user has open.
       this.setOpacity(Number.isFinite(parsed) ? parsed : 1);
-      // Rebuild the layer control so the slider's `value` reflects the
-      // new opacity (the slider is initialised from `#group.getOpacity()`
-      // when the fieldset is built).
-      this.viewer?.notifyLayersChanged();
     }
   }
 
@@ -1844,6 +1849,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
       this.setOpacity(Number(opacitySlider.value));
     });
     opacityDetails.appendChild(opacitySlider);
+    this.#opacitySlider = opacitySlider;
 
     // Alternate-style radio group. Every descendant `<map-link>` with
     // `rel="style"` / `rel="self style"` / `rel="style self"` (looked

@@ -1,10 +1,10 @@
 import { expect, test } from './hermetic-test';
 
 /**
- * Tests for the initial `opacity` attribute on `<map-layer>` and
- * `<map-extent>`. Mirrors MapML.js's `test/e2e/elements/map-layer/opacity`
- * and `test/e2e/elements/map-extent/opacity` behaviour: the attribute
- * value at parse time must be reflected in
+ * Tests for the initial `opacity` attribute on `<map-extent>`, composed
+ * with its `<map-layer>`'s. The `<map-layer>` tests moved to the
+ * cross-port suite, mapml-test test/e2e/layers/layerOpacityAttribute.test.js.
+ * The attribute value at parse time must be reflected in
  *   * the element's `.opacity` getter,
  *   * the layer-control opacity slider's `value`, and
  *   * the renderer's per-layer paint property (raster tiles only, for
@@ -29,15 +29,6 @@ async function openSettings(
 }
 
 test.describe('initial opacity attribute', () => {
-  test('<map-layer opacity> is reflected on the element', async ({ page }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    const opacity = await page.evaluate(() => {
-      const l = document.querySelector('map-layer') as unknown as { opacity: number };
-      return l.opacity;
-    });
-    expect(opacity).toBeCloseTo(0.4, 5);
-  });
-
   test('<map-extent opacity> is reflected on the element', async ({ page }) => {
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
     const opacity = await page.evaluate(() => {
@@ -45,17 +36,6 @@ test.describe('initial opacity attribute', () => {
       return e.opacity;
     });
     expect(opacity).toBeCloseTo(0.7, 5);
-  });
-
-  test('<map-layer opacity> is reflected in its layer-control slider', async ({ page }) => {
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await openSettings('fieldset.mapml-layer-item', page);
-    const slider = page
-      .locator('mapml-viewer')
-      .locator('fieldset.mapml-layer-item > .mapml-layer-item-settings')
-      .locator(':scope > .mapml-layer-item-opacity input[type="range"]');
-    await expect(slider).toBeAttached();
-    await expect(slider).toHaveValue('0.4');
   });
 
   test('<map-extent opacity> is reflected in its extent-control slider', async ({ page }) => {
