@@ -1,4 +1,4 @@
-import { pcrsToGcrs, type AnyProjection } from './crs';
+import { pcrsToGcrs, type AnyProjection, type PcrsBounds } from './crs';
 import {
   parseGeometryCS,
   shapesFromGeometry,
@@ -7,6 +7,7 @@ import {
 } from './feature';
 import { geojson2mapml, type GeoJsonFeature, type GeoJsonInput } from './geojson2mapml';
 import type { Locale } from '../i18n/locale';
+import { parseZoomMeta, type ZoomMeta } from './mapMeta';
 
 /**
  * A single feature-shaped popup entry produced by parsing a
@@ -61,11 +62,27 @@ export interface QueryFeatureProperties {
   /**
    * Target zoom for the "Zoom to here" jump. Reads
    * `<map-feature zoom="N">` when the response declares one
-   * (matches MapML.js's `getZoomToZoom` priority); otherwise falls
-   * back to the map's current zoom \u2014 conservative default that
-   * recenters without changing zoom level.
+   * (matches MapML.js's `getZoomToZoom` priority); otherwise the
+   * map's current zoom, which the `<map-link>` replaces with the
+   * zoom that fits {@link pcrsBounds} when the feature has them.
    */
   zoom?: number;
+  /** Whether {@link zoom} is the feature's `zoom` attribute. */
+  zoomFromAttribute?: boolean;
+  /**
+   * PCRS bounds of the feature's `<map-geometry>`: MapML.js's
+   * "Zoom to here" zooms to the greatest zoom that shows them whole
+   * (`getZoomToZoom`). Absent without geometry.
+   */
+  pcrsBounds?: PcrsBounds;
+  /**
+   * The feature's own zoom range, as MapML.js's `min` / `max` of a
+   * queried feature: its `min` / `max` attribute, else the response's
+   * `<map-meta name="zoom">`. Absent when neither gives one (the
+   * query link's zoom range applies).
+   */
+  minZoom?: number;
+  maxZoom?: number;
   /**
    * GCRS (WGS84 lon/lat) GeoJSON geometries for this feature, used to
    * paint a transient highlight overlay on the map while the query
@@ -121,7 +138,8 @@ export function parseQueryResponse(
   clickLat: number,
   projection: AnyProjection,
   locale: Locale,
-  currentZoom: number
+  currentZoom: number,
+  fallbackCs: 'gcrs' | 'pcrs' | null = null
 ): QueryFeatureProperties[] {
   const ct = (contentType.split(';')[0] ?? '').trim().toLowerCase();
   const trimmed = body.trim();
@@ -133,7 +151,8 @@ export function parseQueryResponse(
       projection,
       currentZoom,
       clickLng,
-      clickLat
+      clickLat,
+      fallbackCs
     );
     if (features !== null) return features;
     // Malformed XML: fall through to plain-text.
@@ -205,7 +224,8 @@ function parseMapmlFeatures(
   projection: AnyProjection,
   currentZoom: number,
   clickLng: number,
-  clickLat: number
+  clickLat: number,
+  fallbackCs: 'gcrs' | 'pcrs' | null
 ): QueryFeatureProperties[] | null {
   let doc: Document;
   try {
@@ -228,11 +248,18 @@ function parseMapmlFeatures(
   // coordinates as PCRS meters and stamps `<map-meta name="cs"
   // content="pcrs">` at the `<map-body>` level rather than on each
   // `<map-geometry>` \u2014 without this fallback we default to `gcrs`
-  // and produce garbage centroids (meters treated as degrees). Ports
-  // MapML.js's `_getFallbackCS` behaviour for the query pipeline.
+  // and produce garbage centroids (meters treated as degrees). Without
+  // one, the query link's `<map-extent>`'s or `<map-layer>`'s
+  // (`fallbackCs`), else `gcrs`: MapML.js's `_getFallbackCS` for a
+  // feature in a `<map-link>`.
   const csMeta = doc.querySelector('map-meta[name="cs"]');
   const defaultCs =
-    parseGeometryCS(csMeta?.getAttribute('content') ?? null) ?? 'gcrs';
+    parseGeometryCS(csMeta?.getAttribute('content') ?? null) ?? fallbackCs ?? 'gcrs';
+  // Likewise its `<map-meta name="zoom">`, the zoom range of a
+  // feature without `min` / `max` attributes (MapML.js `get min()`).
+  const zoomMeta = parseZoomMeta(
+    doc.querySelector('map-meta[name="zoom"]')?.getAttribute('content') ?? null
+  );
   const featureEls = Array.from(doc.querySelectorAll('map-feature'));
   // Recognised MapML but empty envelope \u2192 empty array
   // (suppresses the popup, MapML.js parity).
@@ -243,7 +270,8 @@ function parseMapmlFeatures(
       currentZoom,
       defaultCs,
       clickLng,
-      clickLat
+      clickLat,
+      zoomMeta
     )
   );
 }
@@ -258,8 +286,8 @@ function parseMapmlFeatures(
  * lon/lat baked into `centerLng` / `centerLat` so the popup builder
  * can render the "Zoom to here" link. `zoom` picks up the
  * `<map-feature zoom="N">` attribute when present (MapML.js's
- * `getZoomToZoom` priority), else the map's current zoom as a
- * conservative default.
+ * `getZoomToZoom` priority), else the map's current zoom, which the
+ * `<map-link>` replaces with the zoom that fits `pcrsBounds`.
  *
  * `defaultCs` is the fallback coordinate system used when the
  * `<map-geometry>` element has no explicit `cs` attribute. For
@@ -280,7 +308,8 @@ function mapFeatureElementToQueryProperties(
   currentZoom: number,
   defaultCs: 'gcrs' | 'pcrs',
   clickLng: number,
-  clickLat: number
+  clickLat: number,
+  zoomMeta: ZoomMeta | null = null
 ): QueryFeatureProperties {
   const captionEl = featureEl.querySelector('map-featurecaption');
   const propertiesEl = featureEl.querySelector('map-properties');
@@ -314,6 +343,7 @@ function mapFeatureElementToQueryProperties(
       // to a single coordinate so the centre *is* the point.
       const bounds = shapesToPcrsBounds(shapes, cs, projection);
       if (bounds !== null) {
+        props.pcrsBounds = bounds;
         const [minX, minY] = bounds.min;
         const [maxX, maxY] = bounds.max;
         const [lng, lat] = pcrsToGcrs(
@@ -343,6 +373,13 @@ function mapFeatureElementToQueryProperties(
   const zoomAttr = featureEl.getAttribute('zoom');
   const zoomAttrN = zoomAttr !== null ? Number(zoomAttr) : NaN;
   props.zoom = Number.isFinite(zoomAttrN) ? zoomAttrN : currentZoom;
+  props.zoomFromAttribute = Number.isFinite(zoomAttrN);
+  const minAttr = Number(featureEl.getAttribute('min') ?? NaN);
+  const maxAttr = Number(featureEl.getAttribute('max') ?? NaN);
+  const minZoom = Number.isFinite(minAttr) ? minAttr : zoomMeta?.min;
+  const maxZoom = Number.isFinite(maxAttr) ? maxAttr : zoomMeta?.max;
+  if (minZoom !== undefined) props.minZoom = minZoom;
+  if (maxZoom !== undefined) props.maxZoom = maxZoom;
 
   return props;
 }

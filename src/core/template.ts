@@ -584,6 +584,9 @@ function describeUnsupportedImageInput(input: MapInputDef): string {
  * units don't accept `position` in v1 \u2014 those inputs always resolve
  * to the cursor's value regardless.
  *
+ * A tref without `{name}` variables is fetched as written, as MapML.js
+ * does (its template substitution leaves such a URL unchanged).
+ *
  * Projection-neutral: the view and click snapshots carry the viewport
  * and cursor in the viewer's projection.
  */
@@ -599,7 +602,7 @@ export function evaluateQueryTemplate(
 
   const tokens = [...tref.matchAll(TOKEN_RE)].map((m) => m[1]!);
   if (tokens.length === 0) {
-    return { kind: 'error', reason: 'tref contains no `{name}` variables.' };
+    return { kind: 'query', url: tref };
   }
 
   let url = tref;

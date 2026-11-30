@@ -29,6 +29,7 @@ import {
   type ViewSnapshot
 } from '../core/template';
 import { parseQueryResponse, type QueryFeatureProperties } from '../core/queryResponse';
+import { parseGeometryCS } from '../core/feature';
 import {
   contentRootOf,
   shadowCrossingClosest,
@@ -2527,15 +2528,45 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // link. `Math.round` matches MapML `<map-input type="zoom">`
     // integer semantics.
     const currentZoom = Math.round(viewer.renderer.getZoom());
-    return parseQueryResponse(
+    const features = parseQueryResponse(
       contentType,
       text,
       e.lngLat.lng,
       e.lngLat.lat,
       extent.units,
       viewer.locale,
-      currentZoom
+      currentZoom,
+      parseGeometryCS(extent.getMeta('cs')?.getAttribute('content'))
     );
+    for (const f of features) {
+      if (f.zoom !== undefined) f.zoom = this.#queryZoomToZoom(f, f.zoom, viewer);
+    }
+    return features;
+  }
+
+  /**
+   * Where a query result's "Zoom to here" zooms: MapML.js's
+   * `getZoomToZoom()` of the result feature (MapML.js appends it to
+   * this link's shadow root and calls its `zoomTo()`). Its `zoom`
+   * attribute, else the greatest zoom showing its geometry whole, kept
+   * within its own `min` / `max` (else this link's zoom range); either
+   * way kept within the layer's zoom range. A feature without geometry
+   * bounds keeps the map's zoom.
+   */
+  #queryZoomToZoom(f: QueryFeatureProperties, zoom: number, viewer: MapmlViewer): number {
+    const projectionMax = projectionMaxZoom(viewer.projection);
+    const layerZoom = this.parentLayer?.extent?.zoom;
+    const minZoom = layerZoom?.minZoom || 0;
+    const maxZoom = layerZoom?.maxZoom || projectionMax;
+    if (!f.zoomFromAttribute && f.pcrsBounds !== undefined && viewer.renderer) {
+      zoom = Math.min(Math.max(viewer.renderer.getFitZoom(f.pcrsBounds), minZoom), maxZoom);
+      const linkZoom = this.extent?.zoom;
+      const min = f.minZoom ?? linkZoom?.minZoom ?? 0;
+      const max = f.maxZoom ?? linkZoom?.maxZoom ?? projectionMax;
+      if (max < zoom) zoom = max;
+      else if (min > zoom) zoom = min;
+    }
+    return Math.min(Math.max(zoom, minZoom), maxZoom);
   }
 
   /**

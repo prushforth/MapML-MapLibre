@@ -734,7 +734,7 @@ describe('evaluateQueryTemplate', () => {
     expect(result.kind).toBe('query');
   });
 
-  it('errors when the tref has no variable tokens at all', () => {
+  it('passes a tref without variable tokens through unchanged, as MapML.js does', () => {
     const result = evaluateQueryTemplate(
       'https://q.example/q?fixed=1',
       [mapI],
@@ -742,10 +742,7 @@ describe('evaluateQueryTemplate', () => {
       view,
       click
     );
-    expect(result.kind).toBe('error');
-    if (result.kind === 'error') {
-      expect(result.reason).toMatch(/no `\{name\}` variables/i);
-    }
+    expect(result).toEqual({ kind: 'query', url: 'https://q.example/q?fixed=1' });
   });
 });
 
