@@ -596,6 +596,8 @@ export class MapExtent extends HTMLElement {
     if (owningGroup && !owningGroup.hasLayer(this.#group)) {
       owningGroup.addLayer(this.#group);
     }
+    // It may split a run of the layer's `<map-feature>`s or `<map-tile>`s.
+    this.#owningLayer?.notifyContentChanged();
     // Compute the projection-mismatch disabled state now that we have
     // a reference to the viewer. Also nudges the owning layer to
     // re-tally its extents so its own `disabled` state stays in sync.
@@ -641,6 +643,7 @@ export class MapExtent extends HTMLElement {
     this.#owningViewer?.notifyLayersChanged();
     this.#owningViewer = null;
     this.#owningLayer = null;
+    layer?.notifyContentChanged();
     layer?.validateDisabled();
   }
 

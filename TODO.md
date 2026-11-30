@@ -1172,15 +1172,13 @@ starting" \u2192 "further out".
     feature composite, and counts them in `extent` (bounds and zoom
     range), as MapML.js's `_calculateBounds` does, so Zoom To Layer
     fits them. As in MapML.js, the tiles show at their own zoom only.
-    Limitation: tiles always paint below features; no DOM-order
-    interleaving.
-  - **Tier 2 (parity)** — partition a layer's children into contiguous
-    runs by DOM order so paint order follows document order, the way
-    MapML.js and the OL port do. Requires replacing `MapLayer`'s flat
-    `#features` Set (one aggregated GeoJSON source for the whole layer)
-    with position-keyed runs. Compare the OL port's interleaving
-    fixture, `test/fixtures/static-tiles.html`
-    (`tile,tile | feature,feature | extent | tile`).
+  - **Tier 2 (parity)** — *done* (mapml-test `cross-port:
+    layers/mixedLayer-zindex-rendering`). `MapLayer` partitions its
+    children into runs by DOM order: one `mapmltile://` source per run
+    of `<map-tile>`s and one feature composite per run of
+    `<map-feature>`s (and per `<map-extent>` with templated features),
+    and `reassertExtentOrder` stacks them among the extents' groups in
+    DOM order, also after content moves or is added.
   - Worked example + rationale:
     `experiments/api/geotiff/` in the `experiments` repo, which renders
     an inline GeoTIFF as `<map-tile>` children of a `<map-layer>` in

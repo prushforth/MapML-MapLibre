@@ -119,9 +119,10 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
    *   - each child `<map-extent>`'s own group (attached in
    *     `MapExtent.connectedCallback`), so opacity + rendered-state
    *     compose multiplicatively through the tree;
-   *   - the aggregated feature-collection composite handle
-   *     ({@link #featureHandle}) when at least one `<map-feature>`
-   *     is registered.
+   *   - the feature-collection composite handles ({@link #featureRuns})
+   *     and the `<map-tile>` run handles ({@link #tileRuns}),
+   *     kept among the extents' groups in DOM order by
+   *     {@link reassertExtentOrder}.
    *
    * `MapmlLayerGroup.effectiveRendered()` ANDs `checked && !disabled`
    * against every ancestor's own `checked && !disabled`. This layer
@@ -134,14 +135,18 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   #group = new MapmlLayerGroup(`map-layer-${++nextLayerGroupId}`);
 
   /**
-   * Handle for this layer's aggregated GeoJSON feature composite.
-   * `null` until the first `<map-feature>` register triggers a
-   * non-empty rebuild in {@link #rebuildFeatures}. Torn down + set
-   * back to `null` when the last feature leaves. Owned directly
-   * (bypasses `renderer.#legacyHandles`) — nobody looks up feature
-   * composites by id anymore.
+   * This layer's GeoJSON feature composites, in DOM order: one per run
+   * of adjacent `<map-feature>` children, anchored by the run's first
+   * feature, and one per `<map-extent>` whose `<map-link
+   * rel="features">` grafted features, anchored by the extent. MapML.js
+   * draws a layer's content in DOM order, each run in its own
+   * `MapFeatureLayer`, so a `<map-tile>` run or `<map-extent>` between
+   * two features draws between them. Built by {@link #rebuildFeatures};
+   * owned directly (bypasses `renderer.#legacyHandles`).
    */
-  #featureHandle: FeatureRendererLayer | null = null;
+  #featureRuns: { anchor: Element; handle: FeatureRendererLayer }[] = [];
+  /** The registered `<map-feature>`s that are children of {@link contentRoot}. */
+  #inlineFeatures = new WeakSet<MapFeature>();
   /**
    * Whether the layer-control settings drawer is expanded. Persisted
    * on the element so a mid-interaction rebuild (e.g. `<map-select>`
@@ -258,8 +263,12 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   #mapTiles = new Set<MapTile>();
   /** Microtask coalescing flag for {@link notifyMapTilesChanged}. */
   #mapTilesChangeScheduled = false;
-  /** Handle rendering {@link #mapTiles}; `null` while there are none. */
-  #tileRunHandle: MapTileRunRendererLayer | null = null;
+  /**
+   * Handles rendering {@link #mapTiles}, one per run of adjacent
+   * `<map-tile>`s (as MapML.js's `MapTileLayer`s), anchored by the run's
+   * first tile, in DOM order.
+   */
+  #tileRuns: { anchor: Element; handle: MapTileRunRendererLayer }[] = [];
 
   /**
    * `<map-style>` (and future `<map-link rel="stylesheet">`)
@@ -770,6 +779,11 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     if (this.#features.has(feature)) return;
     this.#features.add(feature);
     this.notifyFeaturesChanged();
+    // An inline feature can split or join a run of `<map-tile>`s.
+    if (feature.parentNode === this.contentRoot) {
+      this.#inlineFeatures.add(feature);
+      this.notifyMapTilesChanged();
+    }
   }
 
   /**
@@ -780,6 +794,17 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   unregisterFeature(feature: MapFeature): void {
     if (!this.#features.delete(feature)) return;
     this.notifyFeaturesChanged();
+    if (this.#inlineFeatures.delete(feature)) this.notifyMapTilesChanged();
+  }
+
+  /**
+   * Regroup this layer's runs of `<map-feature>`s and `<map-tile>`s,
+   * after content that splits or joins them (a `<map-extent>`) connected
+   * or disconnected. Called by `<map-extent>`.
+   */
+  notifyContentChanged(): void {
+    this.notifyFeaturesChanged();
+    this.notifyMapTilesChanged();
   }
 
   /**
@@ -791,12 +816,15 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     if (this.#mapTiles.has(tile)) return;
     this.#mapTiles.add(tile);
     this.notifyMapTilesChanged();
+    // and can split or join a run of `<map-feature>`s
+    this.notifyFeaturesChanged();
   }
 
   /** {@link MapTileRunOwner} — a `<map-tile>` child unregisters on disconnect. */
   unregisterMapTile(tile: MapTile): void {
     if (!this.#mapTiles.delete(tile)) return;
     this.notifyMapTilesChanged();
+    this.notifyFeaturesChanged();
   }
 
   /**
@@ -814,16 +842,14 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   }
 
   /**
-   * Render every registered `<map-tile>` as ONE raster source (the
-   * `mapmltile://` tile-run handle `<map-link rel="features">` also
-   * uses), slotted beneath this layer's feature composite. The source
-   * has no zoom range or bounds: the tile table holds only the
-   * `<map-tile>`s' own cells, so, as with MapML.js's `MapTileLayer`,
-   * they show at their own zoom and nowhere else.
-   *
-   * Not modelled: MapML.js paints a layer's content in DOM order, so
-   * a `<map-tile>` can sit above a `<map-feature>`; here tiles always
-   * paint beneath the layer's features (TODO.md, `<map-tile>` Tier 2).
+   * Render the registered `<map-tile>`s as one raster source per run of
+   * adjacent `<map-tile>`s (the `mapmltile://` tile-run handle
+   * `<map-link rel="features">` also uses), as MapML.js gives each run
+   * its own `MapTileLayer`; {@link reassertExtentOrder} slots each among
+   * the layer's other content in DOM order. A source has no zoom range
+   * or bounds: the tile table holds only the `<map-tile>`s' own cells,
+   * so, as with MapML.js's `MapTileLayer`, they show at their own zoom
+   * and nowhere else.
    */
   async #rebuildTiles(): Promise<void> {
     const viewer = this.viewer;
@@ -832,49 +858,77 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     if (!this.isConnected || this.viewer !== viewer) return;
 
     const base = this.#legendBaseUrl();
-    const tiles = new Map<string, string>();
-    for (const tile of this.#mapTiles) {
-      if (tile.src === '') continue;
-      let src: string;
+    const resolve = (tile: MapTile): string | null => {
+      if (tile.src === '') return null;
       try {
-        src = new URL(tile.src, base).href;
+        return new URL(tile.src, base).href;
       } catch {
-        continue;
+        return null;
       }
-      // Registration (== DOM) order: a later duplicate cell wins.
-      tiles.set(tile.tileKey, src);
+    };
+    const runs: { anchor: Element; tiles: Map<string, string> }[] = [];
+    const placed = new Set<MapTile>();
+    let run: (typeof runs)[number] | null = null;
+    for (const child of this.contentRoot.children) {
+      if (child.localName === 'map-tile') {
+        if (run === null) {
+          run = { anchor: child, tiles: new Map() };
+          runs.push(run);
+        }
+        const tile = child as MapTile;
+        if (!this.#mapTiles.has(tile)) continue;
+        placed.add(tile);
+        const src = resolve(tile);
+        // DOM order: a later duplicate cell wins.
+        if (src !== null) run.tiles.set(tile.tileKey, src);
+      } else if (child instanceof MapFeature || child instanceof MapExtent) {
+        run = null;
+      }
+    }
+    // A registered tile that isn't a child of the content root draws on top.
+    for (const tile of this.#mapTiles) {
+      if (placed.has(tile)) continue;
+      const src = resolve(tile);
+      if (src === null) continue;
+      if (run === null) {
+        run = { anchor: tile, tiles: new Map() };
+        runs.push(run);
+      }
+      run.tiles.set(tile.tileKey, src);
     }
 
-    if (this.#tileRunHandle !== null) {
-      this.#removeTileRun();
+    if (this.#tileRuns.length > 0) {
+      this.#removeTileRuns();
       viewer.notifyLayersChanged();
     }
-    if (tiles.size === 0) return;
-
-    this.#tileRunHandle = viewer.renderer.createMapTileRunLayer({
-      id: `map-layer-tiles-${++nextLayerTileRunId}`,
-      tiles,
-      visible: this.checked,
-      projection: viewer.projection
-    });
-    // Beneath the feature composite, if there is one.
-    const featureIndex =
-      this.#featureHandle === null
-        ? -1
-        : [...this.#group.children()].indexOf(this.#featureHandle);
-    if (featureIndex >= 0) {
-      this.#group.insertLayerAt(featureIndex, this.#tileRunHandle);
-    } else {
-      this.#group.addLayer(this.#tileRunHandle);
+    for (const { anchor, tiles } of runs) {
+      if (tiles.size === 0) continue;
+      const handle = viewer.renderer.createMapTileRunLayer({
+        id: `map-layer-tiles-${++nextLayerTileRunId}`,
+        tiles,
+        visible: this.checked,
+        projection: viewer.projection
+      });
+      this.#group.addLayer(handle);
+      this.#tileRuns.push({ anchor, handle });
     }
-    viewer.notifyLayersChanged();
+    if (this.#tileRuns.length > 0) viewer.notifyLayersChanged();
   }
 
-  #removeTileRun(): void {
-    if (this.#tileRunHandle === null) return;
-    this.#group.removeLayer(this.#tileRunHandle);
-    this.#tileRunHandle.remove();
-    this.#tileRunHandle = null;
+  #removeFeatureRuns(): void {
+    for (const { handle } of this.#featureRuns) {
+      this.#group.removeLayer(handle);
+      handle.remove();
+    }
+    this.#featureRuns = [];
+  }
+
+  #removeTileRuns(): void {
+    for (const { handle } of this.#tileRuns) {
+      this.#group.removeLayer(handle);
+      handle.remove();
+    }
+    this.#tileRuns = [];
   }
 
   /**
@@ -932,10 +986,10 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     await viewer.whenReady();
     // Layer may have disconnected while we awaited the initial load.
     if (!this.isConnected || this.viewer !== viewer) return;
-    if (this.#featureHandle === null) return;
+    if (this.#featureRuns.length === 0) return;
     const rules = this.featureStyleRules({ warn: true });
     const overrides = compilePaintOverrides(rules);
-    this.#featureHandle.setStyle(overrides);
+    for (const { handle } of this.#featureRuns) handle.setStyle(overrides);
   }
 
   /**
@@ -989,13 +1043,13 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   }
 
   /**
-   * Build the FeatureCollection from every direct-child
-   * `<map-feature>` and push it to the renderer. Lazy-creates the
-   * composite handle in `#featureHandle` on first upload and slots
-   * it into `#group` so opacity / rendered-state cascade from
-   * `<map-layer>`'s own attribute handlers reaches the feature
-   * stack via the group. Tears down the composite when the last
-   * feature is removed.
+   * Build a FeatureCollection for each run of adjacent direct-child
+   * `<map-feature>`s, and one for each checked `<map-extent>`'s
+   * `<map-link rel="features">` content, and push each to its own
+   * composite handle ({@link #featureRuns}), lazily created and slotted
+   * into `#group` so opacity / rendered-state cascade from
+   * `<map-layer>`'s own attribute handlers reaches it via the group.
+   * Tears down the composites that have nothing left to draw.
    *
    * `whenReady()` guards the initial upload against the "Style is not
    * done loading" MapLibre error: `<map-feature>`s attached during
@@ -1010,20 +1064,25 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // different viewer) while we were awaiting the initial style load.
     if (!this.isConnected || this.viewer !== viewer) return;
     const renderer = viewer.renderer;
-    const features: GeoJSON.Feature[] = [];
-    // Parallel array of focus-index items. One entry per
-    // `<map-feature>` (not per emitted GeoJSON feature) so arrow-key
-    // navigation lands on whole features, not on individual parts of
-    // a `Multi*` geometry. The featureId is the id assigned to the
-    // *first* GeoJSON feature the element emits — stable across
-    // rebuilds because we walk children in DOM order.
-    const focusItems: FeatureFocusItem[] = [];
+    // One per composite: its features, and a parallel array of
+    // focus-index items. One item per `<map-feature>` (not per emitted
+    // GeoJSON feature) so arrow-key navigation lands on whole features,
+    // not on individual parts of a `Multi*` geometry. The featureId is
+    // the id assigned to the *first* GeoJSON feature the element emits —
+    // stable across rebuilds because we walk children in DOM order.
+    type Run = {
+      anchor: Element;
+      features: GeoJSON.Feature[];
+      focusItems: FeatureFocusItem[];
+    };
+    const runs: Run[] = [];
     /**
      * Fold one `<map-feature>` into the accumulating arrays. Extracted
      * so the direct-children walk and the deeper walk into
      * `<map-link rel="features">` subtrees share the same shape.
      */
-    const consumeFeature = (child: MapFeature): void => {
+    const consumeFeature = (child: MapFeature, run: Run): void => {
+      const { features, focusItems } = run;
       const emitted = child.toGeoJsonFeatures();
       if (emitted.length === 0) return;
       const firstId = features.length;
@@ -1150,13 +1209,24 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // shadow root (remote MapML fragments) or that an author has
     // authored directly as `<map-link>` light-DOM children (inline
     // MapML fragments). Both paths route their `<map-feature>` set
-    // into this layer's aggregated GeoJSON source \u2014 features anywhere
-    // under one `<map-layer>` share a single MapLibre source, matching
-    // MapML.js's `MapFeatureLayer` model.
+    // into a composite of this layer's own, one per extent, drawn in
+    // the extent's place.
+    //
+    // Adjacent `<map-feature>`s share a composite, as they share a
+    // `MapFeatureLayer` in MapML.js; a `<map-tile>` or `<map-extent>`
+    // between them starts a new one.
+    let run: Run | null = null;
     for (const child of this.contentRoot.children) {
       if (child instanceof MapFeature) {
-        consumeFeature(child);
+        if (run === null) {
+          run = { anchor: child, features: [], focusItems: [] };
+          runs.push(run);
+        }
+        consumeFeature(child, run);
+      } else if (child.localName === 'map-tile') {
+        run = null;
       } else if (child instanceof MapExtent) {
+        run = null;
         // Skip features under an unchecked / disabled extent so the
         // aggregated source respects the extent-level visibility
         // toggle. `<map-link rel="features">` doesn't register a
@@ -1172,6 +1242,8 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
         // its sub-layers rather than tearing down the composite \u2014
         // matches the direct-under-layer `<map-feature>` model.
         if (!child.checked || child.disabled) continue;
+        const extentRun: Run = { anchor: child, features: [], focusItems: [] };
+        runs.push(extentRun);
         for (const grand of child.children) {
           if (grand instanceof MapLink && grand.rel === 'features') {
             // Author-set `<map-link rel="features" disabled>`: skip
@@ -1184,66 +1256,67 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
             if (grand.disabled) continue;
             const linkRoot: ParentNode = grand.shadowRoot ?? grand;
             for (const inner of linkRoot.children) {
-              if (inner instanceof MapFeature) consumeFeature(inner);
+              if (inner instanceof MapFeature) consumeFeature(inner, extentRun);
             }
           }
         }
       }
     }
     // Assign a stable, monotonically-increasing numeric `id` to every
-    // emitted feature. MapLibre preserves these on `queryRenderedFeatures`
-    // hits, and the popup pipeline uses `(hit.source, hit.id)` to
-    // locate the clicked feature inside the pop-up navigation list
-    // (see `#buildFeatureNavList` in the renderer).
-    features.forEach((f, i) => {
-      f.id = i;
-    });
-    if (features.length === 0) {
-      if (this.#featureHandle !== null) {
-        // Detach from the group first so we don't leak a dead handle
-        // reference; `handle.remove()` tears down the MapLibre
-        // sources / layers.
-        this.#group.removeLayer(this.#featureHandle);
-        this.#featureHandle.remove();
-        this.#featureHandle = null;
-        this.viewer?.notifyLayersChanged();
-      }
-      return;
+    // emitted feature, per composite. MapLibre preserves these on
+    // `queryRenderedFeatures` hits, and the popup pipeline uses
+    // `(hit.source, hit.id)` to locate the clicked feature inside the
+    // pop-up navigation list (see `#buildFeatureNavList` in the renderer).
+    const drawn = runs.filter((r) => r.features.length > 0);
+    for (const r of drawn) r.features.forEach((f, i) => (f.id = i));
+    // Keep a composite's handle while there is a run in its place, so a
+    // change of content re-uploads it instead of re-creating it.
+    const previous = this.#featureRuns;
+    const changed =
+      previous.length !== drawn.length ||
+      previous.some(({ anchor }, i) => anchor !== drawn[i]!.anchor);
+    for (const { handle } of previous.slice(drawn.length)) {
+      // Detach from the group first so we don't leak a dead handle
+      // reference; `handle.remove()` tears down the MapLibre
+      // sources / layers.
+      this.#group.removeLayer(handle);
+      handle.remove();
     }
-    if (this.#featureHandle === null) {
-      // First non-empty rebuild: lazy-create the composite handle
-      // via the renderer factory and slot it into our group. The
-      // group's `#pushEffectiveToChild` then applies the layer's
-      // current effective opacity + rendered-state to it.
-      const id = `map-features-${++nextFeatureLayerId}`;
-      this.#featureHandle = renderer.createFeatureCollectionLayer({
-        id,
+    let created = false;
+    this.#featureRuns = drawn.map(({ anchor }, i) => {
+      const kept = previous[i];
+      if (kept) return { anchor, handle: kept.handle };
+      // A new composite: create its handle via the renderer factory and
+      // slot it into our group. The group's `#pushEffectiveToChild`
+      // then applies the layer's current effective opacity +
+      // rendered-state to it.
+      created = true;
+      const handle = renderer.createFeatureCollectionLayer({
+        id: `map-features-${++nextFeatureLayerId}`,
         data: { type: 'FeatureCollection', features: [] },
         visible: this.checked
       });
-      this.#group.addLayer(this.#featureHandle);
-      // Freshly-registered composite: notify the layer control so an
-      // otherwise-empty layer flips to "has content".
-      this.viewer?.notifyLayersChanged();
-      // First feature ever on this layer: any `<map-style>` block
-      // that registered before a feature landed now has a source id
-      // to target. Schedule a paint-only rebuild so the initial
-      // upload lands with the author's styles applied on the same
-      // frame — otherwise the map would flash the default `#3388ff`
-      // before the follow-up microtask painted over it.
-      if (this.#styles.size > 0) this.notifyStylesChanged();
-    }
-    const layerId = this.#featureHandle.id;
-    for (const item of focusItems) item.sourceId = layerId;
-    const collection: GeoJSON.FeatureCollection = {
-      type: 'FeatureCollection',
-      features
-    };
-    this.#featureHandle.setData(collection);
-    // Publish focus proxies for the keyboard-index pipeline. Empty
-    // when the layer is currently unchecked (`visible: false`); the
-    // proxies come back on toggle-on via a follow-up rebuild.
-    this.#featureHandle.setFocusItems(this.checked ? focusItems : []);
+      this.#group.addLayer(handle);
+      return { anchor, handle };
+    });
+    // New, gone or regrouped composites: restack in DOM order, and let
+    // the layer control know an otherwise-empty layer has content.
+    if (changed) this.viewer?.notifyLayersChanged();
+    // `<map-style>` blocks that registered before these composites
+    // existed now have a source to target. Schedule a paint-only
+    // rebuild so the upload lands with the author's styles applied on
+    // the same frame — otherwise the map would flash the default
+    // `#3388ff` before the follow-up microtask painted over it.
+    if (created && this.#styles.size > 0) this.notifyStylesChanged();
+    drawn.forEach(({ features, focusItems }, i) => {
+      const { handle } = this.#featureRuns[i]!;
+      for (const item of focusItems) item.sourceId = handle.id;
+      handle.setData({ type: 'FeatureCollection', features });
+      // Publish focus proxies for the keyboard-index pipeline. Empty
+      // when the layer is currently unchecked (`visible: false`); the
+      // proxies come back on toggle-on via a follow-up rebuild.
+      handle.setFocusItems(this.checked ? focusItems : []);
+    });
     // Opacity is already applied by the group's cascade on addLayer;
     // no explicit setOpacity call needed here.
   }
@@ -1266,22 +1339,28 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
 
   /**
    * Re-sort this layer's group children to match current DOM order —
-   * the guard that keeps `<map-extent>` z-order authoritative when the
-   * DOM is mutated at runtime (script, paste, drag-drop) after the
-   * initial parse. `<map-extent>.connectedCallback` attaches its group
-   * in connection order, which diverges from DOM order for an extent
-   * inserted mid-list. The aggregated feature composite and any legacy
-   * direct-child handles keep their relative order after the extents.
+   * the guard that keeps the layer's content drawn in DOM order, as
+   * MapML.js draws it, when the DOM is mutated at runtime (script,
+   * paste, drag-drop) after the initial parse. `<map-extent>`'s group,
+   * then the composite of its templated features, and each run of
+   * `<map-feature>`s or `<map-tile>`s at its first element; `#group`
+   * otherwise holds them in connection order. Any legacy direct-child
+   * handles keep their relative order after them.
    *
    * Called from {@link MapmlViewer.notifyLayersChanged}'s coalesced
    * restack; the viewer runs the global leaf cascade afterwards.
    */
   reassertExtentOrder(): void {
+    const anchored = new Map<Element, GroupChild[]>();
+    for (const { anchor, handle } of [...this.#featureRuns, ...this.#tileRuns]) {
+      anchored.set(anchor, [...(anchored.get(anchor) ?? []), handle]);
+    }
     const desired: GroupChild[] = [];
     for (const el of this.contentRoot.children) {
       if (el instanceof MapExtent && this.#group.hasLayer(el.group)) {
         desired.push(el.group);
       }
+      desired.push(...(anchored.get(el) ?? []));
     }
     for (const child of this.#group.children()) {
       if (!desired.includes(child)) desired.push(child);
@@ -1456,15 +1535,11 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // this layer); the microtask, however, aborts on `!isConnected`.
     // Handle the cleanup here so the composite doesn't leak in the
     // renderer.
-    if (this.#featureHandle !== null) {
-      this.#group.removeLayer(this.#featureHandle);
-      this.#featureHandle.remove();
-      this.#featureHandle = null;
-    }
+    this.#removeFeatureRuns();
     this.#features.clear();
     // Likewise the `<map-tile>` raster source: the tiles' unregister
     // rebuild aborts on `!isConnected`.
-    this.#removeTileRun();
+    this.#removeTileRuns();
     this.#mapTiles.clear();
     // Detach this layer's group from `renderer.root` before we lose
     // the viewer reference. Any remaining handles in the group are
@@ -1998,11 +2073,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // shadow content that included `<map-feature>` won't clean up
     // via its own `disconnectedCallback` because we've already
     // replaced the shadow children (mutation observer batches this).
-    if (this.#featureHandle !== null) {
-      this.#group.removeLayer(this.#featureHandle);
-      this.#featureHandle.remove();
-      this.#featureHandle = null;
-    }
+    this.#removeFeatureRuns();
     this.#features.clear();
     // Rebuild the layer control (the fieldset now shows no extents).
     this.viewer?.notifyLayersChanged();
@@ -2100,11 +2171,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // Bump the token so any in-flight fetch bails out on resolve.
     this.#remoteLoadToken++;
     if (this.shadowRoot) this.shadowRoot.replaceChildren();
-    if (this.#featureHandle !== null) {
-      this.#group.removeLayer(this.#featureHandle);
-      this.#featureHandle.remove();
-      this.#featureHandle = null;
-    }
+    this.#removeFeatureRuns();
     this.#features.clear();
     this.#fetchError = false;
     this.viewer?.notifyLayersChanged();
@@ -2242,11 +2309,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // Tear down the aggregated feature composite; inline features
     // still exist in the DOM but their handle is gone. On re-enable
     // we rebuild via `notifyFeaturesChanged`.
-    if (this.#featureHandle !== null) {
-      this.#group.removeLayer(this.#featureHandle);
-      this.#featureHandle.remove();
-      this.#featureHandle = null;
-    }
+    this.#removeFeatureRuns();
 
     // Stop the layer painting: the group's own `rendered` axis
     // cascades `setVisible(false)` to every leaf below it, inline
