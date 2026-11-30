@@ -93,6 +93,12 @@ export class MapExtent extends HTMLElement {
    * carrying the state is the source of truth.
    */
   #settingsExpanded = false;
+  /**
+   * The layer-control opacity slider from the latest rebuild, so an
+   * opacity change can update it in place (MapML.js MapExtentLayer.js
+   * `changeOpacity` sets `_opacitySlider.value`).
+   */
+  #opacitySlider: HTMLInputElement | null = null;
   /** Cached at connect-time; see the equivalent field on `MapLayer`. */
   #owningViewer: MapmlViewer | null = null;
   #owningLayer: MapLayer | null = null;
@@ -209,6 +215,7 @@ export class MapExtent extends HTMLElement {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
     // Fan-out to renderer handles is handled by the group's cascade.
     this.#group.setOpacity(clamped);
+    if (this.#opacitySlider) this.#opacitySlider.value = String(clamped);
   }
 
   /**
@@ -715,10 +722,6 @@ export class MapExtent extends HTMLElement {
       // Parse the attribute; missing/blank/non-numeric falls back to 1.
       const parsed = newValue === null ? 1 : Number(newValue);
       this.setOpacity(Number.isFinite(parsed) ? parsed : 1);
-      // Rebuild the layer control so the slider's `value` reflects the
-      // new opacity (the slider is initialised from `#group.getOpacity()`
-      // when the fieldset is built).
-      this.viewer?.notifyLayersChanged();
     }
   }
 
@@ -928,6 +931,7 @@ export class MapExtent extends HTMLElement {
       this.setOpacity(Number(opacitySlider.value));
     });
     opacityDetails.appendChild(opacitySlider);
+    this.#opacitySlider = opacitySlider;
 
     // `<map-select>` children: each one contributes a
     // `<details><summary><label>name</label></summary><select>\u2026</select></details>`
