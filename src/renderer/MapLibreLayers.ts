@@ -1160,6 +1160,8 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
   #env: FeatureHandleEnvironment;
   #sub: { fill: string; line: string; circle: string };
   #cachedStyle: PaintOverrides = EMPTY_OVERRIDES;
+  /** The opacity the group cascade last set; see {@link setOpacity}. */
+  #opacity = 1;
   /** Track binding tuples so `off()` can pass the exact-same handler reference. */
   #bindings: Array<{
     type: string;
@@ -1279,22 +1281,12 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
         'fill-color',
         overrides.fill['fill-color'] ?? DEFAULT_FEATURE_PAINT['fill-color']
       );
-      map.setPaintProperty(
-        fill,
-        'fill-opacity',
-        overrides.fill['fill-opacity'] ?? DEFAULT_FEATURE_PAINT['fill-opacity']
-      );
     }
     if (map.getLayer(line)) {
       map.setPaintProperty(
         line,
         'line-color',
         overrides.line['line-color'] ?? DEFAULT_FEATURE_PAINT['line-color']
-      );
-      map.setPaintProperty(
-        line,
-        'line-opacity',
-        overrides.line['line-opacity'] ?? DEFAULT_FEATURE_PAINT['line-opacity']
       );
       map.setPaintProperty(
         line,
@@ -1335,13 +1327,8 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
         overrides.circle['circle-stroke-width'] ??
           DEFAULT_FEATURE_PAINT['circle-stroke-width']
       );
-      map.setPaintProperty(
-        circle,
-        'circle-stroke-opacity',
-        overrides.circle['circle-stroke-opacity'] ??
-          DEFAULT_FEATURE_PAINT['circle-stroke-opacity']
-      );
     }
+    this.#applyOpacity();
   }
 
   setFocusItems(items: readonly FocusItemDraft[]): void {
@@ -1370,22 +1357,54 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
   }
 
   setOpacity(opacity: number): void {
-    const clamped = clampOpacity(opacity);
+    this.#opacity = clampOpacity(opacity);
+    this.#applyOpacity();
+  }
+
+  /**
+   * Push the `*-opacity` paint: the style's (or the default) scaled by
+   * the opacity the group cascade set, so a later `setStyle` (on every
+   * `setData` too) keeps the layer's and extent's opacity, and the
+   * author's `fill-opacity` etc. compose with it as CSS opacity does.
+   * Polygon fills thus keep their baseline 20% translucency: at
+   * `opacity="0.5"` they draw at 10% (MapML.js's default FeatureLayer
+   * style).
+   */
+  #applyOpacity(): void {
     const { fill, line, circle } = this.#sub;
     const map = this.#map;
-    // Polygon fills keep their baseline 20% translucency and scale
-    // down with the requested opacity, so authors setting
-    // `opacity="0.5"` on a `<map-layer>` end up with 10% polygon
-    // fill (matches MapML.js's default FeatureLayer style).
+    const style = this.#cachedStyle;
+    const opacity = this.#opacity;
+    const scaled = (value: unknown): unknown =>
+      opacity === 1
+        ? value
+        : typeof value === 'number'
+          ? value * opacity
+          : ['*', opacity, value];
     if (map.getLayer(fill)) {
-      map.setPaintProperty(fill, 'fill-opacity', clamped * 0.2);
+      map.setPaintProperty(
+        fill,
+        'fill-opacity',
+        scaled(style.fill['fill-opacity'] ?? DEFAULT_FEATURE_PAINT['fill-opacity'])
+      );
     }
     if (map.getLayer(line)) {
-      map.setPaintProperty(line, 'line-opacity', clamped);
+      map.setPaintProperty(
+        line,
+        'line-opacity',
+        scaled(style.line['line-opacity'] ?? DEFAULT_FEATURE_PAINT['line-opacity'])
+      );
     }
     if (map.getLayer(circle)) {
-      map.setPaintProperty(circle, 'circle-opacity', clamped);
-      map.setPaintProperty(circle, 'circle-stroke-opacity', clamped);
+      map.setPaintProperty(circle, 'circle-opacity', opacity);
+      map.setPaintProperty(
+        circle,
+        'circle-stroke-opacity',
+        scaled(
+          style.circle['circle-stroke-opacity'] ??
+            DEFAULT_FEATURE_PAINT['circle-stroke-opacity']
+        )
+      );
     }
   }
 

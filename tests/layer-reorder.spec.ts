@@ -9,9 +9,10 @@ import { expect, test, type Page } from './hermetic-test';
  * handler in `createLayerControlForLayer.js` and
  * `createLayerControlForExtent.js`. Instead of driving pointer events
  * (which are timing-sensitive and shadow-DOM-hostile) we exercise the
- * viewer API entry points (`applyLayerReorder`,
- * `applyExtentReorder`) that the drag helper invokes on drop — the
- * pointer plumbing is covered separately below.
+ * viewer API entry point (`applyLayerReorder`) that the drag helper
+ * invokes on drop — the pointer plumbing is covered separately below.
+ * Dragging `<map-extent>`s is covered by mapml-test's
+ * layers/multipleExtents.test.js.
  */
 
 async function waitForViewer(page: Page): Promise<void> {
@@ -100,40 +101,6 @@ test.describe('layer drag-to-reorder', () => {
       ...renderIdsByLayerBefore['layer-one']!
     ];
     expect(mapLibreOrder).toEqual(expected);
-  });
-
-  test('applyExtentReorder swaps sibling <map-extent> DOM order within their parent <map-layer>', async ({ page }) => {
-    await page.goto('/demo/layer-reorder.html', { waitUntil: 'networkidle' });
-    await waitForViewer(page);
-
-    const initialExtentOrder = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('#layer-three > map-extent'))
-        .map((el) => el.id)
-    );
-    expect(initialExtentOrder).toEqual(['extent-a', 'extent-b']);
-
-    await page.evaluate(() => {
-      const viewer = document.querySelector('mapml-viewer') as HTMLElement & {
-        applyExtentReorder(layer: Element, order: Element[]): void;
-      };
-      const parent = viewer.querySelector('#layer-three')!;
-      const a = viewer.querySelector('#extent-a')!;
-      const b = viewer.querySelector('#extent-b')!;
-      viewer.applyExtentReorder(parent, [b, a]);
-    });
-
-    const newExtentOrder = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('#layer-three > map-extent'))
-        .map((el) => el.id)
-    );
-    expect(newExtentOrder).toEqual(['extent-b', 'extent-a']);
-
-    // Sibling layers were not disturbed.
-    const layerOrder = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('mapml-viewer > map-layer'))
-        .map((el) => el.id)
-    );
-    expect(layerOrder).toEqual(['layer-one', 'layer-two', 'layer-three']);
   });
 
   test('dragging a fieldset by its toggle label re-orders the layers', async ({ page }) => {

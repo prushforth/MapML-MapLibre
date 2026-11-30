@@ -101,8 +101,10 @@ export class LayerControl implements IControl {
       // move focus to the first layer\u2019s checkbox so the user can
       // immediately navigate the list. Mouse-triggered clicks have
       // `detail > 0`; keyboard-triggered "clicks" have `detail === 0`.
-      // Matches MapML.js's `_focusFirstLayer` behaviour on the toggle.
-      if (event instanceof MouseEvent && event.detail === 0) {
+      // Matches MapML.js's `_focusFirstLayer` behaviour on the toggle. A
+      // mouseenter has `detail === 0` too, but hovering leaves focus where
+      // it is (on the map, whose arrow keys keep panning).
+      if (event?.type === 'click' && (event as MouseEvent).detail === 0) {
         // Defer so the freshly-shown fieldsets are laid out first.
         setTimeout(() => this.#focusFirstFieldsetCheckbox(), 0);
       }

@@ -58,7 +58,7 @@ import {
 import { compilePaintOverrides } from '../core/paintExpressions';
 import type { PaintOverrides } from '../core/paintExpressions';
 import { MapmlLayerGroup } from '../core/mapml/MapmlLayerGroup';
-import type { GroupChild } from '../core/LayerGroup';
+import type { GroupChild, LayerGroup } from '../core/LayerGroup';
 import type {
   FeatureRendererLayer,
   MapTileRunRendererLayer
@@ -120,7 +120,9 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
    *     `MapExtent.connectedCallback`), so opacity + rendered-state
    *     compose multiplicatively through the tree;
    *   - the feature-collection composite handles ({@link #featureRuns})
-   *     and the `<map-tile>` run handles ({@link #tileRuns}),
+   *     of its own `<map-feature>`s (an extent's templated features'
+   *     are in the extent's group) and the `<map-tile>` run handles
+   *     ({@link #tileRuns}),
    *     kept among the extents' groups in DOM order by
    *     {@link reassertExtentOrder}.
    *
@@ -916,11 +918,21 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   }
 
   #removeFeatureRuns(): void {
-    for (const { handle } of this.#featureRuns) {
-      this.#group.removeLayer(handle);
+    for (const { anchor, handle } of this.#featureRuns) {
+      this.#featureRunGroup(anchor).removeLayer(handle);
       handle.remove();
     }
     this.#featureRuns = [];
+  }
+
+  /**
+   * The group a feature composite belongs in: a `<map-extent>`'s
+   * templated features are drawn by the extent, so they take its
+   * opacity and place (MapML.js adds them to the extent's container);
+   * a run of this layer's own `<map-feature>`s belongs to `#group`.
+   */
+  #featureRunGroup(anchor: Element): LayerGroup {
+    return anchor instanceof MapExtent ? anchor.group : this.#group;
   }
 
   #removeTileRuns(): void {
@@ -1209,8 +1221,8 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // shadow root (remote MapML fragments) or that an author has
     // authored directly as `<map-link>` light-DOM children (inline
     // MapML fragments). Both paths route their `<map-feature>` set
-    // into a composite of this layer's own, one per extent, drawn in
-    // the extent's place.
+    // into a composite of this layer's own, one per extent, drawn by
+    // the extent (in its group, see `#featureRunGroup`).
     //
     // Adjacent `<map-feature>`s share a composite, as they share a
     // `MapFeatureLayer` in MapML.js; a `<map-tile>` or `<map-extent>`
@@ -1275,28 +1287,32 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     const changed =
       previous.length !== drawn.length ||
       previous.some(({ anchor }, i) => anchor !== drawn[i]!.anchor);
-    for (const { handle } of previous.slice(drawn.length)) {
+    for (const { anchor, handle } of previous.slice(drawn.length)) {
       // Detach from the group first so we don't leak a dead handle
       // reference; `handle.remove()` tears down the MapLibre
       // sources / layers.
-      this.#group.removeLayer(handle);
+      this.#featureRunGroup(anchor).removeLayer(handle);
       handle.remove();
     }
     let created = false;
     this.#featureRuns = drawn.map(({ anchor }, i) => {
+      const group = this.#featureRunGroup(anchor);
       const kept = previous[i];
-      if (kept) return { anchor, handle: kept.handle };
+      if (kept) {
+        // A kept composite now in another's place moves to its group.
+        if (!group.hasLayer(kept.handle)) group.addLayer(kept.handle);
+        return { anchor, handle: kept.handle };
+      }
       // A new composite: create its handle via the renderer factory and
-      // slot it into our group. The group's `#pushEffectiveToChild`
-      // then applies the layer's current effective opacity +
-      // rendered-state to it.
+      // slot it into its group. The group's `#pushEffectiveToChild`
+      // then applies the effective opacity + rendered-state to it.
       created = true;
       const handle = renderer.createFeatureCollectionLayer({
         id: `map-features-${++nextFeatureLayerId}`,
         data: { type: 'FeatureCollection', features: [] },
         visible: this.checked
       });
-      this.#group.addLayer(handle);
+      group.addLayer(handle);
       return { anchor, handle };
     });
     // New, gone or regrouped composites: restack in DOM order, and let
@@ -1341,8 +1357,8 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
    * Re-sort this layer's group children to match current DOM order —
    * the guard that keeps the layer's content drawn in DOM order, as
    * MapML.js draws it, when the DOM is mutated at runtime (script,
-   * paste, drag-drop) after the initial parse. `<map-extent>`'s group,
-   * then the composite of its templated features, and each run of
+   * paste, drag-drop) after the initial parse. `<map-extent>`'s group
+   * (the composite of its templated features last in it), and each run of
    * `<map-feature>`s or `<map-tile>`s at its first element; `#group`
    * otherwise holds them in connection order. Any legacy direct-child
    * handles keep their relative order after them.
@@ -1353,6 +1369,15 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   reassertExtentOrder(): void {
     const anchored = new Map<Element, GroupChild[]>();
     for (const { anchor, handle } of [...this.#featureRuns, ...this.#tileRuns]) {
+      if (anchor instanceof MapExtent) {
+        // An extent's templated features, in the extent's group, draw
+        // on top of the rest of what it draws.
+        const group = anchor.group;
+        if (group.hasLayer(handle) && [...group.children()].at(-1) !== handle) {
+          group.moveChild(handle, group.size - 1);
+        }
+        continue;
+      }
       anchored.set(anchor, [...(anchored.get(anchor) ?? []), handle]);
     }
     const desired: GroupChild[] = [];
@@ -1716,17 +1741,58 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     const viewer = this.viewer;
     const view = viewer?.viewPcrsBounds() ?? null;
     if (!viewer || view === null) return;
-    const projection = viewer.projection;
     const zoom = wholeMapmlZoom(viewer.renderer.getZoom());
+    for (const r of this.#inlineRuns(viewer.projection)) {
+      yield r.pcrs !== null &&
+        zoom >= r.minZoom &&
+        zoom <= r.maxZoom &&
+        pcrsBoundsOverlap(r.pcrs, view);
+    }
+  }
+
+  /**
+   * The PCRS bounds of what this layer draws, for debug mode, as MapML.js
+   * draws a rectangle for each map layer with `layerBounds` or
+   * `extentBounds`: each run of its own `<map-feature>`s or `<map-tile>`s,
+   * and each `tile`, `image` or `features` link that isn't disabled in each
+   * of its `<map-extent>`s that is checked and not disabled (MapML.js only
+   * puts those extents on the map, `map-extent._handleChange`).
+   */
+  drawnPcrsBounds(): PcrsBounds[] {
+    const projection = this.viewer?.projection;
+    if (projection === undefined) return [];
+    const out: PcrsBounds[] = [];
+    for (const run of this.#inlineRuns(projection)) {
+      if (run.pcrs !== null) out.push(run.pcrs);
+    }
+    for (const ext of this.#extents()) {
+      if (!ext.checked || ext.disabled) continue;
+      for (const link of ext.children) {
+        if (!(link instanceof MapLink) || link.disabled) continue;
+        if (!['tile', 'image', 'features'].includes(link.rel)) continue;
+        const extent = link.extent;
+        if (extent !== null) out.push(extentPcrsBounds(extent));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Each run of adjacent `<map-feature>`s or `<map-tile>`s among this
+   * layer's content (as MapML.js's `calculatePosition` groups them into
+   * one `MapFeatureLayer` or `MapTileLayer`), with its bounds and zoom
+   * range.
+   */
+  *#inlineRuns(
+    projection: string
+  ): IterableIterator<{ tag: string; pcrs: PcrsBounds | null; minZoom: number; maxZoom: number }> {
     let run: { tag: string; pcrs: PcrsBounds | null; minZoom: number; maxZoom: number } | null =
       null;
-    const inView = (r: NonNullable<typeof run>): boolean =>
-      r.pcrs !== null && zoom >= r.minZoom && zoom <= r.maxZoom && pcrsBoundsOverlap(r.pcrs, view);
     for (const child of this.contentRoot.children) {
       const tag = child.localName;
       if (tag !== 'map-feature' && tag !== 'map-tile' && tag !== 'map-extent') continue;
       if (run !== null && run.tag !== tag) {
-        yield inView(run);
+        yield run;
         run = null;
       }
       let pcrs: PcrsBounds | null = null;
@@ -1757,7 +1823,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
         run.maxZoom = Math.max(run.maxZoom, maxZoom);
       }
     }
-    if (run !== null) yield inView(run);
+    if (run !== null) yield run;
   }
 
   *#extents(): IterableIterator<MapExtent> {

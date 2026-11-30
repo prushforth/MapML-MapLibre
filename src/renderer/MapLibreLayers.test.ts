@@ -683,6 +683,20 @@ describe('MapLibreFeatureHandle — setOpacity', () => {
     h.setOpacity(2);
     expect(map.getPaintProperty(line, 'line-opacity')).toBe(1);
   });
+
+  it('survives setData and setStyle, composing with styled opacities', () => {
+    const map = new FakeMapLibreMap();
+    const h = new MapLibreFeatureHandle(map, makeEnv(), featureOptions());
+    const { fill, line } = featureSubLayerIds('f1');
+    h.setOpacity(0.5);
+    h.setData({ type: 'FeatureCollection', features: [] });
+    expect(map.getPaintProperty(fill, 'fill-opacity')).toBeCloseTo(0.1);
+    expect(map.getPaintProperty(line, 'line-opacity')).toBe(0.5);
+    const styled = ['case', ['==', ['get', 'className'], 'a'], 0.4, 1];
+    h.setStyle({ fill: { 'fill-opacity': 0.6 }, line: { 'line-opacity': styled }, circle: {} });
+    expect(map.getPaintProperty(fill, 'fill-opacity')).toBeCloseTo(0.3);
+    expect(map.getPaintProperty(line, 'line-opacity')).toEqual(['*', 0.5, styled]);
+  });
 });
 
 describe('MapLibreFeatureHandle — setStyle', () => {

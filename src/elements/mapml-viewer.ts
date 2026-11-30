@@ -2253,10 +2253,11 @@ ${debugOverlayCss}`;
       root.appendChild(extent);
       extent.removeAttribute('data-moving');
     }
-    // Reorder the extent groups within their owning layer's group.
-    // The layer group's own reorder cascade restacks each extent's
-    // leaves in the new DOM order.
-    owningLayer.group.reorder(newOrder.map((e) => e.group));
+    // Redraw the layer's content in its new DOM order (MapML.js
+    // `repositionContent`): `notifyLayersChanged` re-sorts each layer's
+    // group from the DOM, which also holds the composites of its own
+    // `<map-feature>`s and `<map-tile>`s, not just the extents' groups,
+    // and restacks every leaf.
     this.notifyLayersChanged();
   }
 

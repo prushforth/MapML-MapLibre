@@ -2,7 +2,6 @@ import type * as maplibregl from 'maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { MapmlViewer } from '../elements/mapml-viewer';
 import {
-  extentPcrsBounds,
   gcrsToPcrs,
   OSMTILE_TILE_SIZE,
   osmtileGcrsToPcrs,
@@ -25,9 +24,9 @@ const LINE_LAYER = 'mapml-debug-vectors-line';
 const CENTER_LAYER = 'mapml-debug-vectors-center';
 
 /**
- * Per-layer box colours, cycled in registration order. Matches the
- * palette MapML.js's `DebugVectors._addBounds` uses so screenshots
- * line up across implementations.
+ * Box colours, cycled in order. Matches the palette MapML.js's
+ * `DebugVectors._addBounds` uses so screenshots line up across
+ * implementations.
  */
 const BOX_COLORS = ['#FF5733', '#8DFF33', '#3397FF', '#E433FF', '#F3FF33'];
 
@@ -37,11 +36,12 @@ const BOX_COLORS = ['#FF5733', '#8DFF33', '#3397FF', '#E433FF', '#F3FF33'];
  *
  * Three surfaces, toggled together:
  *
- *   1. **Bounding boxes** (the point of the overlay): one GeoJSON
- *      rectangle per on-screen (checked, non-disabled) `<map-layer>`,
- *      drawn from that layer's `extent.topLeft.gcrs` /
- *      `bottomRight.gcrs` corners, plus a grey union-of-all-layers
- *      "total bounds" box and a projection-centre marker at `0,0`.
+ *   1. **Bounding boxes** (the point of the overlay): for each on-screen
+ *      (checked, non-disabled) `<map-layer>`, one GeoJSON rectangle per
+ *      thing it draws ({@link MapLayer.drawnPcrsBounds}: each run of its
+ *      own features or tiles, each templated link of its enabled
+ *      extents), plus a grey union-of-all-of-them "total bounds" box and
+ *      a projection-centre marker at `0,0`.
  *      Rebuilt on `mapml:layerschanged` and whenever a layer's
  *      `checked` / `disabled` flips; the boxes are static in
  *      geographic space so MapLibre reprojects them on pan/zoom for
@@ -154,7 +154,7 @@ export class DebugOverlay {
 
   /**
    * (Re)build the GeoJSON source + fill / line / circle layers that
-   * draw the per-layer boxes, the total-bounds box, and the
+   * draw the layers' boxes, the total-bounds box, and the
    * projection-centre marker.
    */
   #refreshBounds(): void {
@@ -243,19 +243,17 @@ export class DebugOverlay {
 
     for (const layer of this.#viewer.layers) {
       if (!layer.checked || layer.disabled) continue;
-      const extent = layer.extent;
-      if (!extent) continue;
-      const bounds = extentPcrsBounds(extent);
-
-      features.push(
-        this.#rectangle(projection, bounds, {
-          kind: 'layer',
-          color: BOX_COLORS[colorIndex % BOX_COLORS.length]!,
-          label: layer.label
-        })
-      );
-      colorIndex += 1;
-      total = total === null ? bounds : unionPcrsBounds(total, bounds);
+      for (const bounds of layer.drawnPcrsBounds()) {
+        features.push(
+          this.#rectangle(projection, bounds, {
+            kind: 'layer',
+            color: BOX_COLORS[colorIndex % BOX_COLORS.length]!,
+            label: layer.label
+          })
+        );
+        colorIndex += 1;
+        total = total === null ? bounds : unionPcrsBounds(total, bounds);
+      }
     }
 
     // Grey union-of-all-checked-layers box, matching MapML.js's
