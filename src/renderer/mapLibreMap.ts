@@ -43,12 +43,11 @@ export interface MapLibreMapLike {
   /** MapLibre's zoom; re-gridded tile sources read the MapML level from it. */
   getZoom(): number;
   /**
-   * Used by `MapLibreFeatureHandle.remove()`'s cleanup-if-empty
-   * heuristic (retract the shared hover / content popups when the
-   * last composite sub-layer goes away). The real Map returns a full
-   * `StyleSpecification`; only `.layers[].id` is inspected.
+   * Layer ids bottom → top: the stacking walk (`beforeIdForMoveAbove`)
+   * and `MapLibreFeatureHandle.remove()`'s cleanup-if-empty heuristic.
+   * Use it rather than `getStyle()`, which serializes every layer.
    */
-  getStyle(): { layers: Array<{ id: string; [k: string]: unknown }> };
+  getLayersOrder(): string[];
   /**
    * Point the map's glyphs URL at a font server (typically the
    * demotiles endpoint, or a self-hosted mirror). Needed for

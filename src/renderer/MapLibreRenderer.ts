@@ -2079,10 +2079,12 @@ export class MapLibreRenderer implements MapRenderer {
       line: [],
       fill: []
     };
-    for (const l of map.getStyle().layers) {
-      const m = /:(fill|line|circle)$/.exec(l.id);
+    // `getLayersOrder()`, not `getStyle()`: this runs on every pointer
+    // move over a feature, and `getStyle()` serializes the whole style.
+    for (const id of map.getLayersOrder()) {
+      const m = /:(fill|line|circle)$/.exec(id);
       if (!m) continue;
-      roles[m[1] as 'fill' | 'line' | 'circle'].push(l.id);
+      roles[m[1] as 'fill' | 'line' | 'circle'].push(id);
     }
     for (const bucket of [roles.circle, roles.line, roles.fill]) {
       if (bucket.length === 0) continue;

@@ -201,18 +201,17 @@ export class MapmlAttributionControl extends maplibregl.AttributionControl {
     //    `<map-link rel="image">` stashes its attribution on the
     //    layer's `metadata['mapml:attribution']` instead. Iteration
     //    order matches `<map-layer>` DOM order because layers are
-    //    added in that order and `map.getStyle().layers` preserves
-    //    that ordering. We call `getStyle()` (which serializes the
-    //    live layer set) rather than reaching into `style.stylesheet`,
-    //    because `stylesheet.layers` is only populated when the map
-    //    was initialised from a URL / JSON string \u2014 our viewer
-    //    boots from an empty inline style spec, so that path stays
-    //    empty regardless of `addLayer` calls.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const publicStyle = (this._map as any)?.getStyle?.();
-    const publicLayers: Array<{ metadata?: unknown }> = publicStyle?.layers ?? [];
-    for (const layer of publicLayers) {
-      const meta = layer.metadata;
+    //    added in that order and `map.getLayersOrder()` preserves
+    //    that ordering. We read the live layers rather than
+    //    `style.stylesheet`, because `stylesheet.layers` is only
+    //    populated when the map was initialised from a URL / JSON
+    //    string \u2014 our viewer boots from an empty inline style spec,
+    //    so that path stays empty regardless of `addLayer` calls. Not
+    //    `getStyle()`: it serializes every layer, and this runs on every
+    //    style change, which is costly under a large basemap style.
+    const map = this._map as maplibregl.Map | undefined;
+    for (const id of map?.getLayersOrder?.() ?? []) {
+      const meta = map!.getLayer(id)?.metadata;
       if (meta === null || typeof meta !== 'object') continue;
       const attr = (meta as Record<string, unknown>)['mapml:attribution'];
       if (typeof attr !== 'string') continue;

@@ -7,7 +7,7 @@ import type { MapLibreMapLike } from '../mapLibreMap';
  * exact sequence, and maintains just enough internal state
  * (`sources`, `layers`, `#layerOrder`) to satisfy the handles'
  * follow-up reads (`getLayer`, `getSource`, `getPaintProperty`,
- * `getLayoutProperty`, `getStyle().layers[]`).
+ * `getLayoutProperty`, `getLayersOrder()`).
  *
  * Not a full MapLibre emulation — it deliberately omits WebGL,
  * projection, events beyond the ones handles bind, and any tile
@@ -267,10 +267,8 @@ export class FakeMapLibreMap implements MapLibreMapLike {
     return this.zoom;
   }
 
-  getStyle(): { layers: Array<{ id: string }> } {
-    return {
-      layers: this.#layerOrder.map((id) => ({ id }))
-    };
+  getLayersOrder(): string[] {
+    return [...this.#layerOrder];
   }
 
   setGlyphs(glyphsUrl: string | null | undefined): void {

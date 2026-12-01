@@ -68,17 +68,22 @@ export { mapmlWmsTileRegistry } from './mapLibreWmsProtocol';
  * Skips over `movingId` itself when walking the stack — the caller
  * may already be positioned above `belowId`, in which case the next
  * layer above `belowId` is the one currently above the caller.
+ *
+ * Reads `getLayersOrder()`, never `getStyle()`: `getStyle()` serializes
+ * every layer of the style, and a restack calls this once per native
+ * layer, so with a large basemap style (hundreds of layers) checking a
+ * layer took seconds.
  */
 function beforeIdForMoveAbove(
   map: MapLibreMapLike,
   movingId: string,
   belowStackingId: string
 ): string | undefined {
-  const layers = map.getStyle().layers;
-  const belowIdx = layers.findIndex((l) => l.id === belowStackingId);
+  const layers = map.getLayersOrder();
+  const belowIdx = layers.indexOf(belowStackingId);
   if (belowIdx < 0) return undefined;
   for (let i = belowIdx + 1; i < layers.length; i++) {
-    const candidate = layers[i]!.id;
+    const candidate = layers[i]!;
     if (candidate !== movingId) return candidate;
   }
   return undefined;
@@ -1452,7 +1457,7 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
     // If the map now carries no composite sub-layers at all, let the
     // renderer retract shared popups / etc.
     if (
-      !this.#map.getStyle().layers.some((l) => /:(fill|line|circle)$/.test(l.id))
+      !this.#map.getLayersOrder().some((id) => /:(fill|line|circle)$/.test(id))
     ) {
       this.#env.onLastCompositeRemoved?.();
     }
