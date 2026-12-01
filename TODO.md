@@ -180,10 +180,13 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
     over a `zoomTo` made after `whenLayersReady()`.
   Differences kept: the scale bar is measured across the map's centre
   (MapLibre's `ScaleControl`), MapML.js's from its left edge — equal in
-  OSMTILE, different at CBMTILE zoom 0 (3000 vs 2000 km); `<map-tile
-  src>` in a fetched document resolves against the document, MapML.js's
-  against the page (`templatedFeaturesOrTiles` 404s here); MapML.js
-  substitutes PCRS numbers for `units="gcrs"` `rel=features` inputs.
+  OSMTILE, different at CBMTILE zoom 0 (3000 vs 2000 km); MapML.js
+  substitutes PCRS numbers for `units="gcrs"` `rel=features` inputs. (A
+  third, `<map-tile src>` in a fetched document resolving against the
+  document where MapML.js used the page, was resolved in mapml-test's
+  `layers/templatedFeaturesOrTilesLayer` conversion: all three now resolve
+  it against the tile's document, a `features` response's own URL
+  included.)
   Trial run of mapml-test's converted specs with `CBMTILE` added to
   MapML-MapLibre's capabilities (not committed there): 153 of 161 pass
   (2 skipped); failing are `map-projectionchange` (2, Phase 6) and

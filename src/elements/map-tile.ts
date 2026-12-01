@@ -33,6 +33,15 @@ function isMapTileRunOwner(el: Element): el is Element & MapTileRunOwner {
 export type MapTileGcrsBounds = [number, number, number, number];
 
 /**
+ * The URL of the `<map-link>` response a `<map-tile>` was copied from,
+ * which its relative `src` resolves against (the tile's own document,
+ * as MapML.js's `map-tile.js` `getBase()`). Set by the link before the
+ * tile is grafted, so before it upgrades: a class field would be
+ * redefined by the upgrade.
+ */
+export const tileResponseURL = new WeakMap<Element, string>();
+
+/**
  * `<map-tile>` — a single statically-placed raster tile.
  *
  * MapML.js renders these with a Leaflet `GridLayer` subclass

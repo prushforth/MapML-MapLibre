@@ -256,6 +256,12 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   #features = new Set<MapFeature>();
   /** Microtask coalescing flag for {@link notifyFeaturesChanged}. */
   #featuresChangeScheduled = false;
+  /**
+   * Set by the first `connectedCallback`, which loads `src` itself
+   * (MapML.js layer.js `#hasConnected`): until then a `src` change is
+   * the upgrade's initial attribute, not a new value to load.
+   */
+  #hasConnected = false;
 
   /**
    * `<map-tile>` children (inline, or grafted from a `src` document)
@@ -1476,6 +1482,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // renderer layers stay attached across the DOM move — matches the
     // MapML.js `data-moving` contract in `src/layer.js`.
     if (this.hasAttribute('data-moving')) return;
+    this.#hasConnected = true;
     this.#owningViewer = this.closest(VIEWER_SELECTOR) as MapmlViewer | null;
     this.#owningViewer?.registerLayer(this);
     // Listen for `changestyle` events bubbled up from a descendant
@@ -1504,13 +1511,11 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // (yet) still lands in a defined state.
     this.validateDisabled();
     // Kick off the remote fetch if `src` is already set. The
-    // attribute-observer path also fires for the initial `src` — but
-    // only when the attribute is set *after* upgrade. HTML-parser
-    // insertion of `<map-layer src="…">` upgrades the element with
-    // the attribute already present, in which case
-    // `attributeChangedCallback` fires *before* `connectedCallback`
-    // and its `this.isConnected` check has to gate the fetch there.
-    // Handling it here (post-connect) covers both paths.
+    // attribute-observer path also fires for the initial `src`: when
+    // the element is upgraded already in the document (parsed
+    // markup), `attributeChangedCallback` runs before this, while
+    // `isConnected` is already true, so it is gated on
+    // `#hasConnected` instead. Handling it here covers both paths.
     if (this.hasAttribute('src')) {
       void this.#loadRemote();
     } else {
@@ -1598,10 +1603,10 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     }
     if (name === 'src') {
       // Attribute observer fires both for the initial parse-time
-      // attribute (before `connectedCallback`) and for later
-      // mutations. Gate on `isConnected` so the pre-connect burst is
-      // a no-op — `connectedCallback` runs the initial load.
-      if (!this.isConnected) return;
+      // attribute (before `connectedCallback`, connected or not when
+      // the element upgrades) and for later mutations. The initial
+      // one is a no-op: `connectedCallback` runs the initial load.
+      if (!this.isConnected || !this.#hasConnected) return;
       // Media-deactivated: don't spin up a fetch while the layer is
       // supposed to be REALLY disabled. The pending `src` value is
       // preserved as an attribute; the `#activateForMedia` path

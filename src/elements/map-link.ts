@@ -41,7 +41,7 @@ import type { Map as MapLibreMap, MapMouseEvent, SpriteSpecification } from 'map
 import { MapExtent } from './map-extent';
 import { MapLayer } from './map-layer';
 import { MapFeature } from './map-feature';
-import { MapTile, type MapTileRunOwner } from './map-tile';
+import { MapTile, tileResponseURL, type MapTileRunOwner } from './map-tile';
 import type { MapmlViewer } from './mapml-viewer';
 import type { RendererLayer } from '../core/LayerGroup';
 import { harvestMetaTile } from '../renderer/mapLibreMapmlTileProtocol';
@@ -2317,12 +2317,15 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       if (src === '') continue;
       // Iteration is registration (== graft-append == DOM) order; a
       // later duplicate cell wins, matching a re-declared tile.
-      // Resolved against the document, as every other relative URL in
-      // a fetched MapML document. DIVERGES from MapML.js, which sets
-      // `img.src = mapTile.src` (page-relative); see TODO.md Phase 5
-      // step 3 and mapml-test porting.json
-      // (layers/templatedFeaturesOrTilesLayer.test.js).
-      tiles.set(tile.tileKey, this.#resolveAgainstBase(src));
+      // Resolved against the tile's document: the response it came in
+      // (MapML.js `map-tile.js` `getBase()`), else this link's base.
+      const responseURL = tileResponseURL.get(tile);
+      tiles.set(
+        tile.tileKey,
+        responseURL !== undefined
+          ? new URL(src, responseURL).href
+          : this.#resolveAgainstBase(src)
+      );
     }
 
     if (tiles.size === 0) {
@@ -2512,6 +2515,8 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       // `<mapml->` root carries `xmlns="http://www.w3.org/1999/xhtml"`,
       // adopted elements arrive in the HTML namespace and upgrade
       // automatically on insertion.
+      // A tile's `src` is relative to the response it came in.
+      if (node.localName === 'map-tile') tileResponseURL.set(node, response.url);
       frag.appendChild(document.adoptNode(node));
     }
     if (token !== this.#featuresFetchToken) return;
