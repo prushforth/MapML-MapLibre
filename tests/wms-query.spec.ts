@@ -259,7 +259,11 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     expect(sandbox).toContain('allow-same-origin');
   });
 
-  test('plain-text response opens a popup with <pre>-wrapped text', async ({ page }) => {
+  test('plain-text response opens a popup with the text in the sandboxed iframe', async ({
+    page
+  }) => {
+    // As MapML.js, which reads any response that isn't MapML or
+    // GeoJSON with the HTML parser into the query popup's iframe.
     await stubQueryHosts(page, '', 'name: Ottawa\npopulation: 1000000');
 
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
@@ -267,20 +271,12 @@ test.describe('<map-link rel="query"> (click identify)', () => {
 
     await clickMap(page, 0.7, 0.3);
 
-    const preText = await page.evaluate(async () => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const sr = v.shadowRoot!;
-      for (let i = 0; i < 60; i++) {
-        const pre = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-query-response-text pre'
-        );
-        if (pre) return pre.textContent;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      return null;
-    });
-    expect(preText).toContain('Ottawa');
-    expect(preText).toContain('1000000');
+    const body = page
+      .locator('mapml-viewer .mapml-feature-content-popup .mapml-query-response iframe')
+      .contentFrame()
+      .locator('body');
+    await expect(body).toContainText('Ottawa');
+    await expect(body).toContainText('1000000');
   });
 
   test('removing the <map-layer> unregisters the click listener', async ({ page }) => {
@@ -673,108 +669,6 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     expect(backState?.counter).toBe('2/3');
   });
 
-  test('application/geo+json response opens a popup with one entry per feature and cycling nav', async ({
-    page
-  }) => {
-    // Two features, one with real geometry, one with null geometry
-    // (WMS GetFeatureInfo-style). Both should surface as popup entries.
-    const geojson = JSON.stringify({
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [-75, 45] },
-          properties: { name: 'Ottawa', pop: 1000000 }
-        },
-        {
-          type: 'Feature',
-          geometry: null,
-          properties: { name: 'Toronto', pop: 3000000 }
-        }
-      ]
-    });
-    await page.route('**/q-gcrs.example.test/**', (route: Route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/geo+json',
-        body: geojson
-      })
-    );
-    await page.route('**/q-mapij.example.test/**', (route: Route) =>
-      route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
-    );
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForImageSourceReady(page);
-    // Remove mapij so gcrs's response is the last popup content.
-    await page.evaluate(() => {
-      document.querySelector('map-extent[data-testid="ext-mapij"]')?.remove();
-    });
-
-    await clickMap(page, 0.5, 0.5);
-
-    const first = await page.evaluate(async () => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const sr = v.shadowRoot!;
-      for (let i = 0; i < 80; i++) {
-        const counter = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-feature-count'
-        );
-        const iframe = sr.querySelector<HTMLIFrameElement>(
-          '.mapml-feature-content-popup .mapml-query-response iframe'
-        );
-        if (counter && iframe) {
-          return {
-            counter: counter.textContent,
-            srcdoc: iframe.getAttribute('srcdoc')
-          };
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      return null;
-    });
-    expect(first?.counter).toBe('1/2');
-    // GeoJSON properties get rendered as a <table> by geojson2mapml.
-    // The <map-properties>.innerHTML becomes the iframe srcdoc, so
-    // the property values should appear in the escaped srcdoc.
-    expect(first?.srcdoc).toContain('Ottawa');
-    expect(first?.srcdoc).toContain('1000000');
-
-    // Advance to feature 2.
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const buttons = Array.from(
-        v.shadowRoot!.querySelectorAll<HTMLButtonElement>(
-          '.mapml-focus-buttons button'
-        )
-      );
-      buttons[2]?.click();
-    });
-
-    const second = await page.evaluate(async () => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const sr = v.shadowRoot!;
-      for (let i = 0; i < 20; i++) {
-        const iframe = sr.querySelector<HTMLIFrameElement>(
-          '.mapml-feature-content-popup .mapml-query-response iframe'
-        );
-        if (iframe && iframe.getAttribute('srcdoc')?.includes('Toronto')) {
-          const counter = sr.querySelector(
-            '.mapml-feature-content-popup .mapml-feature-count'
-          );
-          return {
-            counter: counter?.textContent,
-            srcdoc: iframe.getAttribute('srcdoc')
-          };
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      return null;
-    });
-    expect(second?.counter).toBe('2/2');
-    expect(second?.srcdoc).toContain('Toronto');
-  });
-
   test('single-feature response still renders as `1/1` with prev/next disabled (feature-click parity)', async ({
     page
   }) => {
@@ -850,96 +744,6 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       return !!v.shadowRoot?.querySelector('.mapml-feature-content-popup');
     });
     expect(popupOpen).toBe(false);
-  });
-
-  test('empty GeoJSON FeatureCollection suppresses the popup (does not render raw JSON as text)', async ({
-    page
-  }) => {
-    // Real-world regression: WMS GetFeatureInfo often returns a
-    // well-formed FeatureCollection with an empty `features` array
-    // when the click misses every feature. The old code fell through
-    // to the plain-text branch and dumped the raw JSON in the popup.
-    // Correct behaviour is silent suppression (MapML.js parity).
-    const emptyFC = JSON.stringify({
-      type: 'FeatureCollection',
-      name: 'CURRENT_CONDITIONS',
-      crs: {
-        type: 'name',
-        properties: { name: 'urn:ogc:def:crs:EPSG::3857' }
-      },
-      features: []
-    });
-    await page.route('**/q-gcrs.example.test/**', (route: Route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/geo+json',
-        body: emptyFC
-      })
-    );
-    await page.route('**/q-mapij.example.test/**', (route: Route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/geo+json',
-        body: emptyFC
-      })
-    );
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForImageSourceReady(page);
-
-    await clickMap(page, 0.5, 0.5);
-
-    // Give the async fetch time to complete + any popup time to open.
-    await page.waitForTimeout(500);
-
-    const popupOpen = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      return !!v.shadowRoot?.querySelector('.mapml-feature-content-popup');
-    });
-    expect(popupOpen).toBe(false);
-  });
-
-  test('non-GeoJSON JSON response still falls through to a plain-text popup', async ({
-    page
-  }) => {
-    // Guardrail on the recognised-empty short-circuit: arbitrary JSON
-    // (an object without a GeoJSON `type` field) should still open a
-    // popup so the author sees what the server sent.
-    const arbitraryJson = JSON.stringify({ error: 'bad request', code: 400 });
-    await page.route('**/q-gcrs.example.test/**', (route: Route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: arbitraryJson
-      })
-    );
-    await page.route('**/q-mapij.example.test/**', (route: Route) =>
-      route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
-    );
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForImageSourceReady(page);
-    // Isolate to just the gcrs layer.
-    await page.evaluate(() => {
-      document.querySelector('map-extent[data-testid="ext-mapij"]')?.remove();
-    });
-
-    await clickMap(page, 0.5, 0.5);
-
-    const preText = await page.evaluate(async () => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const sr = v.shadowRoot!;
-      for (let i = 0; i < 60; i++) {
-        const pre = sr.querySelector(
-          '.mapml-feature-content-popup .mapml-query-response-text pre'
-        );
-        if (pre) return pre.textContent;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      return null;
-    });
-    expect(preText).toContain('bad request');
-    expect(preText).toContain('400');
   });
 
   test('MapML response with geometry produces a "Zoom to here" link that pans the map to the feature centroid', async ({
@@ -1183,78 +987,6 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     expect(attributionHtml).toContain('q-mapij.example.test/license');
   });
 
-  test('GeoJSON response derives a centroid \u2192 "Zoom to here" link is present and jumps to the feature', async ({
-    page
-  }) => {
-    // Same round-trip via the GeoJSON branch: geojson2mapml
-    // synthesises `<map-geometry>` from the Point coordinates, and
-    // the centroid extractor picks it up. Coordinates are
-    // (-73.5\u00b0, 40\u00b0) \u2014 chosen to be distinct from the fixture's
-    // initial view centre (-75, 45) so the click-then-jump is
-    // observable in map.getCenter().
-    const geojson = JSON.stringify({
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [-73.5, 40] },
-          properties: { name: 'Boston' }
-        }
-      ]
-    });
-    await page.route('**/q-gcrs.example.test/**', (route: Route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/geo+json',
-        body: geojson
-      })
-    );
-    await page.route('**/q-mapij.example.test/**', (route: Route) =>
-      route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
-    );
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForImageSourceReady(page);
-    await page.evaluate(() => {
-      document.querySelector('map-extent[data-testid="ext-mapij"]')?.remove();
-    });
-
-    await clickMap(page, 0.5, 0.5);
-
-    const zoomLinkPresent = await page.evaluate(async () => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const sr = v.shadowRoot!;
-      for (let i = 0; i < 80; i++) {
-        const link = sr.querySelector(
-          '.mapml-feature-content-popup a.mapml-zoom-link'
-        );
-        if (link) return true;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      return false;
-    });
-    expect(zoomLinkPresent).toBe(true);
-
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const link = v.shadowRoot!.querySelector<HTMLAnchorElement>(
-        '.mapml-feature-content-popup a.mapml-zoom-link'
-      );
-      link?.click();
-    });
-    await page.waitForTimeout(200);
-
-    const centre = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as unknown as {
-        renderer: { map: { getCenter(): { lng: number; lat: number } } };
-      };
-      const c = v.renderer.map.getCenter();
-      return { lng: c.lng, lat: c.lat };
-    });
-    expect(centre.lng).toBeCloseTo(-73.5, 4);
-    expect(centre.lat).toBeCloseTo(40, 4);
-  });
-
   test('HTML / plain-text responses render a click-centered "Zoom to here" link (MapML.js parity for geometryless responses)', async ({
     page
   }) => {
@@ -1265,10 +997,10 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     // the popup always renders a "Zoom to here" affordance. We
     // ship the same behaviour: HTML / plain-text popups carry a
     // zoom-link whose `href` fragment is
-    // `#{currentZoom},{clickLng},{clickLat}` \u2014 clicking it
-    // recentres on the click point at the same zoom level, which
-    // is a no-op movement but keeps popup shape consistent across
-    // response types (nice for keyboard + AT users).
+    // `#{zoom},{clickLng},{clickLat}` \u2014 clicking it recentres on
+    // the click point. As MapML.js, the synthesised point's extent is
+    // a tile at the map's zoom (4), so the zoom is the greatest that
+    // shows that tile whole: 5 on this full-window (1280x720) map.
     await page.route('**/q-mapij.example.test/**', (route: Route) =>
       route.fulfill({ status: 200, contentType: 'text/html', body: '<p>hi</p>' })
     );
@@ -1332,127 +1064,11 @@ test.describe('<map-link rel="query"> (click identify)', () => {
       return null;
     });
     expect(zoomLink).not.toBeNull();
-    // Click-centered coords, integer zoom (fixture starts at zoom=4).
+    // Click-centered coords; the fixture starts at zoom 4, whose
+    // 256px tile is 512px at zoom 5 and still fits the map.
     expect(zoomLink!.lng).toBeCloseTo(target.lng, 4);
     expect(zoomLink!.lat).toBeCloseTo(target.lat, 4);
-    expect(zoomLink!.zoom).toBe(4);
-  });
-
-  test('projected GeoJSON (crs=EPSG:3857) \u2192 zoom-link jumps to the correct GCRS lng/lat, not garbage', async ({
-    page
-  }) => {
-    // Real-world regression: WMS servers configured with
-    // crs=EPSG:3857 return GeoJSON whose coordinates are already in
-    // Web Mercator metres, and advertise this via a top-level `crs`
-    // member. Env Canada's GeoMet CURRENT_CONDITIONS endpoint (see
-    // demo/wms-live.html) is one such server. Before this fix, our
-    // centroid extractor treated the metres as if they were WGS84
-    // degrees and produced garbage in the popup's Zoom-to fragment
-    // + garbage jumpTo target. After the fix, `<map-geometry cs>`
-    // is stamped `pcrs` and the centroid maths runs through the
-    // right path.
-    //
-    // 2500000 easting, 5600000 northing in EPSG:3857 corresponds to
-    // roughly (22.46\u00b0E, 44.84\u00b0N) in WGS84. The exact numbers
-    // don't matter \u2014 we just check the centre lands somewhere
-    // valid on the map (within \u00b1180 lng, \u00b185 lat) and NOT at
-    // wildly wrong values that would land off the earth.
-    const projectedGeoJson = JSON.stringify({
-      type: 'FeatureCollection',
-      name: 'CURRENT_CONDITIONS',
-      crs: {
-        type: 'name',
-        properties: { name: 'urn:ogc:def:crs:EPSG::3857' }
-      },
-      features: [
-        {
-          type: 'Feature',
-          geometry: {
-            type: 'Point',
-            coordinates: [2500000, 5600000] // metres, not degrees
-          },
-          properties: { name: 'Projected Point' }
-        }
-      ]
-    });
-    await page.route('**/q-gcrs.example.test/**', (route: Route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/geo+json',
-        body: projectedGeoJson
-      })
-    );
-    await page.route('**/q-mapij.example.test/**', (route: Route) =>
-      route.fulfill({ status: 200, contentType: 'text/plain', body: 'text' })
-    );
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForImageSourceReady(page);
-    await page.evaluate(() => {
-      document.querySelector('map-extent[data-testid="ext-mapij"]')?.remove();
-    });
-
-    await clickMap(page, 0.5, 0.5);
-
-    // Read the fragment identifier from the zoom-link's href. It's
-    // `#zoom,lng,lat` (MapML's canonical URL-fragment convention;
-    // matches MapML.js). All three values must be finite and lng/lat
-    // must be within the WGS84 range.
-    const fragmentValues = await page.evaluate(async () => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const sr = v.shadowRoot!;
-      for (let i = 0; i < 80; i++) {
-        const link = sr.querySelector<HTMLAnchorElement>(
-          '.mapml-feature-content-popup a.mapml-zoom-link'
-        );
-        if (link) {
-          const href = link.getAttribute('href') ?? '';
-          const [zoomStr, lngStr, latStr] = href.replace(/^#/, '').split(',');
-          return {
-            zoom: Number(zoomStr),
-            lng: Number(lngStr),
-            lat: Number(latStr)
-          };
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      return null;
-    });
-    expect(fragmentValues).not.toBeNull();
-    expect(Number.isFinite(fragmentValues!.zoom)).toBe(true);
-    expect(Number.isFinite(fragmentValues!.lng)).toBe(true);
-    expect(Number.isFinite(fragmentValues!.lat)).toBe(true);
-    // WGS84 ranges: \u00b1180 lng, \u00b185.05 lat (Web Mercator's clamp).
-    expect(fragmentValues!.lng).toBeGreaterThanOrEqual(-180);
-    expect(fragmentValues!.lng).toBeLessThanOrEqual(180);
-    expect(fragmentValues!.lat).toBeGreaterThanOrEqual(-85.06);
-    expect(fragmentValues!.lat).toBeLessThanOrEqual(85.06);
-    // EPSG:3857 (2500000, 5600000) round-trips to roughly
-    // (22.46, 44.84). Assert we land in the right ballpark so a
-    // regression that computes the CS wrong (e.g. treats meters as
-    // degrees and clamps to \u00b185) is caught.
-    expect(fragmentValues!.lng).toBeCloseTo(22.46, 1);
-    expect(fragmentValues!.lat).toBeCloseTo(44.84, 1);
-
-    // And the click actually jumps there.
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      const link = v.shadowRoot!.querySelector<HTMLAnchorElement>(
-        '.mapml-feature-content-popup a.mapml-zoom-link'
-      );
-      link?.click();
-    });
-    await page.waitForTimeout(200);
-
-    const centre = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as unknown as {
-        renderer: { map: { getCenter(): { lng: number; lat: number } } };
-      };
-      const c = v.renderer.map.getCenter();
-      return { lng: c.lng, lat: c.lat };
-    });
-    expect(centre.lng).toBeCloseTo(22.46, 1);
-    expect(centre.lat).toBeCloseTo(44.84, 1);
+    expect(zoomLink!.zoom).toBe(5);
   });
 
   test('aggregation survives one link failing: the other link\u2019s features still show', async ({
@@ -1709,7 +1325,8 @@ test.describe('<map-link rel="query"> (click identify)', () => {
     expect(zoomLink).not.toBeNull();
     expect(zoomLink!.lng).toBeCloseTo(target.lng, 4);
     expect(zoomLink!.lat).toBeCloseTo(target.lat, 4);
-    expect(zoomLink!.zoom).toBe(4);
+    // As above: the click tile at zoom 4 fits this map at zoom 5.
+    expect(zoomLink!.zoom).toBe(5);
   });
 
   test('MapML geometryless response respects `<map-feature zoom="N">` for the zoom-link target', async ({

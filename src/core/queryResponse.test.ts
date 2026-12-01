@@ -15,7 +15,7 @@ import { defaultLocale } from '../i18n/locale';
  * \u2014 both of which need real DOM APIs \u2014 are exercised via
  * Playwright tests in `tests/wms-query.spec.ts`. This file covers
  * the pure-function bits: content-type sniffing, empty responses,
- * HTML iframe wrapping, plain-text `<pre>` wrapping.
+ * iframe wrapping of HTML and text bodies.
  */
 
 const PROJECTION = 'OSMTILE' as const;
@@ -73,22 +73,21 @@ describe('parseQueryResponse — content-type sniff', () => {
     expect(f.propertiesHtml).toContain('<iframe');
   });
 
-  it('text/plain body \u2192 single feature with an HTML-escaped <pre>', () => {
+  it('text/plain body \u2192 same iframe path as text/html (MapML.js reads it as HTML)', () => {
     const f = parseFirst('text/plain', 'A < B & "foo"');
-    expect(f.propertiesHtml).toContain('<pre>');
-    expect(f.propertiesHtml).toContain('A &lt; B &amp; "foo"');
-    expect(f.propertiesHtml).not.toContain('<iframe');
+    expect(f.propertiesHtml).toContain('<iframe');
+    expect(f.propertiesHtml).toContain('srcdoc="A &lt; B &amp; &quot;foo&quot;"');
   });
 
-  it('unrecognised Content-Type falls through to the plain-text branch', () => {
+  it('unrecognised Content-Type falls through to the iframe', () => {
     const f = parseFirst('application/octet-stream', 'raw bytes');
-    expect(f.propertiesHtml).toContain('<pre>');
+    expect(f.propertiesHtml).toContain('<iframe');
     expect(f.propertiesHtml).toContain('raw bytes');
   });
 
-  it('empty Content-Type defaults to plain-text', () => {
+  it('empty Content-Type defaults to the iframe', () => {
     const f = parseFirst('', 'some text');
-    expect(f.propertiesHtml).toContain('<pre>');
+    expect(f.propertiesHtml).toContain('<iframe');
   });
 });
 
@@ -135,21 +134,11 @@ describe('parseQueryResponse — HTML iframe escaping', () => {
   });
 });
 
-describe('parseQueryResponse — plain-text escaping', () => {
-  it('does not double-escape entities', () => {
-    // A single & should become &amp;, not &amp;amp;.
-    const f = parseFirst('text/plain', 'a & b');
-    // exactly one `&amp;` and no `&amp;amp;`
-    expect(f.propertiesHtml.match(/&amp;/g)?.length).toBe(1);
-    expect(f.propertiesHtml).not.toContain('&amp;amp;');
-  });
-});
-
 describe('parseQueryResponse \u2014 recognised-but-empty responses suppress the popup', () => {
-  it('empty GeoJSON FeatureCollection \u2192 [] (no popup) rather than raw-JSON plain-text', () => {
+  it('empty GeoJSON FeatureCollection \u2192 [] (no popup) rather than the raw JSON', () => {
     // Real-world case: WMS GetFeatureInfo returning an empty FC on a
     // click that misses every feature. The whole body would otherwise
-    // dump as a `<pre>` in the popup, which is unhelpful noise.
+    // dump as text in the popup, which is unhelpful noise.
     const empty = JSON.stringify({
       type: 'FeatureCollection',
       name: 'CURRENT_CONDITIONS',
@@ -164,19 +153,19 @@ describe('parseQueryResponse \u2014 recognised-but-empty responses suppress the 
     expect(parse('application/geojson', empty)).toEqual([]);
   });
 
-  it('valid JSON that is not GeoJSON still falls through to plain-text', () => {
+  it('valid JSON that is not GeoJSON still falls through to the iframe', () => {
     // Non-GeoJSON JSON (arbitrary object) should still display as
     // text so the author sees what the server sent. The recognised-
     // empty short-circuit must not swallow it.
     const nonGeojson = JSON.stringify({ foo: 'bar', baz: 42 });
     const f = parseFirst('application/json', nonGeojson);
-    expect(f.propertiesHtml).toContain('<pre>');
+    expect(f.propertiesHtml).toContain('<iframe');
     expect(f.propertiesHtml).toContain('foo');
   });
 
-  it('malformed JSON falls through to plain-text', () => {
+  it('malformed JSON falls through to the iframe', () => {
     const f = parseFirst('application/json', '{ not valid json');
-    expect(f.propertiesHtml).toContain('<pre>');
+    expect(f.propertiesHtml).toContain('<iframe');
     expect(f.propertiesHtml).toContain('not valid json');
   });
 });

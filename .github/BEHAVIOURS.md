@@ -154,8 +154,7 @@ tests can rely on them.
 |---|---|---|
 | `.mapml-popup-content` | Any renderer's popup body wrapper | Content wrapper for feature popups (feature-click or query-response). Role `document`, `tabindex="-1"`. |
 | `.mapml-popup-properties` | Same | Author's `<map-properties>` innerHTML container inside the popup (for `<map-feature>` click popups). |
-| `.mapml-query-response` | Same | Wrapper around a sandboxed `<iframe srcdoc>` carrying server-supplied HTML/MapML/GeoJSON response body. |
-| `.mapml-query-response-text` | Same | Wrapper around a `<pre>` for `text/plain` query responses. |
+| `.mapml-query-response` | Same | Wrapper around a sandboxed `<iframe srcdoc>` carrying the server-supplied response body (HTML, text, a MapML or GeoJSON feature's properties). |
 | `.mapml-zoom-link` | Same | The localised "Zoom to here" `<a>` inside the popup. Its `href` is a `#zoom,lng,lat` fragment (GCRS). |
 | `.mapml-popup-divider` | Same | `<hr>` between the popup body and the feature-nav bar. |
 | `.mapml-focus-buttons` | Same | The `<nav>` element containing five buttons + counter for feature navigation. |
@@ -530,7 +529,7 @@ in DOM order (link 1's features first, then link 2's).
 **Then**: one popup opens with an aggregated `1/N` counter; each
 individual popup entry renders in the shape appropriate to its
 originating link's response type (MapML feature → `<h3>` + iframe
-srcdoc; HTML → iframe srcdoc; text → escaped `<pre>`; GeoJSON →
+srcdoc; HTML or text → iframe srcdoc; GeoJSON →
 iframe carrying the geojson2mapml-generated property table).
 
 **Upstream reference**:
@@ -708,17 +707,16 @@ as "zero features" not as "raw JSON to show as text".
 | MapML-MapLibre   | covered | |
 | OpenLayers-port  | pending | |
 
-#### Q.17 Unrecognisable body → plain-text popup
+#### Q.17 Unrecognisable body → popup of the body
 
 **Priority**: SHOULD
 **Given**: response body is valid JSON but not GeoJSON-shaped
 (e.g. `{"error":"bad request","code":400}`), or malformed XML that
 was declared `text/mapml`, or `application/octet-stream`.
 **When**: user clicks.
-**Then**: popup opens with a `.mapml-query-response-text > <pre>`
-containing the HTML-escaped body (so authors see what the server
-sent). No sandboxed iframe (safer to render as text than assume
-it's HTML).
+**Then**: popup opens with the body in the sandboxed
+`.mapml-query-response` iframe, read as HTML (so authors see what the
+server sent), as MapML.js does.
 
 **Upstream reference**:
 - File: `test/e2e/layers/queryLink.test.js`
@@ -727,9 +725,9 @@ it's HTML).
   containing raw text" path.
 
 **MapML-MapLibre implementation**:
-- Test: [tests/wms-query.spec.ts:770](../tests/wms-query.spec.ts) —
-  *"non-GeoJSON JSON response still falls through to a plain-text
-  popup"*
+- Test: mapml-test `test/e2e/layers/queryGeoJSON.test.js` —
+  *"JSON that isn't GeoJSON is a result showing its text, at the
+  click"* (moved from tests/wms-query.spec.ts)
 - Vitest: [src/core/queryResponse.test.ts](../src/core/queryResponse.test.ts) —
   malformed-JSON + unknown-Content-Type cases.
 

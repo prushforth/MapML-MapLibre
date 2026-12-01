@@ -1,6 +1,7 @@
-import { pcrsToGcrs, type AnyProjection, type PcrsBounds } from './crs';
+import { gcrsToPcrs, pcrsToGcrs, type AnyProjection, type PcrsBounds } from './crs';
 import {
   parseGeometryCS,
+  pointBoundsToTileBounds,
   shapesFromGeometry,
   shapesToGeoJson,
   shapesToPcrsBounds
@@ -70,9 +71,11 @@ export interface QueryFeatureProperties {
   /** Whether {@link zoom} is the feature's `zoom` attribute. */
   zoomFromAttribute?: boolean;
   /**
-   * PCRS bounds of the feature's `<map-geometry>`: MapML.js's
-   * "Zoom to here" zooms to the greatest zoom that shows them whole
-   * (`getZoomToZoom`). Absent without geometry.
+   * PCRS bounds of the feature's `<map-geometry>`, or for a lone point
+   * (also a result without geometry, at the click) a tile centred on
+   * it, as MapML.js's `<map-feature>.extent`: MapML.js's "Zoom to
+   * here" zooms to the greatest zoom that shows them whole
+   * (`getZoomToZoom`).
    */
   pcrsBounds?: PcrsBounds;
   /**
@@ -110,26 +113,26 @@ export interface QueryFeatureProperties {
  *   - `text/mapml`, `application/vnd.mapml-mime-type`,
  *     `application/mapml+xml` \u2192 parse XML, extract every
  *     `<map-feature>` in the document. Malformed XML falls through
- *     to the plain-text path.
+ *     to the iframe.
  *   - `application/json`, `application/geo+json`,
  *     `application/geojson` \u2192 JSON.parse, run
  *     {@link geojson2mapml} to synthesise a `<map-layer>`, extract
  *     its `<map-feature>` children. Null-geometry features get a
  *     Point at the click location before conversion (matches
  *     MapML.js's `_query` fallback). Malformed JSON falls through
- *     to the plain-text path.
- *   - `text/html`, `application/xhtml+xml` \u2192 single feature with
- *     the whole body as an iframe.
- *   - `text/plain` (and anything unrecognised) \u2192 single feature
- *     with the body wrapped in `<pre>`, HTML-escaped.
+ *     to the iframe.
+ *   - `text/html`, `application/xhtml+xml`, `text/plain` and anything
+ *     unrecognised \u2192 single feature with the whole body as an
+ *     iframe, read as HTML (MapML.js `QueryHandler` parses every
+ *     other response with the HTML parser into the same iframe).
  *
  * Empty responses (whole-body empty *or* a well-formed but empty
  * envelope like `{"type":"FeatureCollection","features":[]}` or
  * `<mapml-></mapml->`) yield a zero-length array \u2014 the caller
  * suppresses the popup entirely (matches MapML.js's
  * `if (layer._mapmlFeatures.length > 0) displayFeaturesPopup(\u2026)`).
- * *Un*recognisable JSON / XML falls through to the plain-text
- * branch so the author still sees the body for debugging.
+ * *Un*recognisable JSON / XML falls through to the iframe as well,
+ * so the author still sees the body for debugging.
  */
 export function parseQueryResponse(
   contentType: string,
@@ -155,8 +158,8 @@ export function parseQueryResponse(
       fallbackCs
     );
     if (features !== null) return features;
-    // Malformed XML: fall through to plain-text.
-    return [singleTextFeature(body, clickLng, clickLat, currentZoom)];
+    // Malformed XML: fall through to the iframe.
+    return [singleHtmlFeature(body, clickLng, clickLat, currentZoom, projection)];
   }
 
   if (isJsonContentType(ct)) {
@@ -169,15 +172,11 @@ export function parseQueryResponse(
       currentZoom
     );
     if (features !== null) return features;
-    // Malformed JSON: fall through to plain-text.
-    return [singleTextFeature(body, clickLng, clickLat, currentZoom)];
+    // Malformed JSON: fall through to the iframe.
+    return [singleHtmlFeature(body, clickLng, clickLat, currentZoom, projection)];
   }
 
-  if (isHtmlContentType(ct)) {
-    return [singleHtmlFeature(body, clickLng, clickLat, currentZoom)];
-  }
-
-  return [singleTextFeature(body, clickLng, clickLat, currentZoom)];
+  return [singleHtmlFeature(body, clickLng, clickLat, currentZoom, projection)];
 }
 
 function isMapmlContentType(ct: string): boolean {
@@ -196,10 +195,6 @@ function isJsonContentType(ct: string): boolean {
   );
 }
 
-function isHtmlContentType(ct: string): boolean {
-  return ct === 'text/html' || ct === 'application/xhtml+xml';
-}
-
 /**
  * Parse a MapML XML document body into query feature entries.
  *
@@ -216,7 +211,7 @@ function isHtmlContentType(ct: string): boolean {
  *     no features intersect the click.
  *   - **Not recognisable as MapML** (malformed XML, `<parsererror>`,
  *     or a root that isn't `<mapml->` / `<map-body>`) \u2192 `null`.
- *     The outer caller falls through to a plain-text popup so the
+ *     The outer caller falls through to a popup of the body so the
  *     author still sees the body for debugging.
  */
 function parseMapmlFeatures(
@@ -332,6 +327,15 @@ function mapFeatureElementToQueryProperties(
   // link always present; clicking it recenters the map on the
   // click point (and picks up the feature's `zoom` attribute when
   // one is declared).
+  //
+  // As MapML.js `<map-feature>` (`_memoizeExtent`), a lone point's
+  // extent is a tile centred on it at the feature's native zoom: its
+  // `zoom`, else the response's zoom `value` or `max`, else the map's.
+  const zoomAttr = featureEl.getAttribute('zoom');
+  const zoomAttrN = zoomAttr !== null ? Number(zoomAttr) : NaN;
+  const nativeZoom = Number.isFinite(zoomAttrN)
+    ? zoomAttrN
+    : zoomMeta?.value || zoomMeta?.max || currentZoom;
   let centroid: { lng: number; lat: number } | null = null;
   if (geometryEl !== null) {
     const cs = parseGeometryCS(geometryEl.getAttribute('cs')) ?? defaultCs;
@@ -343,7 +347,10 @@ function mapFeatureElementToQueryProperties(
       // to a single coordinate so the centre *is* the point.
       const bounds = shapesToPcrsBounds(shapes, cs, projection);
       if (bounds !== null) {
-        props.pcrsBounds = bounds;
+        props.pcrsBounds =
+          shapes.length === 1 && shapes[0]?.kind === 'Point'
+            ? pointBoundsToTileBounds(bounds, nativeZoom, projection)
+            : bounds;
         const [minX, minY] = bounds.min;
         const [maxX, maxY] = bounds.max;
         const [lng, lat] = pcrsToGcrs(
@@ -364,14 +371,13 @@ function mapFeatureElementToQueryProperties(
   }
   if (centroid === null) {
     centroid = { lng: clickLng, lat: clickLat };
+    props.pcrsBounds = clickTileBounds(projection, clickLng, clickLat, nativeZoom);
   }
   props.centerLng = centroid.lng;
   props.centerLat = centroid.lat;
 
   // `<map-feature zoom="N">` mirrors MapML.js's `getZoomToZoom`
   // priority: an explicit attribute wins over the current view.
-  const zoomAttr = featureEl.getAttribute('zoom');
-  const zoomAttrN = zoomAttr !== null ? Number(zoomAttr) : NaN;
   props.zoom = Number.isFinite(zoomAttrN) ? zoomAttrN : currentZoom;
   props.zoomFromAttribute = Number.isFinite(zoomAttrN);
   const minAttr = Number(featureEl.getAttribute('min') ?? NaN);
@@ -401,7 +407,7 @@ function mapFeatureElementToQueryProperties(
  *     for zero-hit GetFeatureInfo responses).
  *   - **Not recognisable as GeoJSON** (malformed JSON, missing/
  *     unknown `type`, or `geojson2mapml` threw) \u2192 `null`. The
- *     outer caller falls through to a plain-text popup so the
+ *     outer caller falls through to a popup of the body so the
  *     author still sees the body for debugging.
  *
  * The recognisable-GeoJSON check gates on the top-level `type`
@@ -442,7 +448,7 @@ function parseGeoJsonFeatures(
       type === 'MultiPolygon' ||
       type === 'GeometryCollection');
 
-  // Not GeoJSON-shaped \u2192 caller falls through to plain-text so the
+  // Not GeoJSON-shaped \u2192 caller falls through to the body so the
   // author sees the body for debugging.
   if (!isFeatureCollection && !isFeature && !isGeometry) return null;
 
@@ -593,7 +599,7 @@ function firstCoordinate(json: unknown): [number, number] | null {
 }
 
 /**
- * Package a single non-feature response body (text/html) into the
+ * Package a single non-feature response body (HTML or text) into the
  * popup's `QueryFeatureProperties` bag. The click location + current
  * zoom are baked in so the popup's "Zoom to here" link renders and
  * recentres the map on the click point \u2014 matches MapML.js which
@@ -608,33 +614,32 @@ function singleHtmlFeature(
   body: string,
   clickLng: number,
   clickLat: number,
-  currentZoom: number
+  currentZoom: number,
+  projection: AnyProjection
 ): QueryFeatureProperties {
   return {
     caption: '',
     propertiesHtml: wrapInIframe(body),
     centerLng: clickLng,
     centerLat: clickLat,
-    zoom: currentZoom
+    zoom: currentZoom,
+    pcrsBounds: clickTileBounds(projection, clickLng, clickLat, currentZoom)
   };
 }
 
-function singleTextFeature(
-  body: string,
-  clickLng: number,
-  clickLat: number,
-  currentZoom: number
-): QueryFeatureProperties {
-  return {
-    caption: '',
-    propertiesHtml:
-      '<div class="mapml-query-response-text"><pre>' +
-      escapeHtml(body) +
-      '</pre></div>',
-    centerLng: clickLng,
-    centerLat: clickLat,
-    zoom: currentZoom
-  };
+/**
+ * The extent of a result without geometry: MapML.js puts it at the click,
+ * as a point, whose extent is a tile centred on it (see
+ * {@link pointBoundsToTileBounds}).
+ */
+function clickTileBounds(
+  projection: AnyProjection,
+  lng: number,
+  lat: number,
+  zoom: number
+): PcrsBounds {
+  const [x, y] = gcrsToPcrs(projection, lng, lat);
+  return pointBoundsToTileBounds({ min: [x, y], max: [x, y] }, zoom, projection);
 }
 
 /**
@@ -671,13 +676,6 @@ function escapeAttr(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 }

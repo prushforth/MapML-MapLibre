@@ -123,17 +123,14 @@ export const featurePopupCss = /* css */ `
 
 /*
  * Query-response popup body (produced by \`<map-link rel="query">\`
- * via \`parseQueryResponse\`). The body is either an \`<iframe>\` (for
- * HTML / MapML / GeoJSON-per-feature responses) or a \`<pre>\` (for
- * plain-text responses). Both need bounded dimensions so the popup
- * as a whole stays predictable.
+ * via \`parseQueryResponse\`): an \`<iframe>\`, for every kind of
+ * response. It needs bounded dimensions so the popup as a whole
+ * stays predictable.
  */
-.mapml-popup-content .mapml-query-response,
-.mapml-popup-content .mapml-query-response-text {
+.mapml-popup-content .mapml-query-response {
   flex: 1 1 auto;
   min-height: 0;
-  /* iframe handles its own scroll; text branch has scroll on the
-     \`<pre>\` below. Outer wrappers just clip. */
+  /* The iframe handles its own scroll. The wrapper just clips. */
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -152,21 +149,6 @@ export const featurePopupCss = /* css */ `
   /* Let the iframe shrink when the popup itself is height-bounded
      on small viewports. */
   flex: 1 1 auto;
-}
-
-.mapml-popup-content .mapml-query-response-text pre {
-  margin: 0;
-  padding: 0;
-  /* Wrap long lines rather than horizontal-scroll; matches how
-     browsers render plain-text server responses inline. */
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-wrap: anywhere;
-  overflow: auto;
-  flex: 1 1 auto;
-  min-height: 0;
-  font-size: 0.85rem;
-  line-height: 1.35;
 }
 
 /* Centred on its own row, as MapML.js's mapml.css has it. */
