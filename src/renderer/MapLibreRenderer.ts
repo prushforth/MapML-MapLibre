@@ -575,15 +575,19 @@ export class MapLibreRenderer implements MapRenderer {
    * rounded to a whole pixel as Leaflet rounds its pixel origin
    * (unless `round` is false, for the exact viewport). Ignores bearing
    * and pitch, which Leaflet doesn't have. On a globe, the viewport is
-   * measured at the scale of its centre.
+   * measured at the scale of its centre. With `zoom`, at that zoom's
+   * scale instead (Leaflet's `getPixelBounds(center, zoom)`).
    */
-  getViewPcrsBounds({ round = true }: { round?: boolean } = {}): PcrsBounds | null {
+  getViewPcrsBounds({
+    round = true,
+    zoom: at
+  }: { round?: boolean; zoom?: number } = {}): PcrsBounds | null {
     const map = this.#map;
     if (!map) return null;
     const p = this.#projection;
     const fractional = toMapmlZoom(p, map.getZoom());
     // A whole level read back through MapLibre's zoom is a hair off it.
-    const zoom = isWholeLevel(fractional) ? Math.round(fractional) : fractional;
+    const zoom = at ?? (isWholeLevel(fractional) ? Math.round(fractional) : fractional);
     const c = map.getCenter();
     const [x, y] = gcrsToPcrs(p, c.lng, c.lat);
     const center = pcrsToTcrs(p, x, y, zoom);

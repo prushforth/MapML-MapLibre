@@ -321,6 +321,8 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * actually installed a graft.
    */
   #featuresRemoteActive = false;
+  /** The map's zoom at the last `rel="features"` moveend (or fetch on add). */
+  #featuresLastZoom: number | undefined;
 
   /**
    * `<map-tile>` elements grafted into this link's shadow root by a
@@ -1087,13 +1089,44 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * and zoom range are those of all those inputs.
    */
   /**
-   * The zoom input `step` of this link's tiles: its extent's first zoom
-   * input's, as MapML.js `_initTemplateVars` reads it (whether the tref
-   * names that input or not).
+   * The zoom input `step` of this link: its extent's first zoom input's,
+   * as MapML.js `_initTemplateVars` reads it (whether the tref names that
+   * input or not).
    */
   #tileZoomStep(): number {
     const zoomInput = this.parentExtent?.getInputs().find((i) => i.type === 'zoom');
     return inputStep(zoomInput?.step);
+  }
+
+  /**
+   * The zoom a `rel="image"` or `rel="features"` link fetches for with a
+   * zoom input `step`: the multiple of it at or below the map's zoom
+   * (MapML.js `TemplatedImageLayer`, `TemplatedFeaturesOrTilesLayer
+   * ._onMoveEnd`); undefined without a step.
+   */
+  #steppedZoom(viewer: MapmlViewer): number | undefined {
+    const step = this.#tileZoomStep();
+    if (step <= 1) return undefined;
+    return Math.floor(Math.round(viewer.renderer.getZoom()) / step) * step;
+  }
+
+  /**
+   * Whether a move changed the zoom within one step of the zoom input, to
+   * a zoom that isn't its multiple: MapML.js `TemplatedFeaturesOrTilesLayer
+   * ._onMoveEnd` then fetches nothing, and the features fetched stay.
+   */
+  #zoomedWithinStep(viewer: MapmlViewer): boolean {
+    const step = this.#tileZoomStep();
+    const zoom = Math.round(viewer.renderer.getZoom());
+    const last = this.#featuresLastZoom;
+    this.#featuresLastZoom = zoom;
+    return (
+      step > 1 &&
+      last !== undefined &&
+      zoom !== last &&
+      Math.floor(zoom / step) === Math.floor(last / step) &&
+      zoom % step !== 0
+    );
   }
 
   /**
@@ -1992,7 +2025,12 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // (missing input, unsupported axis, non-OSMTILE), warn and bail out
     // — we don't want to register a listener that will fail on every
     // moveend.
-    const first = evaluateImageTemplate(tref, inputs, units, buildViewSnapshot(viewer, map));
+    const first = evaluateImageTemplate(
+      tref,
+      inputs,
+      units,
+      buildViewSnapshot(viewer, map, this.#steppedZoom(viewer))
+    );
     if (first.kind === 'error') {
       console.warn(`<map-link rel="image">: ${first.reason}`);
       return;
@@ -2026,7 +2064,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       if (this.#registeredId !== id) return;
       const currentMap = viewer.renderer.map;
       if (!currentMap) return;
-      const view = buildViewSnapshot(viewer, currentMap);
+      const view = buildViewSnapshot(viewer, currentMap, this.#steppedZoom(viewer));
       const next = evaluateImageTemplate(tref, extent.getInputs(), extent.units, view);
       if (next.kind === 'error') {
         // Author changed inputs live and the template no longer
@@ -2176,11 +2214,13 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // the template up-front is a warn-and-skip: we still install the
     // moveend listener in case the author adds inputs live.
     void this.#fetchFeaturesForView(map, viewer);
+    this.#featuresLastZoom = Math.round(viewer.renderer.getZoom());
 
     const listener = (): void => {
       if (!this.#connected || !this.#featuresRemoteActive) return;
       const currentMap = viewer.renderer.map;
       if (!currentMap) return;
+      if (this.#zoomedWithinStep(viewer)) return;
       void this.#fetchFeaturesForView(currentMap, viewer);
     };
     this.#moveendListener = listener;
@@ -2389,7 +2429,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       return;
     }
 
-    const view = buildViewSnapshot(this.viewer!, map);
+    const view = buildViewSnapshot(this.viewer!, map, this.#steppedZoom(this.viewer!));
     const resolved = evaluateFeaturesTemplate(
       tref,
       extent.getInputs(),
@@ -3373,20 +3413,33 @@ function escapeHtml(s: string): string {
  * (deviceScale is a client-side rendering concern, not part of the
  * request). `zoom` is the viewer's MapML zoom, rounded to the nearest
  * integer to match MapML semantics (`<map-input type="zoom">` values are
- * integers).
+ * integers). With `atZoom` (a zoom input's stepped zoom), the snapshot is
+ * of the viewport's size around its centre at that zoom's scale.
  */
-function buildViewSnapshot(viewer: MapmlViewer, map: MapLibreMap): ViewSnapshot {
-  const zoom = viewer.renderer.getZoom();
+function buildViewSnapshot(
+  viewer: MapmlViewer,
+  map: MapLibreMap,
+  atZoom?: number
+): ViewSnapshot {
+  const zoom = atZoom ?? viewer.renderer.getZoom();
   const container = map.getContainer();
   const projection = viewer.projection;
-  if (!isWebMercatorProjection(projection)) {
+  if (!isWebMercatorProjection(projection) || atZoom !== undefined) {
     // MapML.js's view bounds (`Util.pixelToPCRSBounds` of the map's
     // pixel bounds): MapLibre's `getBounds()` is the lng/lat box around
     // the viewport's corners, which in a conic or polar CRS isn't it.
-    const pcrs = viewer.renderer.getViewPcrsBounds()!;
-    const [west, south] = pcrsToGcrs(projection, pcrs.min[0], pcrs.min[1]);
-    const [east, north] = pcrsToGcrs(projection, pcrs.max[0], pcrs.max[1]);
-    const corner = (x: number, y: number): [number, number] => pcrsToGcrs(projection, x, y);
+    const pcrs = viewer.renderer.getViewPcrsBounds(atZoom === undefined ? {} : { zoom: atZoom })!;
+    // As below, a mercator image source can't take latitudes past the
+    // Web Mercator range, which a stepped box can reach.
+    const mercator = isWebMercatorProjection(projection);
+    const corner = (x: number, y: number): [number, number] => {
+      const [lng, lat] = pcrsToGcrs(projection, x, y);
+      return mercator
+        ? [lng, Math.max(-MAX_MERCATOR_LATITUDE, Math.min(MAX_MERCATOR_LATITUDE, lat))]
+        : [lng, lat];
+    };
+    const [west, south] = corner(pcrs.min[0], pcrs.min[1]);
+    const [east, north] = corner(pcrs.max[0], pcrs.max[1]);
     return {
       widthPx: container.clientWidth,
       heightPx: container.clientHeight,

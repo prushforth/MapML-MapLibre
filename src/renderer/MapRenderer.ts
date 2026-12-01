@@ -561,9 +561,11 @@ export interface MapRenderer {
   /**
    * The viewport's PCRS bounds in the viewer's projection, or null before
    * init. Their top-left is rounded to a whole TCRS pixel, as Leaflet
-   * rounds its pixel origin, unless `round` is false.
+   * rounds its pixel origin, unless `round` is false. With `zoom`, the
+   * viewport's size around its centre at that MapML zoom's scale
+   * (Leaflet's `getPixelBounds(center, zoom)`).
    */
-  getViewPcrsBounds(options?: { round?: boolean }): PcrsBounds | null;
+  getViewPcrsBounds(options?: { round?: boolean; zoom?: number }): PcrsBounds | null;
   /**
    * Centre on PCRS `bounds` at the deepest whole MapML level showing all
    * of them, clamped to the given MapML zoom range.
