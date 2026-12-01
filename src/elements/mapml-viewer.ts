@@ -2777,6 +2777,14 @@ ${debugOverlayCss}`;
       this.#controls.nav._container.dataset.testid = 'zoom-control';
       this.#controls.nav._zoomInButton.dataset.testid = 'zoom-in-button';
       this.#controls.nav._zoomOutButton.dataset.testid = 'zoom-out-button';
+      // Leaflet's zoom control gives the map focus back after a pointer
+      // click (`Control._refocusOnMap`), so the keyboard pans on; a
+      // keyboard-activated click (detail 0) leaves focus on the button.
+      for (const button of [nav._zoomInButton, nav._zoomOutButton]) {
+        button.addEventListener('click', (e) => {
+          if (e.detail > 0) this.#renderer.map?.getCanvas().focus({ preventScroll: true });
+        });
+      }
     }
     // The search UI no-ops when no checked <map-layer> advertises a
     // <map-link rel="search">.

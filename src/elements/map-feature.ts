@@ -60,7 +60,8 @@ import type { MapmlViewer } from './mapml-viewer';
  * baked into its GeoJSON `properties` and gated by a data-driven
  * filter on the renderer's fill/line/circle sub-layers (see
  * `featureZoomFilter` in `../renderer/MapLibreRenderer.ts`),
- * matching MapML.js's per-feature `_checkRender` gate.
+ * matching MapML.js's per-feature `_checkRender` gate, which applies
+ * only to a `<map-layer>`'s own (static) features.
  */
 export class MapFeature extends HTMLElement {
   static readonly observedAttributes = ['zoom', 'min', 'max'] as const;
@@ -281,13 +282,16 @@ export class MapFeature extends HTMLElement {
     // Shared properties across every emitted shape from this feature.
     // Per-shape `class` is added below; everything else (caption,
     // min/max/zoom, centroid, propertiesHtml) is feature-scoped.
+    // `min` / `max` are the zooms the feature is drawn (and indexed) at.
+    // As MapML.js, which checks them only in a static feature layer
+    // (`MapFeatureLayer._validateRendering`): a feature of a `<map-layer>`
+    // (inline or in its `src`'s shadow root). One a `<map-link>` fetched,
+    // or a text/mapml tile's (detached), is drawn at every zoom its link is.
+    const parent = this.parentNode instanceof ShadowRoot ? this.parentNode.host : this.parentNode;
+    const isStatic = parent?.nodeName === 'MAP-LAYER';
     const sharedProperties: Record<string, unknown> = {
-      // The MapML.js FeatureLayer decorates each rendered feature with
-      // its native zoom + range for downstream tooling; expose the
-      // same on the GeoJSON so consumers can filter without re-reading
-      // the DOM.
-      min: this.min,
-      max: this.max,
+      min: isStatic ? this.min : 0,
+      max: isStatic ? this.max : Number.MAX_SAFE_INTEGER,
       zoom: this.zoom
     };
     const caption = this.featureCaption;
