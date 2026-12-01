@@ -151,9 +151,11 @@ export const DEFAULT_FEATURE_PAINT: PaintDefaults = {
  * Compile a rule list into a bundle of paint overrides for the three
  * feature sub-layers. Rules are processed in author (DOM) order and
  * folded into per-selector value maps; the emitted `["case", …]`
- * enumerates class-selector matches in author order, giving the
- * expected CSS cascade for single-class rules and preserving
- * declaration order for multi-class rules.
+ * enumerates class-selector matches in CSS cascade order. A `case`
+ * takes its FIRST matching branch, while CSS gives a feature matched
+ * by several rules the most specific one, and the LAST among equals
+ * (a class-only selector's specificity is its number of classes), so
+ * branches go most specific first, then latest declared first.
  */
 export function compilePaintOverrides(
   rules: CompiledRule[],
@@ -167,36 +169,43 @@ export function compilePaintOverrides(
   if (rules.length === 0) return overrides;
 
   // For each MapLibre paint property, walk the rules and collect
-  // { predicate, value } pairs in DOM order. Later declarations for
-  // the same predicate override earlier ones (matches CSS cascade
-  // for equal specificity).
-  const branches = new Map<PaintProp, Map<string, MaplibreExpression>>();
-  const branchOrder = new Map<PaintProp, string[]>();
+  // { predicate, value } pairs in DOM order, with the predicate's
+  // specificity and where its last declaration came. Later
+  // declarations for the same predicate override earlier ones.
+  interface Branch {
+    value: MaplibreExpression;
+    specificity: number;
+    position: number;
+  }
+  const branches = new Map<PaintProp, Map<string, Branch>>();
   const predicateSpecs = new Map<string, MaplibreExpression>();
 
+  let position = 0;
   for (const rule of rules) {
     const predicate = predicateExpr(rule.classNames);
     const predKey = JSON.stringify(predicate);
     predicateSpecs.set(predKey, predicate);
+    const specificity = rule.classNames.length;
     for (const decl of rule.declarations) {
+      position++;
       for (const [paintProp, value] of paintValuesFor(decl)) {
         let byPredicate = branches.get(paintProp);
         if (!byPredicate) {
           byPredicate = new Map();
           branches.set(paintProp, byPredicate);
-          branchOrder.set(paintProp, []);
         }
-        if (!byPredicate.has(predKey)) branchOrder.get(paintProp)!.push(predKey);
-        byPredicate.set(predKey, value);
+        byPredicate.set(predKey, { value, specificity, position });
       }
     }
   }
 
   for (const [paintProp, byPredicate] of branches) {
-    const order = branchOrder.get(paintProp) ?? [];
+    const order = [...byPredicate].sort(
+      ([, a], [, b]) => b.specificity - a.specificity || b.position - a.position
+    );
     const caseExpr: unknown[] = ['case'];
-    for (const key of order) {
-      caseExpr.push(predicateSpecs.get(key)!, byPredicate.get(key)!);
+    for (const [key, { value }] of order) {
+      caseExpr.push(predicateSpecs.get(key)!, value);
     }
     // Terminal fallback for the `["case", …]`. Most properties have
     // a scalar baseline (see {@link DEFAULT_FEATURE_PAINT}); the

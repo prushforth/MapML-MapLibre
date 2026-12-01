@@ -124,19 +124,43 @@ describe('compilePaintOverrides', () => {
     ]);
   });
 
-  it('enumerates multiple selectors in DOM order', () => {
+  it('enumerates selectors of equal specificity latest first', () => {
+    // A `case` takes its first match; CSS gives a feature with classes
+    // `a` and `c` the later rule's fill.
     const out = compilePaintOverrides([
       rule(['a'], ['fill', '#a00']),
       rule(['b'], ['fill', '#0a0']),
       rule(['c'], ['fill', '#00a'])
     ]);
     const expr = out.fill['fill-color'] as unknown[];
-    // ["case", pred_a, "#a00", pred_b, "#0a0", pred_c, "#00a", <default>]
+    // ["case", pred_c, "#00a", pred_b, "#0a0", pred_a, "#a00", <default>]
     expect(expr[0]).toBe('case');
-    expect(expr[2]).toBe('#a00');
+    expect(expr[2]).toBe('#00a');
     expect(expr[4]).toBe('#0a0');
-    expect(expr[6]).toBe('#00a');
+    expect(expr[6]).toBe('#a00');
     expect(expr[7]).toBe(DEFAULT_FEATURE_PAINT['fill-color']);
+  });
+
+  it('enumerates more specific selectors first, wherever they are', () => {
+    const out = compilePaintOverrides([
+      rule(['a', 'a'], ['fill', '#0f0']),
+      rule(['a'], ['fill', '#f0f'])
+    ]);
+    const expr = out.fill['fill-color'] as unknown[];
+    expect(expr[2]).toBe('#0f0');
+    expect(expr[4]).toBe('#f0f');
+  });
+
+  it('places a selector by its last declaration of the property', () => {
+    const out = compilePaintOverrides([
+      rule(['a'], ['fill', '#a00']),
+      rule(['b'], ['fill', '#0a0']),
+      rule(['a'], ['fill', '#f00'])
+    ]);
+    const expr = out.fill['fill-color'] as unknown[];
+    expect(expr[2]).toBe('#f00');
+    expect(expr[4]).toBe('#0a0');
+    expect(expr).toHaveLength(6);
   });
 
   it('emits a visually-solid literal as the line-dasharray fallback', () => {
