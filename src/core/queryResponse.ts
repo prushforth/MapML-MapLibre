@@ -1,6 +1,7 @@
 import { gcrsToPcrs, pcrsToGcrs, type AnyProjection, type PcrsBounds } from './crs';
 import {
-  parseGeometryCS,
+  parseFeatureCS,
+  type FeatureCS,
   pointBoundsToTileBounds,
   shapesFromGeometry,
   shapesToGeoJson,
@@ -249,7 +250,7 @@ function parseMapmlFeatures(
   // feature in a `<map-link>`.
   const csMeta = doc.querySelector('map-meta[name="cs"]');
   const defaultCs =
-    parseGeometryCS(csMeta?.getAttribute('content') ?? null) ?? fallbackCs ?? 'gcrs';
+    parseFeatureCS(csMeta?.getAttribute('content') ?? null) ?? fallbackCs ?? 'gcrs';
   // Likewise its `<map-meta name="zoom">`, the zoom range of a
   // feature without `min` / `max` attributes (MapML.js `get min()`).
   const zoomMeta = parseZoomMeta(
@@ -301,7 +302,7 @@ function mapFeatureElementToQueryProperties(
   featureEl: Element,
   projection: AnyProjection,
   currentZoom: number,
-  defaultCs: 'gcrs' | 'pcrs',
+  defaultCs: FeatureCS,
   clickLng: number,
   clickLat: number,
   zoomMeta: ZoomMeta | null = null
@@ -338,14 +339,16 @@ function mapFeatureElementToQueryProperties(
     : zoomMeta?.value || zoomMeta?.max || currentZoom;
   let centroid: { lng: number; lat: number } | null = null;
   if (geometryEl !== null) {
-    const cs = parseGeometryCS(geometryEl.getAttribute('cs')) ?? defaultCs;
+    // `tcrs` / `tilematrix` coordinates are at the feature's native
+    // zoom (MapML.js `<map-feature>` `get zoom()`).
+    const cs = parseFeatureCS(geometryEl.getAttribute('cs')) ?? defaultCs;
     const shapes = shapesFromGeometry(geometryEl);
     if (shapes.length > 0) {
       // Centroid: PCRS bbox centre reprojected to GCRS. Matches
       // MapML.js's `<a class="mapml-zoom-link">`, which averages the
       // feature's GCRS corners. Point geometries collapse the bbox
       // to a single coordinate so the centre *is* the point.
-      const bounds = shapesToPcrsBounds(shapes, cs, projection);
+      const bounds = shapesToPcrsBounds(shapes, cs, projection, nativeZoom);
       if (bounds !== null) {
         props.pcrsBounds =
           shapes.length === 1 && shapes[0]?.kind === 'Point'
@@ -363,7 +366,7 @@ function mapFeatureElementToQueryProperties(
       // Transient highlight overlay geometry (GCRS lon/lat). One
       // GeoJSON geometry per shape so the renderer can paint the
       // returned feature on the map for the popup's lifetime.
-      const geoms = shapesToGeoJson(shapes, cs, projection)
+      const geoms = shapesToGeoJson(shapes, cs, projection, {}, nativeZoom)
         .map((f) => f.geometry)
         .filter((g): g is GeoJSON.Geometry => g != null);
       if (geoms.length > 0) props.highlightGeometries = geoms;
@@ -372,6 +375,8 @@ function mapFeatureElementToQueryProperties(
   if (centroid === null) {
     centroid = { lng: clickLng, lat: clickLat };
     props.pcrsBounds = clickTileBounds(projection, clickLng, clickLat, nativeZoom);
+    // MapML.js draws the point it synthesises at the click.
+    props.highlightGeometries = [{ type: 'Point', coordinates: [clickLng, clickLat] }];
   }
   props.centerLng = centroid.lng;
   props.centerLat = centroid.lat;
