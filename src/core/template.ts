@@ -20,6 +20,8 @@ export interface MapInputDef {
   position?: string;
   min?: number;
   max?: number;
+  /** A zoom input's `step`: its links' tiles are fetched only at its multiples. */
+  step?: number;
   value?: string;
 }
 

@@ -4,6 +4,7 @@ import type { MapmlView } from '../core/view';
 import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from './FeatureFocusIndex';
 import type { TileCorner } from '../core/template';
+import type { TileZoom } from '../core/tileZoom';
 import type { PaintOverrides } from '../core/paintExpressions';
 import type { LayerGroup, RendererLayer } from '../core/LayerGroup';
 import type { MetaTileParsedCallback } from './mapLibreMapmlTileProtocol';
@@ -106,6 +107,13 @@ export interface RasterTileLayerOptions {
    * onto the other.
    */
   projection?: string;
+  /**
+   * Present when, at some zoom in the link's range, its tiles are
+   * fetched at another zoom (`core/tileZoom.ts` {@link TileZoom}): a
+   * zoom input `step`, or beyond its native zooms. They are then drawn
+   * scaled.
+   */
+  tileZoom?: TileZoom;
 }
 
 /**
@@ -165,6 +173,8 @@ export interface WmsTileLayerOptions {
    * absent. See {@link RasterTileLayerOptions.projection}.
    */
   projection?: string;
+  /** See {@link RasterTileLayerOptions.tileZoom}. */
+  tileZoom?: TileZoom;
 }
 
 /**
@@ -246,6 +256,8 @@ export interface CustomTileLayerOptions {
    */
   minNativeZoom: number;
   maxNativeZoom: number;
+  /** The zoom input's `step` (`core/tileZoom.ts` `clampZoom`); 1 for none. */
+  step?: number;
   /** When false, nothing is drawn. */
   visible?: boolean;
   /** Whether the link is in view (its zoom range and extent). */

@@ -38,6 +38,7 @@ import {
 } from './mapLibreZxyProtocol';
 import { tileZoomOffset } from '../core/zoomScale';
 import { createRegridContext, regridIsStale, type RegridContext } from './regrid';
+import { clampZoom, type TileZoom } from '../core/tileZoom';
 import type {
   MapmlTileRendererLayer,
   MapTileRunRendererLayer
@@ -87,6 +88,13 @@ function beforeIdForMoveAbove(
     if (candidate !== movingId) return candidate;
   }
   return undefined;
+}
+
+/** The re-grid `tileLevel` of a link whose tiles have a {@link TileZoom}. */
+function tileLevelOption(
+  tileZoom: TileZoom | undefined
+): { tileLevel?: (level: number) => number } {
+  return tileZoom ? { tileLevel: (level) => clampZoom(level, tileZoom) } : {};
 }
 
 /**
@@ -156,15 +164,21 @@ export class MapLibreRasterTileHandle implements RendererLayer {
       maxzoom,
       bounds,
       visible = true,
-      projection = 'OSMTILE'
+      projection = 'OSMTILE',
+      tileZoom
     } = options;
 
     // Where MapLibre's quad tile zoom isn't MapML's (WGS84), or its
     // quad tiles aren't MapML's tiles at all (CBMTILE), the tiles go
     // through `mapmlzxytile://`, which fills the template with MapML's
-    // zoom (and row, for TMS), composing CBMTILE's (`regrid.ts`).
+    // zoom (and row, for TMS), composing CBMTILE's (`regrid.ts`). So do
+    // the tiles of a link whose tiles aren't always at the map's zoom,
+    // composed out of the zoom they are fetched at.
     const zoomOffset = tileZoomOffset(projection) ?? 0;
-    const regrid = createRegridContext(map, projection, { tileSize });
+    const regrid = createRegridContext(map, projection, {
+      tileSize,
+      ...tileLevelOption(tileZoom)
+    });
     const wrapped = (regrid !== null || zoomOffset !== 0) && tiles.length > 0;
     const wrappedTiles = [
       `${MAPML_ZXY_TILE_PROTOCOL}://${encodeURIComponent(this.id)}/{z}/{x}/{y}`
@@ -263,11 +277,15 @@ export class MapLibreWmsTileHandle implements RendererLayer {
       maxzoom,
       bounds,
       visible = true,
-      projection = 'OSMTILE'
+      projection = 'OSMTILE',
+      tileZoom
     } = options;
 
     const zoomOffset = tileZoomOffset(projection) ?? 0;
-    const regrid = createRegridContext(map, projection, { tileSize });
+    const regrid = createRegridContext(map, projection, {
+      tileSize,
+      ...tileLevelOption(tileZoom)
+    });
     // A bbox is the tile's place on screen, so a TMS `y` MapLibre flips
     // is flipped back by the handler. Where MapLibre's quad grid has
     // more rows than MapML's matrix (WGS84), or isn't MapML's tiles at

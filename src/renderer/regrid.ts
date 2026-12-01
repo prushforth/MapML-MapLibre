@@ -71,6 +71,12 @@ export interface RegridOptions {
   roundZoom?: boolean;
   /** The whole MapML zoom level on screen. */
   level?: number;
+  /**
+   * The level whose tiles are fetched for a level (`core/tileZoom.ts`
+   * {@link clampZoom}), where that isn't always the level itself: a
+   * zoom input's `step`, or beyond its native zooms.
+   */
+  tileLevel?: (level: number) => number;
 }
 
 /** The CRS box of MapLibre quad tile `q/x/y` (`y` counted down from the top). */
@@ -102,9 +108,15 @@ export function quadZoomForLevel(
 /**
  * The MapML level to draw quad tile zoom `q` with: `level` when it is
  * one whose display requests `q`, else the level whose resolution is
- * nearest (in scale) to the quad tile's, ties going to the finer level.
+ * nearest (in scale) to the quad tile's, ties going to the finer level;
+ * then that level's `tileLevel`.
  */
 export function regridLevel(projection: string, q: number, options: RegridOptions = {}): number {
+  const { tileLevel = (z: number) => z } = options;
+  return tileLevel(displayLevel(projection, q, options));
+}
+
+function displayLevel(projection: string, q: number, options: RegridOptions): number {
   const { tileSize = 256, roundZoom = true, level } = options;
   const { resolutions } = tiledCrs(projection);
   if (
@@ -284,24 +296,32 @@ export interface RegridContext {
   level(): number;
   /** Quad zoom → the MapML levels its tiles have been drawn from. */
   drawn: Map<number, Set<number>>;
+  /** See {@link RegridOptions.tileLevel}. */
+  tileLevel?: (level: number) => number;
 }
 
 /**
  * The re-grid state of a source drawn on `map` in `projection`, or null
- * where MapML's tiles are MapLibre's own (a power-of-two pyramid).
+ * where MapML's tiles are MapLibre's own (a power-of-two pyramid) and
+ * each level fetches its own tiles (no `tileLevel`).
  */
 export function createRegridContext(
   map: RegridMap,
   projection: string,
-  options: { tileSize?: number; roundZoom?: boolean } = {}
+  options: {
+    tileSize?: number;
+    roundZoom?: boolean;
+    tileLevel?: (level: number) => number;
+  } = {}
 ): RegridContext | null {
-  if (quadGrid(projection).native) return null;
+  if (quadGrid(projection).native && !options.tileLevel) return null;
   return {
     projection,
     tileSize: options.tileSize ?? 256,
     roundZoom: options.roundZoom ?? true,
     level: () => wholeMapmlZoom(toMapmlZoom(projection, map.getZoom())),
-    drawn: new Map()
+    drawn: new Map(),
+    ...(options.tileLevel ? { tileLevel: options.tileLevel } : {})
   };
 }
 
@@ -321,7 +341,8 @@ export async function regridQuadTile(
   const plan = planRegrid(ctx.projection, q, x, y, {
     tileSize: ctx.tileSize,
     roundZoom: ctx.roundZoom,
-    level: ctx.level()
+    level: ctx.level(),
+    ...(ctx.tileLevel ? { tileLevel: ctx.tileLevel } : {})
   });
   if (plan === null) return null;
   // Recorded at request time, so a tile still in flight when the view
@@ -346,7 +367,8 @@ export function regridIsStale(ctx: RegridContext): boolean {
   const expected = regridLevel(ctx.projection, q, {
     tileSize: ctx.tileSize,
     roundZoom: ctx.roundZoom,
-    level
+    level,
+    ...(ctx.tileLevel ? { tileLevel: ctx.tileLevel } : {})
   });
   const levels = ctx.drawn.get(q);
   if (!levels || [...levels].every((z) => z === expected)) return false;

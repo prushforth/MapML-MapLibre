@@ -10,6 +10,7 @@ import {
   tilematrixToPcrs
 } from '../core/crs';
 import { isWebMercatorProjection } from '../core/projection';
+import { clampZoom } from '../core/tileZoom';
 import { isFlatView } from './mapLibreMap';
 import type { CustomTileLayerOptions, MapRenderer } from './MapRenderer';
 
@@ -111,7 +112,7 @@ export class MapLibreCustomTileHandle implements RendererLayer {
 
   #update(): void {
     const map = this.#map;
-    const { projection, minNativeZoom, maxNativeZoom } = this.#options;
+    const { projection, minNativeZoom, maxNativeZoom, step = 1 } = this.#options;
     // Leaflet drops the tiles of a layer it removes (hidden, or out of
     // its zoom range or extent), so they're created, and announced,
     // again when it's shown.
@@ -122,11 +123,13 @@ export class MapLibreCustomTileHandle implements RendererLayer {
     const view = this.#renderer.getViewPcrsBounds({ round: false });
     if (view === null) return;
     // Leaflet's tile zoom: the map's, rounded, clamped to the native
-    // range, so beyond it the nearest native tiles are drawn scaled.
-    const zoom = Math.min(
-      Math.max(Math.round(this.#renderer.getZoom()), minNativeZoom),
-      maxNativeZoom
-    );
+    // range and stepped, so beyond it, or within a step, another zoom's
+    // tiles are drawn scaled.
+    const zoom = clampZoom(Math.round(this.#renderer.getZoom()), {
+      minNativeZoom,
+      maxNativeZoom,
+      step
+    });
     const size = projectionTileSize(projection);
     const nw = pcrsToTcrs(projection, view.min[0], view.max[1], zoom);
     const se = pcrsToTcrs(projection, view.max[0], view.min[1], zoom);

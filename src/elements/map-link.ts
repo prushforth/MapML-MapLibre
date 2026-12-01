@@ -17,6 +17,7 @@ import {
   type PcrsBounds
 } from '../core/crs';
 import { inputsToPcrsBounds, inputsToZoomRange } from '../core/inputBounds';
+import { inputStep, isOwnTileZoom, type TileZoom } from '../core/tileZoom';
 import {
   evaluateFeaturesTemplate,
   evaluateImageTemplate,
@@ -1085,6 +1086,32 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * template for it references every input of its extent, its extent
    * and zoom range are those of all those inputs.
    */
+  /**
+   * The zoom input `step` of this link's tiles: its extent's first zoom
+   * input's, as MapML.js `_initTemplateVars` reads it (whether the tref
+   * names that input or not).
+   */
+  #tileZoomStep(): number {
+    const zoomInput = this.parentExtent?.getInputs().find((i) => i.type === 'zoom');
+    return inputStep(zoomInput?.step);
+  }
+
+  /**
+   * `tileZoom` for a tile layer whose tiles, at some zoom in the link's
+   * range, are fetched at another zoom (`core/tileZoom.ts`); empty when
+   * every zoom fetches its own.
+   */
+  #tileZoomOption(): { tileZoom?: TileZoom } {
+    const zoom = this.extent?.zoom;
+    if (!zoom) return {};
+    const tileZoom: TileZoom = {
+      minNativeZoom: zoom.minNativeZoom ?? zoom.minZoom,
+      maxNativeZoom: zoom.maxNativeZoom ?? zoom.maxZoom,
+      step: this.#tileZoomStep()
+    };
+    return isOwnTileZoom(tileZoom, zoom.minZoom, zoom.maxZoom) ? {} : { tileZoom };
+  }
+
   get #isCustomTile(): boolean {
     return this.rel === 'tile' && !this.hasAttribute('tref');
   }
@@ -1102,6 +1129,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       projection: extent.units,
       minNativeZoom: zoom.minNativeZoom ?? zoom.minZoom,
       maxNativeZoom: zoom.maxNativeZoom ?? zoom.maxZoom,
+      step: this.#tileZoomStep(),
       visible: extent.renders,
       inView: () => this.isVisible(),
       onTile: ({ x, y, zoom: tileZoom, element }) => {
@@ -1203,6 +1231,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
         scheme: this.tms ? 'tms' : 'xyz',
         visible: extent.renders,
         projection: extent.units,
+        ...this.#tileZoomOption(),
         ...(attribution !== undefined ? { attribution } : {}),
         ...spec
       });
@@ -1217,6 +1246,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
         scheme: this.tms ? 'tms' : 'xyz',
         visible: extent.renders,
         projection: extent.units,
+        ...this.#tileZoomOption(),
         ...(attribution !== undefined ? { attribution } : {}),
         ...spec
       });

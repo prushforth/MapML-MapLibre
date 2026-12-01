@@ -7,8 +7,8 @@ import { shadowCrossingClosestByTag, shadowCrossingClosestViewer } from '../core
  * `<map-input>` — declarative variable referenced by a sibling `<map-link>`'s `tref`.
  *
  * This element carries metadata only; it has no rendering of its own. The URL
- * template engine reads the `name`, `type`, `axis`, `units`, `min`, `max` and
- * `value` attributes via {@link toDefinition}.
+ * template engine reads the `name`, `type`, `axis`, `units`, `min`, `max`,
+ * `step` and `value` attributes via {@link toDefinition}.
  *
  * v1 of the MapLibre renderer evaluates only the subset needed for OSMTILE
  * raster tile templates (`type="zoom"`, `type="location" axis="column|row"
@@ -50,6 +50,8 @@ export class MapInput extends HTMLElement {
     if (min !== undefined) def.min = min;
     const max = numAttr(this, 'max');
     if (max !== undefined) def.max = max;
+    const step = numAttr(this, 'step');
+    if (step !== undefined) def.step = step;
     const value = this.getAttribute('value');
     if (value !== null) def.value = value;
     return def;
