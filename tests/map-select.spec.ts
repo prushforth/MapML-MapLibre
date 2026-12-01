@@ -1,7 +1,11 @@
 import { expect, test, type Page, type Request, type Route } from './hermetic-test';
 
 /**
- * `<map-select>` pipeline tests.
+ * `<map-select>` pipeline tests: MapML-MapLibre's own API and internals (the
+ * `MapSelect.value` setter, which MapML.js doesn't have, `getInputs()`, and the
+ * `<select>` node surviving the layer control's rebuild). The layer control's
+ * select, the fetches it makes and what they draw are tested for every
+ * implementation in mapml-test layers/templatedFeaturesFilter.test.js.
  *
  * Exercises the layer-control dropdown pattern: an author declares
  * `<map-select name="cuisine">` alongside `<map-input>`s inside a
@@ -61,34 +65,6 @@ async function waitForMapReady(page: Page): Promise<void> {
   });
 }
 
-async function currentCaptions(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
-    const v = document.querySelector('mapml-viewer') as unknown as {
-      renderer: {
-        map: {
-          getStyle(): { layers: Array<{ id: string }> };
-          getSource(id: string): {
-            serialize(): {
-              data?: { features?: Array<{ properties?: { caption?: unknown } }> };
-            };
-          } | undefined;
-        };
-      };
-    };
-    for (const l of v.renderer.map.getStyle().layers) {
-      const m = /^(map-features-\d+):(fill|line|circle)$/.exec(l.id);
-      if (m) {
-        const src = v.renderer.map.getSource(m[1]!);
-        const feats = src?.serialize?.().data?.features ?? [];
-        return feats.map((f) =>
-          typeof f.properties?.caption === 'string' ? f.properties!.caption : ''
-        );
-      }
-    }
-    return [];
-  });
-}
-
 async function waitForCaption(page: Page, caption: string): Promise<void> {
   await page.waitForFunction(
     (expected) => {
@@ -123,116 +99,6 @@ async function waitForCaption(page: Page, caption: string): Promise<void> {
 }
 
 test.describe('<map-select>', () => {
-  test('initial fetch uses the selected="all" <map-option>', async ({ page }) => {
-    await stubHost(page);
-    const cuisines: string[] = [];
-    page.on('request', (req: Request) => {
-      const u = req.url();
-      if (u.startsWith('https://features.example.test/')) {
-        cuisines.push(new URL(u).searchParams.get('cuisine') ?? '');
-      }
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForMapReady(page);
-    await expect.poll(() => cuisines.length).toBeGreaterThan(0);
-    expect(cuisines[0]).toBe('all');
-
-    // The rendered feature source contains the "all"-cuisine feature.
-    await waitForCaption(page, 'all');
-  });
-
-  test('layer control renders a <details><summary><label>cuisine</label></summary><select>\u2026</select></details>', async ({
-    page
-  }) => {
-    await stubHost(page);
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForMapReady(page);
-
-    // The layer control lives in the viewer's shadow root; walk it.
-    const meta = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement & {
-        shadowRoot: ShadowRoot | null;
-      };
-      const root = v.shadowRoot;
-      if (root === null) return null;
-      const details = root.querySelector<HTMLSelectElement>(
-        'details.mapml-layer-item-details.mapml-control-layers select[name="cuisine"]'
-      );
-      // Find the enclosing details' label text.
-      let el: HTMLElement | null = details;
-      while (el && el.tagName.toLowerCase() !== 'details') el = el.parentElement;
-      const label = el?.querySelector('summary label')?.textContent ?? '';
-      const options = details
-        ? Array.from(details.querySelectorAll('option')).map((o) => ({
-            value: o.getAttribute('value') ?? '',
-            selected: o.hasAttribute('selected')
-          }))
-        : [];
-      return {
-        exists: details !== null,
-        label,
-        options,
-        value: details?.value ?? ''
-      };
-    });
-    expect(meta).not.toBeNull();
-    expect(meta!.exists).toBe(true);
-    expect(meta!.label).toBe('cuisine');
-    expect(meta!.value).toBe('all');
-    expect(meta!.options).toEqual([
-      { value: 'all', selected: true },
-      { value: 'italian', selected: false },
-      { value: 'mexican', selected: false }
-    ]);
-  });
-
-  test('changing the select refetches with the new value and re-populates the aggregated source', async ({
-    page
-  }) => {
-    await stubHost(page);
-    const cuisines: string[] = [];
-    page.on('request', (req: Request) => {
-      const u = req.url();
-      if (u.startsWith('https://features.example.test/')) {
-        cuisines.push(new URL(u).searchParams.get('cuisine') ?? '');
-      }
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForMapReady(page);
-    await waitForCaption(page, 'all');
-
-    // Change the select programmatically \u2014 the layer-control
-    // `<select>` fires `change`, MapSelect synthesises a redraw, and
-    // the child `<map-link>` re-fetches with the new cuisine baked
-    // in.
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement & {
-        shadowRoot: ShadowRoot | null;
-      };
-      const sel = v.shadowRoot?.querySelector<HTMLSelectElement>(
-        'select[name="cuisine"]'
-      );
-      if (sel === null || sel === undefined) throw new Error('no select found');
-      sel.value = 'italian';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-
-    await waitForCaption(page, 'italian');
-    // Every request URL captured after the initial one uses the new
-    // cuisine value.
-    expect(cuisines).toContain('italian');
-    // The most recent request is the one triggered by the change.
-    expect(cuisines[cuisines.length - 1]).toBe('italian');
-
-    // Only the current cuisine's feature is in the source \u2014 the
-    // link's teardown removes the previous source before the new
-    // fetch grafts fresh content.
-    const captions = await currentCaptions(page);
-    expect(captions).toEqual(['italian']);
-  });
-
   test('programmatic MapSelect.value setter also triggers the refresh cascade', async ({
     page
   }) => {
@@ -362,77 +228,4 @@ test.describe('<map-select>', () => {
     expect(state.drawerHidden).toBe(false);
   });
 
-  test('<map-option label + value> attributes reflect onto the transcribed <option> elements (MapML.js templatedFeaturesFilter parity)', async ({
-    page
-  }) => {
-    // Upstream `templatedFeaturesFilter.test.js` asserts that
-    // `<map-option label="…" value="…">` produce `<option>` elements
-    // in the layer control whose `.label` and `.value` DOM properties
-    // mirror the source attributes verbatim. Our transcribe path in
-    // `MapSelect.#transcribe` copies every attribute of `<map-option>`
-    // onto its `<option>` counterpart, so this pins the contract
-    // across attribute name changes. Also pins that the option order
-    // is preserved and that `selected` continues to reflect on the
-    // first option (fixture marks "All cuisines" as `selected`).
-    await stubHost(page);
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await waitForMapReady(page);
-
-    // Reveal the settings drawer so the `<select>` is in the DOM.
-    const viewer = page.locator('mapml-viewer');
-    await viewer.locator('.mapml-layer-control').hover();
-    await viewer.locator('button[title="Layer Settings"]').click();
-    await viewer.locator('button[title="Sub-layer Settings"]').click();
-
-    const options = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement & {
-        shadowRoot: ShadowRoot | null;
-      };
-      const sel = v.shadowRoot!.querySelector<HTMLSelectElement>(
-        'select[name="cuisine"]'
-      )!;
-      return [...sel.options].map((o) => ({
-        label: o.label,
-        value: o.value,
-        text: o.textContent ?? '',
-        selected: o.selected,
-        // Also check the raw attributes to prove transcription
-        // reflects them (not just the derived DOM properties).
-        labelAttr: o.getAttribute('label'),
-        valueAttr: o.getAttribute('value')
-      }));
-    });
-
-    expect(options).toHaveLength(3);
-
-    // Fixture: <map-option selected label="All cuisines" value="all">
-    expect(options[0]).toEqual({
-      label: 'All cuisines',
-      value: 'all',
-      text: 'All cuisines',
-      selected: true,
-      labelAttr: 'All cuisines',
-      valueAttr: 'all'
-    });
-
-    // <map-option label="Italian" value="italian">
-    expect(options[1]).toEqual({
-      label: 'Italian',
-      value: 'italian',
-      text: 'Italian',
-      selected: false,
-      labelAttr: 'Italian',
-      valueAttr: 'italian'
-    });
-
-    // <map-option label="Mexican" value="mexican">
-    expect(options[2]).toEqual({
-      label: 'Mexican',
-      value: 'mexican',
-      text: 'Mexican',
-      selected: false,
-      labelAttr: 'Mexican',
-      valueAttr: 'mexican'
-    });
-  });
 });
