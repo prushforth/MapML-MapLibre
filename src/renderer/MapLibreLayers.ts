@@ -590,7 +590,8 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
       cornerMap,
       unitsForCorners,
       scheme,
-      projection = 'OSMTILE'
+      projection = 'OSMTILE',
+      tileZoom
     } = options;
     this.#tileSize = tileSize;
     this.#attribution = attribution;
@@ -599,8 +600,13 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
     this.#bounds = bounds;
     this.#visible = visible;
 
-    // Floors MapLibre's zoom (see `roundZoom` in `#addRunSource`).
-    const regrid = createRegridContext(map, projection, { tileSize, roundZoom: false });
+    // Floors MapLibre's zoom (see `roundZoom` in `#addRunSource`). With a
+    // `tileZoom`, the documents are those of the link's tile zoom.
+    const regrid = createRegridContext(map, projection, {
+      tileSize,
+      roundZoom: false,
+      ...tileLevelOption(tileZoom)
+    });
     ensureMapmlMetaTileProtocol();
     mapmlMetaTileRegistry.set(this.id, {
       template,

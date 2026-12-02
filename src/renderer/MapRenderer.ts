@@ -323,6 +323,8 @@ export interface MapmlTileLayerOptions {
    * absent. See {@link RasterTileLayerOptions.projection}.
    */
   projection?: string;
+  /** See {@link RasterTileLayerOptions.tileZoom}. */
+  tileZoom?: TileZoom;
 }
 
 /**

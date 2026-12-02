@@ -17,7 +17,7 @@ import {
   type PcrsBounds
 } from '../core/crs';
 import { inputsToPcrsBounds, inputsToZoomRange } from '../core/inputBounds';
-import { inputStep, isOwnTileZoom, type TileZoom } from '../core/tileZoom';
+import { clampZoom, inputStep, isOwnTileZoom, type TileZoom } from '../core/tileZoom';
 import {
   evaluateFeaturesTemplate,
   evaluateImageTemplate,
@@ -1398,6 +1398,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       ...(attribution !== undefined ? { attribution } : {}),
       ...(wmsCorners ?? {}),
       ...spec,
+      ...this.#tileZoomOption(),
       onTileParsed: (info) => {
         this.#onMapmlTileParsed(info);
       }
@@ -1610,17 +1611,55 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * would leave the feature source empty.
    */
   #reharvestVisibleMapmlTiles(map: MapLibreMap, id: string): void {
-    // The 256 px tiles MapLibre requests (roundZoom off) are at the
-    // floor of the MapML zoom of its own zoom (latitude 0: without a
-    // globe's correction for its size, which its tiles don't follow).
-    const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom(), 0) ?? NaN);
-    if (!Number.isFinite(z) || z < 0) return;
-    const [nwX, nwY, seX, seY] = this.#viewTileRange(map, z);
+    const z = this.#mapmlTileZoom(map);
+    if (z === null) return;
+    const range = this.#mapmlTileRange(map, z);
+    if (range === null) return;
+    const [nwX, nwY, seX, seY] = range;
     for (let x = nwX; x <= seX; x++) {
       for (let y = nwY; y <= seY; y++) {
         void harvestMetaTile(id, z, x, y);
       }
     }
+  }
+
+  /**
+   * The zoom of the tile documents drawn at the map's zoom: the floor of
+   * the MapML zoom of MapLibre's (the 256 px tiles MapLibre requests,
+   * roundZoom off; latitude 0: without a globe's correction for its
+   * size, which its tiles don't follow), then the link's tile zoom for
+   * it (`core/tileZoom.ts`), as MapML.js's GridLayer clamps it. Null
+   * before the map has a zoom.
+   */
+  #mapmlTileZoom(map: MapLibreMap): number | null {
+    const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom(), 0) ?? NaN);
+    if (!Number.isFinite(z) || z < 0) return null;
+    const { tileZoom } = this.#tileZoomOption();
+    return tileZoom ? clampZoom(z, tileZoom) : z;
+  }
+
+  /**
+   * The view's tiles at zoom `z` within the link's extent, as
+   * {@link #viewTileRange}; null when there are none. MapML.js requests
+   * no tile outside the template's tile bounds (`TemplatedTileLayer
+   * .getTileUrl`).
+   */
+  #mapmlTileRange(
+    map: MapLibreMap,
+    z: number
+  ): [number, number, number, number] | null {
+    const [nwX, nwY, seX, seY] = this.#viewTileRange(map, z);
+    const extent = this.extent;
+    const tl = extent?.topLeft.tilematrix[z];
+    const br = extent?.bottomRight.tilematrix[z];
+    if (!tl || !br) return [nwX, nwY, seX, seY];
+    const range: [number, number, number, number] = [
+      Math.max(nwX, Math.floor(tl.horizontal)),
+      Math.max(nwY, Math.floor(tl.vertical)),
+      Math.min(seX, Math.floor(br.horizontal)),
+      Math.min(seY, Math.floor(br.vertical))
+    ];
+    return range[0] <= range[2] && range[1] <= range[3] ? range : null;
   }
 
   /**
@@ -1659,8 +1698,8 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // parsed tile's zoom — mid-zoom-transition parses can race with
     // moveend and would otherwise anchor the prune to a stale z. The
     // tiles' zoom, as in #reharvestVisibleMapmlTiles.
-    const z = Math.floor(this.viewer?.renderer.toMapmlZoom(map.getZoom(), 0) ?? NaN);
-    if (!Number.isFinite(z) || z < 0) return;
+    const z = this.#mapmlTileZoom(map);
+    if (z === null) return;
     const [nwX, nwY, seX, seY] = this.#viewTileRange(map, z);
     const x0 = nwX - 1;
     const x1 = seX + 1;
