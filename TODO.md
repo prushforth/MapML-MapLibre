@@ -257,7 +257,13 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   `layers/CustomProjectionLayers` and domApi's `@custom-projection`
   test; mapml-test lists `custom-projection` among MapML-MapLibre's
   capabilities.
-- Phase 8 — cross-port tests (`customTCRS`, etc.).
+- Phase 8 — cross-port tests (`customTCRS`, etc.). `customTCRS` *(done)*:
+  its "basic" TCRS has its origin inside its bounds (tiles at negative
+  columns and rows). The quad grid now starts at the top-left of the
+  origin and the bounds (`zoomScale.ts` `computeQuadGrid`), and
+  `QuadGrid.native` (MapML tiles are MapLibre's) is split from
+  `QuadGrid.pyramid` (levels halve, for the zoom maths): such a grid is
+  re-gridded, and `planRegrid` hands out its negative columns and rows.
 
 ## ReloadButton / navigation history  *(done; gaps below)*
 

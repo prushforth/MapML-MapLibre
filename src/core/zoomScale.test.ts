@@ -12,7 +12,7 @@ import {
   toMapmlZoom,
   wholeMapmlZoom
 } from './zoomScale';
-import { tiledCrs } from './projections';
+import { defineCustomTiledCrs, tiledCrs } from './projections';
 
 
 describe('quadGrid', () => {
@@ -38,6 +38,27 @@ describe('quadGrid', () => {
     expect(g.native).toBe(false);
     expect(g.origin).toEqual([-34655800, 39310000]);
     expect(g.extentAtZoom0).toBeGreaterThanOrEqual(crs.bounds.max[1] - crs.bounds.min[1]);
+  });
+
+  it('a TCRS whose bounds reach past its origin: the square starts at their top-left', () => {
+    // mapml-test mapml-viewer/customTCRS.html's "basic": origin [0, 0]
+    // inside its bounds, so its tiles have negative columns and rows.
+    const p = defineCustomTiledCrs(
+      JSON.stringify({
+        projection: 'QUADGRIDOFFSET',
+        proj4string: '+proj=utm +zone=33 +ellps=GRS80 +units=m +no_defs',
+        resolutions: [8192, 4096, 2048, 1024],
+        origin: [0, 0],
+        bounds: [[-34655800, -39000000], [10000000, 39310000]]
+      })
+    );
+    const g = quadGrid(p);
+    expect(g.origin).toEqual([-34655800, 39310000]);
+    // 78310000 m tall: 2^6 zoom-0 tiles of 256 · 8192 m.
+    expect(g).toMatchObject({ pyramid: true, native: false, k: 6, zoomOffset: 5 });
+    expect(tileZoomOffset(p)).toBeNull();
+    expect(toMapLibreZoom(p, 2)).toBe(7);
+    expect(mapLibreZoomSnap(p)).toBe(1);
   });
 
   it('GLOBE is OSMTILE', () => {

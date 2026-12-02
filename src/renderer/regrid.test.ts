@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { tiledCrs } from '../core/projections';
+import { defineCustomTiledCrs, tiledCrs } from '../core/projections';
 import { quadGrid, toMapLibreZoom } from '../core/zoomScale';
 import {
   clearRegridTileCache,
@@ -122,6 +122,34 @@ describe('planRegrid', () => {
       expect(t.dx + t.size).toBeGreaterThan(0);
       expect(t.dy + t.size).toBeGreaterThan(0);
     }
+  });
+
+  it('draws the negative columns and rows of a TCRS whose bounds reach past its origin', () => {
+    // mapml-test mapml-viewer/customTCRS.html's "basic" and its tiles.
+    const p = defineCustomTiledCrs(
+      JSON.stringify({
+        projection: 'REGRIDOFFSET',
+        proj4string: '+proj=utm +zone=33 +ellps=GRS80 +units=m +no_defs',
+        resolutions: [8192, 4096, 2048, 1024],
+        origin: [0, 0],
+        bounds: [[-34655800, -39000000], [10000000, 39310000]]
+      })
+    );
+    const z = 2;
+    const span = 256 * tiledCrs(p).resolutions[z]!;
+    const q = quadZoomForLevel(p, z);
+    const grid = quadGrid(p);
+    const side = grid.extentAtZoom0 / 2 ** q;
+    // The quad tile under the centre of tile (col -9, row -23).
+    const x = Math.floor((-8.5 * span - grid.origin[0]) / side);
+    const y = Math.floor((grid.origin[1] - 22.5 * span) / side);
+    const plan = planRegrid(p, q, x, y, { level: z })!;
+    const box = quadTileBox(p, q, x, y);
+    const pixel = box.side / plan.size;
+    const tile = plan.tiles.find((t) => t.col === -9 && t.row === -23)!;
+    expect(tile).toBeDefined();
+    expect(box.minx + tile.dx * pixel).toBeCloseTo(-9 * span, 3);
+    expect(box.maxy - tile.dy * pixel).toBeCloseTo(23 * span, 3);
   });
 });
 

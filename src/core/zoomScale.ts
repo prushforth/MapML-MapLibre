@@ -17,12 +17,15 @@
  * Other CRSs are registered with MapLibre's `addProjection`, whose tile
  * grid is a square power-of-two quad tree: tile 0/0/0 of side
  * `extentAtZoom0` with its top-left at `origin`. {@link quadGrid} lays
- * that square over the MapML tile matrix: same origin, side
- * `tileSize · resolutions[0] · 2^k` for the smallest `k` that covers the
- * CRS bounds. When the CRS's levels halve exactly (WGS84, APSTILE) MapML
+ * that square over the MapML tile matrix: its top-left at the top-left
+ * of the tile matrix's origin and the CRS bounds (the origin itself,
+ * for the built-in CRSs), side `tileSize · resolutions[0] · 2^k` for the
+ * smallest `k` that covers the CRS bounds. When the CRS's levels halve
+ * exactly (WGS84, APSTILE) and the square starts at the origin, MapML
  * tile z/x/y is MapLibre quad tile (z+k)/x/y; otherwise (CBMTILE, whose
- * levels are cartographic scales) MapLibre's tiles are resampled from
- * MapML's.
+ * levels are cartographic scales, or a custom TCRS whose bounds reach
+ * left of or above its origin, so its tiles have negative columns or
+ * rows) MapLibre's tiles are resampled from MapML's.
  *
  * Power-of-two pyramids use an exact integer offset rather than the log
  * formula: published resolution tables are rounded (OSMTILE's
@@ -45,11 +48,13 @@ export interface QuadGrid {
   origin: [number, number];
   /** Side of MapLibre tile 0/0/0, in CRS units. */
   extentAtZoom0: number;
-  /** Whether every level halves the last: MapML tiles are MapLibre's. */
+  /** Whether every level halves the last. */
+  pyramid: boolean;
+  /** Whether MapML's tiles are MapLibre's: a pyramid, its square at the origin. */
   native: boolean;
-  /** MapLibre quad tile zoom − MapML tile zoom, for a native grid. */
+  /** MapLibre quad tile zoom − MapML tile zoom, for a pyramid. */
   k: number;
-  /** MapLibre zoom − MapML zoom, for a native grid. */
+  /** MapLibre zoom − MapML zoom, for a pyramid. */
   zoomOffset: number;
 }
 
@@ -72,21 +77,25 @@ export function quadGrid(projection: Projection): QuadGrid {
 }
 
 function computeQuadGrid(crs: TiledCrs): QuadGrid {
-  const [ox, oy] = crs.origin;
-  const need = Math.max(crs.bounds.max[0] - ox, oy - crs.bounds.min[1]);
   const base = crs.tileSize * crs.resolutions[0]!;
+  // Past the origin by more than rounding (APSTILE's bounds are 6e-8 m above it).
+  const eps = base * 1e-9;
+  const ox = crs.bounds.min[0] < crs.origin[0] - eps ? crs.bounds.min[0] : crs.origin[0];
+  const oy = crs.bounds.max[1] > crs.origin[1] + eps ? crs.bounds.max[1] : crs.origin[1];
+  const need = Math.max(crs.bounds.max[0] - ox, oy - crs.bounds.min[1]);
   let k = 0;
   while (base * 2 ** k < need * (1 - 1e-9)) k++;
   const extentAtZoom0 = base * 2 ** k;
-  const native = isPowerOfTwoPyramid(crs.resolutions);
+  const pyramid = isPowerOfTwoPyramid(crs.resolutions);
   return {
     crs: crs.name,
     origin: [ox, oy],
     extentAtZoom0,
-    native,
+    pyramid,
+    native: pyramid && ox === crs.origin[0] && oy === crs.origin[1],
     k,
     // m(z) = log2(base · 2^k / (512 · res0 / 2^z)) = z + k + log2(tileSize / 512)
-    zoomOffset: native ? k + Math.log2(crs.tileSize / MAPLIBRE_WORLD_SIZE) : NaN
+    zoomOffset: pyramid ? k + Math.log2(crs.tileSize / MAPLIBRE_WORLD_SIZE) : NaN
   };
 }
 
@@ -94,7 +103,7 @@ function computeQuadGrid(crs: TiledCrs): QuadGrid {
  * MapLibre's quad tile zoom minus MapML's tile zoom (`k`) where MapML's
  * tiles are MapLibre's (OSMTILE and APSTILE 0, WGS84 1: quad tile
  * `(z + k)/x/y` is MapML tile `z/x/y`, same PCRS box), or `null` where
- * they aren't (CBMTILE).
+ * they aren't (CBMTILE, a TCRS with tiles left of or above its origin).
  */
 export function tileZoomOffset(projection: Projection): number | null {
   const grid = quadGrid(projection);
@@ -104,7 +113,7 @@ export function tileZoomOffset(projection: Projection): number | null {
 /** The MapLibre zoom that shows MapML zoom `z` at MapML.js's scale. */
 export function toMapLibreZoom(projection: Projection, z: number): number {
   const grid = quadGrid(projection);
-  if (grid.native) return z + grid.zoomOffset;
+  if (grid.pyramid) return z + grid.zoomOffset;
   // Proj4Leaflet interpolates fractional zooms linearly in scale.
   const scale = tiledCrs(projection).scale(z);
   return Math.log2((grid.extentAtZoom0 * scale) / MAPLIBRE_WORLD_SIZE);
@@ -137,7 +146,7 @@ export function mapLibreResolution(projection: Projection, m: number): number {
  */
 export function mapLibreZoomSnap(projection: Projection): number {
   const grid = quadGrid(projection);
-  return grid.native && Number.isInteger(grid.zoomOffset) ? 1 : 0;
+  return grid.pyramid && Number.isInteger(grid.zoomOffset) ? 1 : 0;
 }
 
 /** Tolerance for "already on a whole MapML level". */
@@ -175,7 +184,7 @@ export function snapMapLibreZoom(
 /** The MapML zoom shown at MapLibre zoom `m` (fractional between levels). */
 export function toMapmlZoom(projection: Projection, m: number): number {
   const grid = quadGrid(projection);
-  if (grid.native) return m - grid.zoomOffset;
+  if (grid.pyramid) return m - grid.zoomOffset;
   const crs = tiledCrs(projection);
   const scale = (MAPLIBRE_WORLD_SIZE * 2 ** m) / grid.extentAtZoom0;
   const z = crs.zoom(scale);

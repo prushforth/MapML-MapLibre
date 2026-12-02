@@ -1,11 +1,13 @@
 /**
- * Draw a MapML tile matrix that isn't a power-of-two pyramid (CBMTILE,
- * and later custom projections) on MapLibre's quad tile grid.
+ * Draw a MapML tile matrix whose tiles aren't MapLibre's (CBMTILE, a
+ * custom TCRS with tiles left of or above its origin) on MapLibre's quad
+ * tile grid.
  *
  * A CRS registered with `addProjection` is cut in a square quad tree
  * (`core/zoomScale.ts` {@link quadGrid}); where every MapML level halves
- * the last, MapML's tiles *are* MapLibre's, but CBMTILE's levels are
- * cartographic scales 1.6–1.8× apart. So the tile protocol handlers
+ * the last and the square starts at the origin, MapML's tiles *are*
+ * MapLibre's, but CBMTILE's levels are cartographic scales 1.6–1.8×
+ * apart. So the tile protocol handlers
  * compose each quad tile MapLibre asks for out of MapML tiles of one
  * level, in the same CRS: scale and translate only, no reprojection.
  *
@@ -169,11 +171,15 @@ export function planRegrid(
   const pixel = box.side / size; // CRS units per output pixel
   const span = crs.tileSize * res; // one MapML tile's side, in CRS units
   const [ox, oy] = crs.origin;
+  // A custom TCRS's bounds may reach left of or above its origin, where
+  // its columns and rows are negative.
+  const col0 = Math.min(0, Math.floor((crs.bounds.min[0] - ox) / span + 1e-9));
+  const row0 = Math.min(0, Math.floor((oy - crs.bounds.max[1]) / span + 1e-9));
   const cols = Math.ceil((crs.bounds.max[0] - ox) / span - 1e-9);
   const rows = Math.ceil((oy - crs.bounds.min[1]) / span - 1e-9);
-  const c0 = Math.max(0, Math.floor((box.minx - ox) / span));
+  const c0 = Math.max(col0, Math.floor((box.minx - ox) / span));
   const c1 = Math.min(cols - 1, Math.ceil((box.maxx - ox) / span - 1e-9) - 1);
-  const r0 = Math.max(0, Math.floor((oy - box.maxy) / span));
+  const r0 = Math.max(row0, Math.floor((oy - box.maxy) / span));
   const r1 = Math.min(rows - 1, Math.ceil((oy - box.miny) / span - 1e-9) - 1);
   if (c0 > c1 || r0 > r1) return null;
   const tiles: RegridSourceTile[] = [];
@@ -302,7 +308,7 @@ export interface RegridContext {
 
 /**
  * The re-grid state of a source drawn on `map` in `projection`, or null
- * where MapML's tiles are MapLibre's own (a power-of-two pyramid) and
+ * where MapML's tiles are MapLibre's own (`QuadGrid.native`) and
  * each level fetches its own tiles (no `tileLevel`).
  */
 export function createRegridContext(
