@@ -227,8 +227,8 @@ class extends Base {
   #renderRoot: ShadowRoot | null = null;
   #container: HTMLDivElement | null = null;
   #connected = false;
-  /** Whether the host's inline width/height came from the attribute. */
-  #sizeFromAttribute = { width: false, height: false };
+  /** Holds the `width`/`height` attributes' `:host` rule; see {@link _applySize}. */
+  #sizeStyle: HTMLStyleElement | null = null;
   /**
    * Set once {@link #initialView} has applied the layers' zoom range; from
    * then on {@link registerLayer} / {@link unregisterLayer} re-apply it
@@ -495,7 +495,8 @@ class extends Base {
    * `height` and no sized ancestor is 0px tall and shows nothing.
    * `contain: layout size` makes that default mandatory: it decouples the
    * element's size from its contents. The `width`/`height` attributes
-   * (inline style) and author CSS on the element both override it.
+   * (see {@link _applySize}) and author CSS on the element both override
+   * it; author CSS wins over the attributes.
    */
   _initShadowRoot(): void {
     if (this.#renderRoot !== null) return;
@@ -536,6 +537,11 @@ ${attributionControlCss}
 ${debugOverlayCss}`;
     root.appendChild(style);
 
+    // After `style`, so it beats the default object size.
+    this.#sizeStyle = document.createElement('style');
+    this.#sizeStyle.textContent = ':host(mapml-viewer) {}';
+    root.appendChild(this.#sizeStyle);
+
     this.#container = document.createElement('div');
     this.#container.className = 'container';
     root.appendChild(this.#container);
@@ -548,6 +554,7 @@ ${debugOverlayCss}`;
    */
   _teardownRenderRoot(): void {
     this.#renderRoot = null;
+    this.#sizeStyle = null;
     this.#container = null;
   }
 
@@ -1155,22 +1162,20 @@ ${debugOverlayCss}`;
   }
 
   /**
-   * Numeric width attribute, in CSS pixels. Returns the host's current
-   * client width when no `width` attribute is set, matching the MapML.js
-   * semantics.
+   * The element's computed width, in CSS pixels, as in MapML.js: author
+   * CSS beats the `width` attribute, like `<img>`'s, so this can differ
+   * from the attribute. The setter writes the attribute.
    */
   get width(): number {
-    const a = this.getAttribute('width');
-    return a !== null ? Number(a) : this.clientWidth;
+    return +window.getComputedStyle(this).width.replace('px', '');
   }
   set width(value: number) {
     this.setAttribute('width', String(value));
   }
 
-  /** Numeric height attribute, in CSS pixels. */
+  /** The element's computed height, in CSS pixels; see {@link width}. */
   get height(): number {
-    const a = this.getAttribute('height');
-    return a !== null ? Number(a) : this.clientHeight;
+    return +window.getComputedStyle(this).height.replace('px', '');
   }
   set height(value: number) {
     this.setAttribute('height', String(value));
@@ -1474,18 +1479,23 @@ ${debugOverlayCss}`;
 
   #applySizeAttribute(name: 'width' | 'height'): void {
     const value = this.getAttribute(name);
-    if (value === null || value === '') {
-      // Only undo a size this attribute applied: the author's own inline
-      // `style="width: …"` must survive, as it does in MapML.js (which
-      // never writes the host's inline style).
-      if (this.#sizeFromAttribute[name]) this.style.removeProperty(name);
-      this.#sizeFromAttribute[name] = false;
-    } else {
-      this.style[name] = `${Number(value)}px`;
-      this.#sizeFromAttribute[name] = true;
-    }
+    this._applySize(name, value === null || value === '' ? null : Number(value));
     // Tell MapLibre the container changed size so the canvas resizes.
     this.#renderer.map?.resize();
+  }
+
+  /**
+   * Apply a `width`/`height` attribute's size (`null`: the attribute was
+   * removed). As in MapML.js `_changeWidth`, `<mapml-viewer>` writes it to
+   * a `:host` rule of its own, which author CSS on the element overrides,
+   * as it overrides an `<img>`'s attributes. Overridden by
+   * `<map is="web-map">`, which, like MapML.js's, uses the inline style.
+   */
+  _applySize(name: 'width' | 'height', px: number | null): void {
+    const rule = this.#sizeStyle?.sheet?.cssRules[0] as CSSStyleRule | undefined;
+    if (rule === undefined) return;
+    if (px === null) rule.style.removeProperty(name);
+    else rule.style.setProperty(name, `${px}px`);
   }
 
   /**

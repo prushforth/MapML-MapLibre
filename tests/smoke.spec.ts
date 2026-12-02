@@ -286,6 +286,16 @@ test.describe('element API', () => {
     await viewer.locator('canvas.maplibregl-canvas').waitFor();
 
     await viewer.evaluate((el) => {
+      // The demo's CSS sizes the viewer, and author CSS beats the
+      // attributes (mapml-test mapml-viewer/cssDomination), so drop it.
+      for (const sheet of Array.from(document.styleSheets)) {
+        for (const rule of Array.from(sheet.cssRules)) {
+          if (rule instanceof CSSStyleRule && rule.selectorText === 'mapml-viewer') {
+            rule.style.removeProperty('width');
+            rule.style.removeProperty('height');
+          }
+        }
+      }
       el.setAttribute('width', '700');
       el.setAttribute('height', '500');
     });

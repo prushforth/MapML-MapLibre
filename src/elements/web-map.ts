@@ -58,6 +58,25 @@ const WEB_MAP_DEFAULT_CSS = `
 
 export class WebMap extends MapmlViewerMixin(HTMLMapElement) {
   #poster: HTMLImageElement | null = null;
+  /** Whether the inline width/height came from the attribute. */
+  #sizeFromAttribute = { width: false, height: false };
+
+  /**
+   * As MapML.js `web-map.js` `_changeWidth`/`_changeHeight` do, apply the
+   * `width`/`height` attributes as the `<map>`'s inline style, so they
+   * beat author CSS (web-map/mapCssNoDomination).
+   */
+  override _applySize(name: 'width' | 'height', px: number | null): void {
+    if (px === null) {
+      // Only undo a size this attribute applied: the author's own inline
+      // `style="width: …"` must survive.
+      if (this.#sizeFromAttribute[name]) this.style.removeProperty(name);
+      this.#sizeFromAttribute[name] = false;
+    } else {
+      this.style[name] = `${px}px`;
+      this.#sizeFromAttribute[name] = true;
+    }
+  }
 
   /** The `<area>` children of this map, per `HTMLMapElement.areas`. */
   override get areas(): HTMLCollectionOf<HTMLAreaElement> {
