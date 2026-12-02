@@ -4,14 +4,13 @@ import { expect, test, type Page, type Request, type Route } from './hermetic-te
  * `<map-link rel="image">` pipeline tests — the MapLibre-native
  * counterpart to MapML.js's `test/e2e/layers/templatedImageLayer.test.js`.
  *
- * The upstream test binds to CBMTILE (non-OSMTILE, out of v1 scope) and
- * to Leaflet's `.mapml-image-container` DOM. What ports cleanly is the
- * *behaviour*: prove that the rel="image" template engine substitutes
- * the current viewport's bbox / width / height, that a fresh request
- * fires on every `moveend`, that PCRS and GCRS variants both resolve
- * their expected coordinate ranges, that the MapLibre `type: "image"`
- * source is what's installed, and that unsupported inputs
- * warn-and-skip rather than installing a broken layer.
+ * The image of the view (its bbox, width and height, after every move) and
+ * the layer's removal are tested for every implementation in mapml-test
+ * test/e2e/layers/templatedImageLayer.test.js. What stays: GCRS location
+ * inputs resolve to degrees (MapML.js sends PCRS metres for them), the
+ * MapLibre `type: "image"` source is what's installed, the license reaches
+ * the attribution, and unsupported inputs warn-and-skip rather than
+ * installing a broken layer.
  *
  * Fixture: [demo/wms-image.html](../demo/wms-image.html).
  */
@@ -77,80 +76,6 @@ async function sourceTypes(page: Page): Promise<Record<string, string>> {
 }
 
 test.describe('<map-link rel="image"> (WMS-shaped)', () => {
-  test('initial request fires with viewport bbox + CSS-pixel WIDTH/HEIGHT', async ({ page }) => {
-    await stubFakeHosts(page);
-
-    const pcrsReqs: ParsedWms[] = [];
-    const gcrsReqs: ParsedWms[] = [];
-    page.on('request', (req: Request) => {
-      const p = parseWmsRequest(req.url());
-      if (!p) return;
-      if (p.host === 'wms-pcrs') pcrsReqs.push(p);
-      else if (p.host === 'wms-gcrs') gcrsReqs.push(p);
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-
-    await expect.poll(() => pcrsReqs.length).toBeGreaterThan(0);
-    await expect.poll(() => gcrsReqs.length).toBeGreaterThan(0);
-
-    const firstPcrs = pcrsReqs[0]!;
-    const firstGcrs = gcrsReqs[0]!;
-
-    // WIDTH / HEIGHT are the viewport CSS pixel dimensions.
-    const viewportSize = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as HTMLElement;
-      return { w: v.clientWidth, h: v.clientHeight };
-    });
-    expect(Number(firstPcrs.params.get('WIDTH'))).toBe(viewportSize.w);
-    expect(Number(firstPcrs.params.get('HEIGHT'))).toBe(viewportSize.h);
-    expect(Number(firstGcrs.params.get('WIDTH'))).toBe(viewportSize.w);
-    expect(Number(firstGcrs.params.get('HEIGHT'))).toBe(viewportSize.h);
-
-    // Every request carries a real BBOX.
-    expect(firstPcrs.params.get('BBOX')).toMatch(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/);
-    expect(firstGcrs.params.get('BBOX')).toMatch(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/);
-  });
-
-  test('PCRS variant sends BBOX in Web Mercator metres', async ({ page }) => {
-    await stubFakeHosts(page);
-
-    const pcrsReqs: ParsedWms[] = [];
-    page.on('request', (req: Request) => {
-      const p = parseWmsRequest(req.url());
-      if (p?.host === 'wms-pcrs') pcrsReqs.push(p);
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await expect.poll(() => pcrsReqs.length).toBeGreaterThan(0);
-
-    const [xmin, ymin, xmax, ymax] = pcrsReqs[0]!.params
-      .get('BBOX')!
-      .split(',')
-      .map(Number) as [number, number, number, number];
-
-    // Web Mercator wraps at ±20037508.342789244. Any real bbox at any
-    // valid zoom falls inside this range with room to spare.
-    const LIMIT = 20037509;
-    for (const v of [xmin, ymin, xmax, ymax]) {
-      expect(Math.abs(v)).toBeLessThan(LIMIT);
-    }
-    // West < east, south < north.
-    expect(xmin).toBeLessThan(xmax);
-    expect(ymin).toBeLessThan(ymax);
-
-    // The fixture centers at lat=45, lon=-75. In Web Mercator that's
-    // roughly (-8348961.8, 5621521.5). Assert we're at least in the
-    // right hemisphere so a bug that inverts x/y or lat/lon fails
-    // loudly.
-    expect(xmin).toBeLessThan(0); // west of prime meridian
-    expect(xmax).toBeLessThan(0); // still west of prime meridian at zoom 4
-    expect(ymin).toBeGreaterThan(0); // northern hemisphere
-    expect(ymax).toBeGreaterThan(0);
-  });
-
   test('GCRS variant sends BBOX in longitude/latitude degrees', async ({ page }) => {
     await stubFakeHosts(page);
 
@@ -185,37 +110,6 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
     expect(north).toBeGreaterThan(45);
   });
 
-  test('moveend triggers a fresh request with a new bbox', async ({ page }) => {
-    await stubFakeHosts(page);
-
-    const requestBboxes: string[] = [];
-    page.on('request', (req: Request) => {
-      const p = parseWmsRequest(req.url());
-      if (p?.host === 'wms-pcrs') {
-        const bbox = p.params.get('BBOX');
-        if (bbox) requestBboxes.push(bbox);
-      }
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await expect.poll(() => requestBboxes.length).toBeGreaterThan(0);
-    const initialBbox = requestBboxes[0];
-
-    // Pan the map to a completely different centre.
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as unknown as {
-        renderer: { map: { jumpTo: (o: { center: [number, number]; zoom: number }) => void } };
-      };
-      v.renderer.map.jumpTo({ center: [10, 60], zoom: 5 });
-    });
-
-    // Wait for a new request with a different bbox.
-    await expect
-      .poll(() => requestBboxes.find((b) => b !== initialBbox), { timeout: 3000 })
-      .toBeTruthy();
-  });
-
   test('installs a MapLibre `type: "image"` source, not raster/geojson', async ({ page }) => {
     await stubFakeHosts(page);
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });
@@ -228,22 +122,6 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
     for (const t of values) {
       expect(t).toBe('image');
     }
-  });
-
-  test('removing a <map-layer> tears down the image source', async ({ page }) => {
-    await stubFakeHosts(page);
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBe(2);
-
-    await page.evaluate(() => {
-      document.querySelector('map-layer[data-testid="lyr-pcrs"]')?.remove();
-    });
-
-    await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBe(1);
-    const types = await sourceTypes(page);
-    // The GCRS variant's source stays; the PCRS one is gone.
-    expect(Object.keys(types)).toHaveLength(1);
   });
 
   test('license link surfaces in the attribution popover', async ({ page }) => {
