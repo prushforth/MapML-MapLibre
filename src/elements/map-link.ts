@@ -731,6 +731,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
 
     const allInputs = extent.getInputs();
     const tokens = trefTokens(this.tref);
+    // A tref naming a variable no <map-input> or <map-select> gives isn't
+    // a template: MapML.js `_initTemplateVars` makes no `_templateVars`.
+    if (tokens.some((t) => !allInputs.some((i) => i.name === t))) return null;
     const referenced =
       tokens.length === 0 ? allInputs : allInputs.filter((i) => tokens.includes(i.name));
 
@@ -791,6 +794,15 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     const isInlineFeatures =
       this.rel === 'features' && !this.hasAttribute('tref');
     if (!this.hasAttribute('tref') && !isInlineFeatures && !this.#isCustomTile) {
+      return false;
+    }
+    // A vector tile link is drawn only once it has a stylesheet (MapML.js
+    // `isVisible` asks its `_templatedLayer`, which it creates only then).
+    if (
+      this.rel === 'tile' &&
+      (this.type === PMTILES_TILE_TYPE || this.type === MVT_TILE_TYPE) &&
+      this.#handle === undefined
+    ) {
       return false;
     }
     const linkExt = this.extent;
@@ -1878,7 +1890,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
 
     const id = `map-link-${++nextLinkId}`;
     const attribution = this.#extractAttribution();
-    const spec = this.#extentSpec();
+    // No source `bounds`: as in MapML.js, the link's extent only decides
+    // whether it is in view (`isVisible`), and every tile in view is drawn.
+    const { bounds: _bounds, ...spec } = this.#extentSpec();
     const common = {
       id,
       styleLayers: style.layers,
