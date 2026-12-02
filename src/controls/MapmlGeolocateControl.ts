@@ -122,9 +122,13 @@ export class MapmlGeolocateControl extends maplibregl.GeolocateControl {
   }
 
   #onGeolocate = (e: unknown): void => {
-    // MapLibre types the payload as GeolocationPosition-like; be
-    // permissive to avoid a wider ambient-types dependency.
-    const coords = (e as { coords?: { longitude?: number; latitude?: number } })?.coords;
+    // The event copies the position's own properties, and a browser's
+    // GeolocationPosition has none (`coords` is a prototype getter), so
+    // the fix is read from the position the control kept.
+    type Coords = { longitude?: number; latitude?: number };
+    const coords =
+      (e as { coords?: Coords })?.coords ??
+      (this._lastKnownPosition as { coords?: Coords } | undefined)?.coords;
     if (!coords || typeof coords.longitude !== 'number' || typeof coords.latitude !== 'number') {
       return;
     }
