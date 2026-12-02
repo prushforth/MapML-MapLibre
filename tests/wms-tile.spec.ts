@@ -8,9 +8,9 @@ import { expect, test, type Page, type Request, type Route } from './hermetic-te
  * `mapmlwmstile://` protocol handler that substitutes each tile's
  * bbox at request time.
  *
- * Companion to `wms-image.spec.ts` (single-image variant); flips
- * the WMS-GetMap-per-tile half of upstream `TemplatedTileLayer`
- * from "partially covered" to "covered at OSMTILE".
+ * Companion to `wms-image.spec.ts` (single-image variant). The
+ * per-tile PCRS BBOX of each tile in view, and the new tiles after a
+ * move, are tested in mapml-test layers/templatedTileLayer.test.js.
  */
 
 const FIXTURE = '/demo/wms-tile.html';
@@ -72,71 +72,6 @@ async function sourceTypes(page: Page): Promise<Record<string, string>> {
 }
 
 test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
-  test('initial tile requests fire with per-tile BBOX in Web Mercator metres', async ({ page }) => {
-    await stubFakeHosts(page);
-
-    const pcrsReqs: ParsedWms[] = [];
-    page.on('request', (req: Request) => {
-      const p = parseWmsRequest(req.url());
-      if (p?.host === 'wmstile-pcrs') pcrsReqs.push(p);
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-
-    // A raster tile layer fetches multiple tiles per view. Wait for
-    // at least a couple so we can compare their bboxes.
-    await expect.poll(() => pcrsReqs.length, { timeout: 5000 }).toBeGreaterThanOrEqual(2);
-
-    for (const req of pcrsReqs) {
-      // Each request carries a well-formed BBOX and the fixed
-      // request boilerplate (SERVICE, VERSION, CRS…).
-      expect(req.params.get('SERVICE')).toBe('WMS');
-      expect(req.params.get('REQUEST')).toBe('GetMap');
-      expect(req.params.get('CRS')).toBe('EPSG:3857');
-      const bbox = req.params.get('BBOX');
-      expect(bbox).toMatch(/^-?[\d.eE+-]+,-?[\d.eE+-]+,-?[\d.eE+-]+,-?[\d.eE+-]+$/);
-      const [xmin, ymin, xmax, ymax] = bbox!.split(',').map(Number) as [
-        number,
-        number,
-        number,
-        number
-      ];
-      // Web Mercator wraps at ±20037508.342789244.
-      const LIMIT = 20037509;
-      for (const v of [xmin, ymin, xmax, ymax]) {
-        expect(Math.abs(v)).toBeLessThan(LIMIT);
-      }
-      // West < east, south < north — the corner map must be wired
-      // in the right order.
-      expect(xmin).toBeLessThan(xmax);
-      expect(ymin).toBeLessThan(ymax);
-    }
-
-    // Distinct tiles get distinct bboxes (per-tile substitution,
-    // not viewport-wide constant).
-    const uniqueBboxes = new Set(pcrsReqs.map((r) => r.params.get('BBOX')!));
-    expect(uniqueBboxes.size).toBeGreaterThan(1);
-
-    // Every tile's bbox is a valid OSMTILE tile: square in PCRS
-    // metres, with side length equal to `40075016.686 / 2^z` for
-    // some integer z. This is what proves the corner-token
-    // substitution + `osmtileTilematrixToPcrs` math is correct.
-    for (const req of pcrsReqs) {
-      const [w, s, e, n] = req.params.get('BBOX')!.split(',').map(Number) as [
-        number,
-        number,
-        number,
-        number
-      ];
-      const width = e - w;
-      const height = n - s;
-      expect(width).toBeCloseTo(height, 3);
-      const zGuess = Math.log2(40075016.686 / width);
-      expect(Math.abs(zGuess - Math.round(zGuess))).toBeLessThan(0.01);
-    }
-  });
-
   test('GCRS variant sends per-tile BBOX in longitude/latitude degrees', async ({ page }) => {
     await stubFakeHosts(page);
 
@@ -168,40 +103,6 @@ test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
       expect(w).toBeLessThan(e);
       expect(s).toBeLessThan(n);
     }
-  });
-
-  test('moveend triggers fresh tile requests with new bboxes', async ({ page }) => {
-    await stubFakeHosts(page);
-
-    const bboxes: string[] = [];
-    page.on('request', (req: Request) => {
-      const p = parseWmsRequest(req.url());
-      if (p?.host === 'wmstile-pcrs') {
-        const b = p.params.get('BBOX');
-        if (b) bboxes.push(b);
-      }
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await expect.poll(() => bboxes.length, { timeout: 5000 }).toBeGreaterThan(0);
-
-    const initialSet = new Set(bboxes);
-
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer') as unknown as {
-        renderer: {
-          map: { jumpTo: (o: { center: [number, number]; zoom: number }) => void };
-        };
-      };
-      v.renderer.map.jumpTo({ center: [140, -30], zoom: 4 });
-    });
-
-    // A new bbox that wasn't in the initial pan will land — the
-    // hemisphere flip guarantees it.
-    await expect
-      .poll(() => bboxes.some((b) => !initialSet.has(b)), { timeout: 5000 })
-      .toBeTruthy();
   });
 
   test('installs a raster tile layer (not image / geojson)', async ({ page }) => {
