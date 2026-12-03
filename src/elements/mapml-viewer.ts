@@ -4,7 +4,9 @@ import maplibreCss from 'maplibre-gl/dist/maplibre-gl.css?inline';
 import {
   formatPcrsExtent,
   gcrsCornersToPcrsBounds,
+  gcrsToPcrs,
   pcrsBoundsOverlap,
+  pcrsToGcrs,
   projectionMaxZoom,
   projectionPcrsBounds,
   type MapmlExtent,
@@ -423,6 +425,8 @@ class extends Base {
    */
   #boundDropHandler: ((event: DragEvent) => void) | null = null;
   #boundDragoverHandler: ((event: DragEvent) => void) | null = null;
+  /** Ctrl+V on the host: see {@link #installPasteKeyHandler}. */
+  #boundPasteKeydownHandler: ((event: KeyboardEvent) => void) | null = null;
 
   /**
    * Live-region `<output>` used by the `announceMovement` feature to
@@ -724,6 +728,7 @@ ${debugOverlayCss}`;
     // `src/mapml-viewer.js#_setUpEvents`, where the drop + dragover
     // handlers are wired unconditionally, not gated on `controls`.
     this.#installDragDropHandlers();
+    this.#installPasteKeyHandler();
 
     // Screen-reader movement announcements (`M.options.announceMovement`).
     // Off by default — authors opt in via `<map-options>` in `<head>`,
@@ -771,6 +776,7 @@ ${debugOverlayCss}`;
     this.#queryLinks.clear();
     this.#uninstallCrosshair();
     this.#uninstallDragDropHandlers();
+    this.#uninstallPasteKeyHandler();
     this.#uninstallAnnounceMovement();
     this.#featureIndexOverlay?.destroy();
     this.#featureIndexOverlay = null;
@@ -1244,6 +1250,30 @@ ${debugOverlayCss}`;
     if (bearing !== undefined) opts.bearing = bearing;
     if (pitch !== undefined) opts.pitch = pitch;
     map.jumpTo(opts);
+  }
+
+  /**
+   * Fit the map to a longitude/latitude box. Ports MapML.js's
+   * `zoomToExtent`, i.e. Leaflet's `fitBounds`: the deepest whole zoom
+   * level, within the map's zoom range, at which the box's projected
+   * north-west to south-east corners fit in the map, centred on the
+   * middle of its projected south-west and north-east corners.
+   */
+  zoomToExtent(west: number, south: number, east: number, north: number): void {
+    if (!this.#renderer.map) return;
+    const p = this.projection;
+    const [nwX, nwY] = gcrsToPcrs(p, +west, +north);
+    const [seX, seY] = gcrsToPcrs(p, +east, +south);
+    const [swX, swY] = gcrsToPcrs(p, +west, +south);
+    const [neX, neY] = gcrsToPcrs(p, +east, +north);
+    let zoom = this.#renderer.getFitZoom({
+      min: [Math.min(nwX, seX), Math.min(nwY, seY)],
+      max: [Math.max(nwX, seX), Math.max(nwY, seY)]
+    });
+    const range = this.extent?.zoom;
+    if (range) zoom = Math.min(Math.max(zoom, range.minZoom), range.maxZoom);
+    const [lon, lat] = pcrsToGcrs(p, (swX + neX) / 2, (swY + neY) / 2);
+    this.zoomTo(lat, lon, zoom);
   }
 
   /**
@@ -2060,9 +2090,11 @@ ${debugOverlayCss}`;
     // `_queryTopLayerAtMapCenter` which returns early when
     // `map.isFocused` is false or no queryable layer is present).
     if (e.key === ' ' || e.key === 'Enter') {
+      // Space never scrolls the page from the map, queryable layer or
+      // not (MapML.js's viewer `keydown` listener).
+      if (e.key === ' ') e.preventDefault();
       if (this.#crosshair?.hasAttribute('hidden')) return;
-      // Space would otherwise scroll the page, and Enter might
-      // submit an ancestor form; suppress both.
+      // Enter might submit an ancestor form.
       e.preventDefault();
       this.#triggerKeyboardQuery(e);
       return;
@@ -2959,6 +2991,40 @@ ${debugOverlayCss}`;
     };
     this.addEventListener('drop', this.#boundDropHandler);
     this.addEventListener('dragover', this.#boundDragoverHandler);
+  }
+
+  /**
+   * Ctrl+V on the viewer pastes the clipboard as the map menu's Paste
+   * does. Ports the `keydown` listener of MapML.js's
+   * `src/mapml-viewer.js#_setUpEvents`; a key in a text field (the
+   * search input) is left to that field.
+   */
+  #installPasteKeyHandler(): void {
+    if (this.#boundPasteKeydownHandler !== null) return;
+    this.#boundPasteKeydownHandler = (event: KeyboardEvent): void => {
+      if (event.keyCode !== 86 || !event.ctrlKey) return;
+      const target = event.composedPath()[0];
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.localName === 'input' ||
+          target.localName === 'textarea')
+      ) {
+        return;
+      }
+      navigator.clipboard
+        .readText()
+        .then((text) => pasteToViewer(this, text, this.locale))
+        .catch(() => undefined);
+    };
+    this.addEventListener('keydown', this.#boundPasteKeydownHandler);
+  }
+
+  #uninstallPasteKeyHandler(): void {
+    if (this.#boundPasteKeydownHandler !== null) {
+      this.removeEventListener('keydown', this.#boundPasteKeydownHandler);
+      this.#boundPasteKeydownHandler = null;
+    }
   }
 
   #uninstallDragDropHandlers(): void {

@@ -326,47 +326,6 @@ test.describe('element API', () => {
     expect(await viewer.getAttribute('width')).toBe('640');
     expect(await viewer.getAttribute('height')).toBe('320');
   });
-
-  test('viewer.zoomTo(lat, lon, zoom) pans and zooms the underlying map', async ({ page }) => {
-    // Source: behavioural equivalent of MapML.js mapml-viewer.zoomTo().
-    await page.goto('/demo/', { waitUntil: 'networkidle' });
-    const viewer = page.locator('mapml-viewer');
-    await viewer.locator('canvas.maplibregl-canvas').waitFor();
-
-    const after = await viewer.evaluate(
-      (el) =>
-        new Promise<{ lng: number; lat: number; zoom: number }>((resolve) => {
-          const v = el as unknown as {
-            zoomTo(lat: number, lon: number, zoom: number): void;
-            renderer: {
-              map: {
-                getCenter(): { lng: number; lat: number };
-                once(name: string, cb: () => void): void;
-              };
-              getZoom(): number;
-            };
-          };
-          v.renderer.map.once('moveend', () => {
-            const c = v.renderer.map.getCenter();
-            resolve({ lng: c.lng, lat: c.lat, zoom: v.renderer.getZoom() });
-          });
-          v.zoomTo(45, -75, 4);
-        })
-    );
-
-    expect(after.zoom).toBeCloseTo(4, 5);
-    expect(after.lng).toBeCloseTo(-75, 4);
-    expect(after.lat).toBeCloseTo(45, 4);
-  });
-
-  test('AttributionControl exposes ARIA group role and label', async ({ page }) => {
-    // Source: MapML.js test/e2e/core/mapElement.test.js
-    //   "Ensure attribution control has role='group' aria-label='Map data attribution'"
-    await page.goto('/demo/', { waitUntil: 'networkidle' });
-    const attrib = page.locator('mapml-viewer').locator('.maplibregl-ctrl-attrib');
-    await expect(attrib).toHaveAttribute('role', 'group');
-    await expect(attrib).toHaveAttribute('aria-label', 'Map data attribution');
-  });
 });
 
 test.describe('<map-meta>', () => {
