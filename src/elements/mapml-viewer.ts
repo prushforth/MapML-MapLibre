@@ -2825,7 +2825,8 @@ ${debugOverlayCss}`;
         positionOptions: { enableHighAccuracy: false },
         trackUserLocation: true
       },
-      this.locale
+      this.locale,
+      (zoom, lat) => this.#renderer.toNativeZoom(zoom, lat)
     );
     this.#renderer.addControl(this.#controls.geolocate, 'bottom-right');
 

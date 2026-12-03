@@ -32,6 +32,8 @@ import type { Locale } from '../i18n/locale';
  *     active,background,waiting}`) are done by MapLibre; we observe
  *     them via a `MutationObserver` and rewrite everything else.
  */
+const LOCATE_MAX_ZOOM = 16;
+
 export class MapmlGeolocateControl extends maplibregl.GeolocateControl {
   readonly #locale: Locale;
   #map: maplibregl.Map | undefined;
@@ -41,9 +43,47 @@ export class MapmlGeolocateControl extends maplibregl.GeolocateControl {
   /** Last geolocation fix, cached so we can re-attach the popup on state changes. */
   #lastFix: [number, number] | undefined;
 
-  constructor(options: maplibregl.GeolocateControlOptions, locale: Locale) {
+  /**
+   * @param toNativeZoom - the MapLibre zoom of a MapML zoom at a latitude,
+   *   for the zoom MapML.js fits the location at (`LOCATE_MAX_ZOOM`).
+   */
+  constructor(
+    options: maplibregl.GeolocateControlOptions,
+    locale: Locale,
+    toNativeZoom: (zoom: number, lat: number) => number
+  ) {
     super(options);
     this.#locale = locale;
+    // MapML.js fits the location's accuracy circle at most at MapML zoom
+    // 16 (leaflet.locatecontrol's `locateOptions.maxZoom`); MapLibre's
+    // `fitBoundsOptions.maxZoom` is in MapLibre's zooms, which depend on
+    // the projection (and, on a globe, the latitude). `_updateCamera` is an
+    // instance field, so it is wrapped rather than overridden.
+    const updateCamera = this._updateCamera;
+    this._updateCamera = (position: GeolocationPosition): void => {
+      this.options.fitBoundsOptions = {
+        ...this.options.fitBoundsOptions,
+        maxZoom: toNativeZoom(LOCATE_MAX_ZOOM, position.coords.latitude)
+      };
+      updateCamera(position);
+    };
+    // Following the location stops on a zoom as well as a pan in MapML.js
+    // (leaflet.locatecontrol's default setView, 'untilPanOrZoom');
+    // MapLibre's `_onMoveStart` leaves out zooms (`!map.isZooming()`), so
+    // a zoom that isn't the control's own goes to BACKGROUND here, as
+    // MapLibre does for a pan.
+    const onMoveStart = this._onMoveStart;
+    this._onMoveStart = (event: { geolocateSource?: boolean }): void => {
+      if (this.#map?.isZooming() && !event?.geolocateSource && this._watchState === 'ACTIVE_LOCK') {
+        this._watchState = 'BACKGROUND';
+        this._geolocateButton.classList.add('maplibregl-ctrl-geolocate-background');
+        this._geolocateButton.classList.remove('maplibregl-ctrl-geolocate-active');
+        this.fire('trackuserlocationend');
+        this.fire('userlocationlostfocus');
+        return;
+      }
+      onMoveStart(event);
+    };
   }
 
   override onAdd(map: maplibregl.Map): HTMLElement {
@@ -113,9 +153,15 @@ export class MapmlGeolocateControl extends maplibregl.GeolocateControl {
   /**
    * Start or stop locating, then focus the map: MapML.js's GeolocationButton
    * focuses the map after start/stop so that the feature index overlay is
-   * displayed.
+   * displayed. Panned away from the location (BACKGROUND), MapLibre always
+   * goes back to it; MapML.js (leaflet.locatecontrol's default
+   * `clickBehavior`) does so only when the location is off the map, and
+   * otherwise stops, as it does while following.
    */
   override trigger(): boolean {
+    if (this._watchState === 'BACKGROUND' && this.#locationInView()) {
+      this._watchState = 'ACTIVE_LOCK';
+    }
     const result = super.trigger();
     this.#map?.getCanvas().focus({ preventScroll: true });
     return result;
@@ -138,6 +184,12 @@ export class MapmlGeolocateControl extends maplibregl.GeolocateControl {
     );
     if (btn) this.#updateAll(btn);
   };
+
+  #locationInView(): boolean {
+    const coords = (this._lastKnownPosition as GeolocationPosition | undefined)?.coords;
+    if (!this.#map || !coords) return false;
+    return this.#map.getBounds().contains([coords.longitude, coords.latitude]);
+  }
 
   #onTrackEnd = (): void => {
     this.#removePopup();

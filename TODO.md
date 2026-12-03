@@ -598,6 +598,12 @@ Full MapML.js localisation model ported.
     `role="img"`) so Tab out of the map canvas focuses the dot
     before reaching the top-left controls — matches the natural tab
     order Leaflet Markers give MapML.js (`keyboard: true` default).
+  It moves and stops as MapML.js's (leaflet.locatecontrol's defaults):
+  it fits the location at most at MapML zoom 16 (`fitBoundsOptions.maxZoom`
+  is set from the projection's zooms before each camera update), a zoom
+  stops following as a pan does (MapLibre ignores zooms), and a click in
+  BACKGROUND stops tracking while the location is on the map (MapLibre
+  always goes back to it).
 
 **Tests**: mapml-test's `test/e2e/mapml-viewer/localization.test.js`
 covers the model and the localised surfaces for every implementation;
