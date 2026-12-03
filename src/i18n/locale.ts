@@ -1,10 +1,11 @@
 /**
  * MapML locale strings.
  *
- * The JSON files under `_locales/{lang}/messages.json` are vendored from the
- * `mapml-extension` project (https://github.com/Maps4HTML/mapml-extension)
- * so MapML-MapLibre presents the same UI text as MapML.js and the
- * Firefox MapML extension across all five shipped languages.
+ * The JSON files under `_locales/{lang}/messages.json` are generated (not
+ * committed) from the `mapml-extension` devDependency
+ * (https://github.com/Maps4HTML/mapml-extension) by scripts/sync-locales.mjs
+ * on install, build and typecheck, so MapML-MapLibre presents the same UI
+ * text as MapML.js (whose build reads the same catalogues).
  *
  * Format: WebExtension messages.json — each entry is
  *   `{ "key": { "message": "...", "description": "..." } }`.
@@ -17,17 +18,17 @@
  * Locale resolution model (matches MapML.js's `_setLocale` in
  * `src/mapml-viewer.js` + `GlobalM.js`):
  *
- *   1. Five bundles are frozen at module load and exposed on the
- *      {@link M} singleton as `M.options.localeEn` / `localeFr` /
- *      `localeJa` / `localeSv` / `localeUk` (mirrors MapML.js which
- *      only bundles `localeEn` + `localeFr`; we ship more but the
- *      shape is identical). These never change after init.
- *   2. `M.options.locale` starts as the bundle that best matches
- *      `navigator.language`, defaulting to English. **Authors can
- *      replace it at runtime** by dropping a `<map-options>` element
- *      into `<head>` whose `innerHTML` is a JSON object with a
- *      `locale` field — its keys are copied over
- *      `M.options.locale` before any viewer connects.
+ *   1. English and French are built in, as in MapML.js: frozen at
+ *      module load and exposed on the {@link M} singleton as
+ *      `M.options.localeEn` / `localeFr`. These never change after
+ *      init.
+ *   2. `M.options.locale` starts as English, whatever the browser's
+ *      language (MapML.js doesn't read `navigator.language`). Any
+ *      other language comes from a `<map-options>` element in
+ *      `<head>` whose `innerHTML` is a JSON object with a `locale`
+ *      field (what mapml-extension injects, standing in for a browser
+ *      that implements MapML) — it replaces `M.options.locale` before
+ *      any viewer connects.
  *   3. Per-viewer, {@link getViewerLocale} matches the viewer against
  *      the CSS `:lang()` selector (which respects the `lang`
  *      attribute inherited from `<html lang="…">` all the way down)
@@ -41,9 +42,6 @@
 
 import enRaw from './_locales/en/messages.json';
 import frRaw from './_locales/fr/messages.json';
-import jaRaw from './_locales/ja/messages.json';
-import svRaw from './_locales/sv/messages.json';
-import ukRaw from './_locales/uk/messages.json';
 
 type RawLocale = Record<string, { message: string; description?: string }>;
 
@@ -227,7 +225,7 @@ export interface Locale {
  *
  * Exported so bundle-integrity tests (and future features) can iterate
  * without hard-coding the list. Used at module load to `flatten` the
- * vendored WebExtension `messages.json` shape into a plain
+ * WebExtension `messages.json` shape into a plain
  * `{ key: string }` record.
  */
 export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
@@ -314,63 +312,48 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
  * complete object.
  */
 function flatten(raw: RawLocale, fallback?: Locale): Locale {
-  const out = {} as Locale;
-  for (const k of LOCALE_KEYS) {
-    out[k] = raw[k]?.message ?? fallback?.[k] ?? k;
+  // The whole catalogue, as MapML.js's load-locales.js, then any key this
+  // project reads that the catalogue lacks.
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k !== 'extName' && k !== 'extDescription') out[k] = v.message;
   }
-  return out;
+  for (const k of LOCALE_KEYS) {
+    out[k] ??= fallback?.[k] ?? k;
+  }
+  return out as unknown as Locale;
 }
 
 /**
- * The five bundled locales.
+ * The two built-in locales.
  *
- * `localeEn` is built first (no fallback); every other bundle falls
- * back to it for keys the vendored JSON hasn't been updated for. Frozen
+ * `localeEn` is built first (no fallback); `localeFr` falls back to it
+ * for keys the generated JSON lacks. Frozen
  * so authors can't accidentally mutate a shared object — mirrors
  * MapML.js's `M.options.localeEn` (a deep-copy taken at init time).
  */
 export const localeEn: Locale = Object.freeze(flatten(enRaw as RawLocale));
 export const localeFr: Locale = Object.freeze(flatten(frRaw as RawLocale, localeEn));
-export const localeJa: Locale = Object.freeze(flatten(jaRaw as RawLocale, localeEn));
-export const localeSv: Locale = Object.freeze(flatten(svRaw as RawLocale, localeEn));
-export const localeUk: Locale = Object.freeze(flatten(ukRaw as RawLocale, localeEn));
 
 /**
- * Map of bundled locale tags → `Locale`. Used by {@link getViewerLocale}
- * to build the `:lang()` selector chain (`:lang(fr)`, `:lang(ja)`…)
- * and to look up the corresponding bundle when a viewer matches.
+ * Map of built-in locale tags → `Locale`, in MapML.js `_setLocale`'s
+ * order. Used by {@link getViewerLocale} to match the viewer against
+ * `:lang(fr)` then `:lang(en)`.
  */
 export const BUNDLED_LOCALES: Readonly<Record<string, Locale>> = Object.freeze({
-  en: localeEn,
   fr: localeFr,
-  ja: localeJa,
-  sv: localeSv,
-  uk: localeUk
+  en: localeEn
 });
 
 /** Default locale, used as a fallback when nothing better matches. */
 export const defaultLocale: Locale = localeEn;
 
 /**
- * Pick a bundled locale by BCP-47 tag, matching only the primary
- * subtag (e.g. `fr-CA` → `fr`). Falls back to English when nothing
- * matches.
- *
- * Used by {@link M} at module init to seed `M.options.locale` from
- * `navigator.language`.
- */
-export function pickLocale(lang: string | undefined | null): Locale {
-  if (!lang) return defaultLocale;
-  const primary = lang.toLowerCase().split('-')[0]!;
-  return BUNDLED_LOCALES[primary] ?? defaultLocale;
-}
-
-/**
  * The `M.options` singleton, MapML.js-parity.
  *
  * `locale` is a mutable, plain (unfrozen) object so `<map-options>`
  * runtime overrides can write into it via {@link applyMapOptionsOverride}.
- * The five `locale{Lang}` bundles are frozen copies of the vendored
+ * `localeEn` and `localeFr` are frozen copies of the generated
  * strings and never change after module load.
  *
  * Note: authors can inspect or replace `M.options.locale` directly, but
@@ -382,9 +365,6 @@ export interface MOptions {
   locale: Locale;
   localeEn: Locale;
   localeFr: Locale;
-  localeJa: Locale;
-  localeSv: Locale;
-  localeUk: Locale;
   /**
    * Default coordinate system used by the context menu's “Copy →
    * Extent” item. Mirrors MapML.js's `M.options.defaultExtCoor`
@@ -443,13 +423,8 @@ export interface MOptions {
 
 /** Deep-copy so `M.options.locale` is mutable independent of the frozen bundles. */
 function cloneLocale(src: Locale): Locale {
-  const out = {} as Locale;
-  for (const k of LOCALE_KEYS) out[k] = src[k];
-  return out;
+  return { ...src };
 }
-
-const _initialLocale: Locale =
-  typeof navigator !== 'undefined' ? pickLocale(navigator.language) : defaultLocale;
 
 /**
  * The `M` compatibility singleton. Mirrors MapML.js's `window.M` so
@@ -493,12 +468,9 @@ export interface MSingleton {
 
 export const M: MSingleton = {
   options: {
-    locale: cloneLocale(_initialLocale),
+    locale: cloneLocale(defaultLocale),
     localeEn,
     localeFr,
-    localeJa,
-    localeSv,
-    localeUk,
     // MapML.js parity: `src/mapml/DefaultMapOptions.js` sets these to
     // `'pcrs'` and `'gcrs'` respectively. The context-menu Copy items
     // read the live value from `M.options` at click time so pages that
@@ -525,10 +497,10 @@ export const M: MSingleton = {
  * `Object.assign(M.options, JSON.parse(mapOptions.innerHTML))` in
  * `MapML.js/src/mapml/GlobalM.js`.
  *
- * Authors typically use this to ship a bespoke `locale` bundle
- * (e.g. Ukrainian for `<mapml-viewer lang="browser-language">` when
- * `navigator.language` is `uk`), replacing the browser-picked default
- * entirely — merge semantics are per-key on `M.options.locale`, not on
+ * Authors (or mapml-extension, for the user's language) use this to
+ * supply a language other than English and French (e.g. Ukrainian for
+ * `<mapml-viewer lang="browser-language">`), replacing the English
+ * default entirely — merge semantics are per-key on `M.options.locale`, not on
  * the individual entries within, so partial overrides drop unlisted
  * strings.
  *
@@ -567,15 +539,15 @@ export function applyMapOptionsOverride(): void {
 
 /**
  * Resolve a viewer's active `Locale` using MapML.js's `_setLocale`
- * semantics: match the element against `:lang(tag)` for every bundled
- * language, and fall back to `M.options.locale` (the browser-picked or
- * `<map-options>`-injected default) when no bundled tag matches.
+ * semantics: match the element against `:lang(fr)` then `:lang(en)`,
+ * and fall back to `M.options.locale` (English, or a
+ * `<map-options>`-injected locale) when neither matches.
  *
  * `:lang()` matching automatically respects the ancestor `lang`
  * attribute chain, so `<html lang="fr"> ... <mapml-viewer>` picks
  * French even without a `lang` on the viewer itself. `<mapml-viewer
  * lang="browser-language">` intentionally doesn't match any bundled
- * `:lang(…)`, so it falls through to `M.options.locale` — the same
+ * `:lang()`, so it falls through to `M.options.locale` — the same
  * escape hatch MapML.js uses.
  */
 export function getViewerLocale(viewer: Element): Locale {

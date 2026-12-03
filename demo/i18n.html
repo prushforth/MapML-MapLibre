@@ -2,16 +2,9 @@
 <!--
   Fixture for tests/i18n.spec.ts.
 
-  Three <mapml-viewer> instances, each with a different `lang` attribute
-  that maps onto one of the bundled locales (en / fr / uk). Mirrors the
-  three-viewer setup in
-  ../MapML.js/test/e2e/mapml-viewer/localization.html
-  so the ported test suite matches upstream test structure closely.
-
-  <html lang="en"> at the top provides the browser-locale fallback
-  path — a viewer with no `lang` (or `lang="browser-language"`) would
-  inherit English here. We don't include such a viewer in this fixture
-  because we test that mechanism in demo/i18n-options.html instead.
+  Two <mapml-viewer> instances, lang="en" and lang="fr": the two languages
+  built in, as in MapML.js. Any other language comes from a <map-options>
+  in <head> (see demo/i18n-options.html).
 -->
 <html lang="en">
   <head>
@@ -80,28 +73,5 @@
       </map-layer>
     </mapml-viewer>
 
-    <mapml-viewer
-      data-testid="ukrainian"
-      lang="uk"
-      projection="OSMTILE"
-      zoom="2"
-      lat="0"
-      lon="0"
-      controls
-    >
-      <map-layer label="OpenStreetMap" checked>
-        <map-link
-          rel="license"
-          href="https://www.openstreetmap.org/copyright"
-          title="© OSM"
-        ></map-link>
-        <map-extent units="OSMTILE" checked>
-          <map-input name="z" type="zoom" min="0" max="19"></map-input>
-          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
-          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
-          <map-link rel="tile" tref="https://tile.openstreetmap.org/{z}/{x}/{y}.png"></map-link>
-        </map-extent>
-      </map-layer>
-    </mapml-viewer>
   </body>
 </html>

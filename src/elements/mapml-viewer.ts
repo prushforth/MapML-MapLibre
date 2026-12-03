@@ -3416,6 +3416,8 @@ export interface HistoryEntry {
  */
 function mapmlLocaleToMapLibre(locale: Locale): Record<string, string> {
   return {
+    // The canvas's aria-label (MapLibre's default: "Map").
+    'Map.Title': locale.viewMap,
     'NavigationControl.ZoomIn': locale.btnZoomIn,
     'NavigationControl.ZoomOut': locale.btnZoomOut,
     'FullscreenControl.Enter': locale.btnFullScreen,

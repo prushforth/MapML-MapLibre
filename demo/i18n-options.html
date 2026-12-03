@@ -1,6 +1,7 @@
 <!doctype html>
 <!--
-  Fixture for the <map-options> runtime-override test in tests/i18n.spec.ts.
+  Demo of a <map-options> locale override (tested for every implementation
+  by mapml-test's mapml-viewer/localization.test.js).
 
   A <template> in <head> wraps the <map-options> element so its JSON
   innerHTML survives HTML parsing untouched. An inline <script> runs
@@ -12,7 +13,7 @@
   Matches MapML.js's src/mapml/GlobalM.js behaviour exactly:
     Object.assign(M.options, JSON.parse(mapOptions.innerHTML))
 
-  The viewer uses `lang="browser-language"` so `:lang(en|fr|ja|sv|uk)`
+  The viewer uses `lang="browser-language"` so `:lang(en|fr)`
   does not match — it falls through to `M.options.locale`, which is
   now the injected bundle. Same escape hatch MapML.js uses so authors
   can ship arbitrary languages without pre-bundling them.

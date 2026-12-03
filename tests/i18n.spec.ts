@@ -1,65 +1,22 @@
 import { expect, test, type Page } from './hermetic-test';
 
 /**
- * MapML-MapLibre's own locale bundles. What every implementation shares
- * (the en/fr/injected locales reaching the context menus, layer control,
- * controls, attribution, geolocate control, popups and shortcuts dialog) is
- * tested by mapml-test's mapml-viewer/localization.test.js. What remains here
- * is particular to MapML-MapLibre:
+ * What stays of MapML-MapLibre's locale tests. The locales themselves (en
+ * and fr built in from mapml-extension, `:lang()` resolution, `<map-options>`,
+ * English as the default whatever the browser's language) and where their
+ * strings appear are tested for every implementation by mapml-test's
+ * mapml-viewer/localization.test.js. What remains here is particular to
+ * MapML-MapLibre:
  *
- *   1. It bundles ja, sv and uk as well as en and fr, all with the same keys.
- *   2. `M.options` exposes each bundle, frozen.
- *   3. A viewer matching `:lang(uk)` picks the bundled Ukrainian locale.
- *   4. A `<map-options>` locale replaces `M.options.locale` and leaves the
- *      English bundle alone.
- *   5. The user-location dot is a tab stop after the map canvas.
+ *   1. `M.options` holds `locale`, `localeEn` and `localeFr`, the latter two
+ *      frozen.
+ *   2. The user-location dot is a tab stop after the map canvas.
  *
- * Fixtures:
- *   - `demo/i18n.html`         — 3 viewers, `lang="en"|"fr"|"uk"`.
- *   - `demo/i18n-options.html` — 1 viewer, `lang="browser-language"`,
- *                                 with `<map-options>` in `<head>`
- *                                 supplying a bespoke locale.
+ * Fixture: `demo/i18n.html` — 2 viewers, `lang="en"|"fr"`.
  */
 
-/** Each viewer's (by data-testid) cmBack, from its bundle. */
-const EXPECTED = {
-  english: { cmBack: 'Back' },
-  french: { cmBack: 'Retour' },
-  ukrainian: { cmBack: 'Повернутися назад' }
-} as const;
-
-const LANGUAGES = ['english', 'french', 'ukrainian'] as const;
-
-// ---------------------------------------------------------------------------
-// Invariants & M globals
-// ---------------------------------------------------------------------------
-
-test.describe('locale — invariants and M globals', () => {
-  test('every bundled locale exposes the same keys as English', async ({ page }) => {
-    await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
-    await page.waitForFunction(
-      () => (window as unknown as { M?: { options: unknown } }).M !== undefined
-    );
-
-    const result = await page.evaluate(() => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const opts = (window as any).M.options;
-      return {
-        enKeys: Object.keys(opts.localeEn).sort(),
-        localeFr: Object.keys(opts.localeFr).sort(),
-        localeJa: Object.keys(opts.localeJa).sort(),
-        localeSv: Object.keys(opts.localeSv).sort(),
-        localeUk: Object.keys(opts.localeUk).sort()
-      };
-    });
-
-    expect(result.localeFr, 'localeFr keys').toEqual(result.enKeys);
-    expect(result.localeJa, 'localeJa keys').toEqual(result.enKeys);
-    expect(result.localeSv, 'localeSv keys').toEqual(result.enKeys);
-    expect(result.localeUk, 'localeUk keys').toEqual(result.enKeys);
-  });
-
-  test('M.options exposes locale + one bundle per language and freezes the bundles', async ({
+test.describe('locale — M globals', () => {
+  test('M.options exposes locale + the English and French bundles, frozen', async ({
     page
   }) => {
     await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
@@ -75,8 +32,7 @@ test.describe('locale — invariants and M globals', () => {
         localeIsPlainObject:
           typeof opts.locale === 'object' && typeof opts.locale.cmBack === 'string',
         localeEnFrozen: Object.isFrozen(opts.localeEn),
-        localeFrFrozen: Object.isFrozen(opts.localeFr),
-        localeUkFrozen: Object.isFrozen(opts.localeUk)
+        localeFrFrozen: Object.isFrozen(opts.localeFr)
       };
     });
 
@@ -88,39 +44,17 @@ test.describe('locale — invariants and M globals', () => {
         'featureIndexOverlayOption',
         'locale',
         'localeEn',
-        'localeFr',
-        'localeJa',
-        'localeSv',
-        'localeUk'
+        'localeFr'
       ].sort()
     );
     expect(shape.localeIsPlainObject).toBe(true);
     expect(shape.localeEnFrozen).toBe(true);
     expect(shape.localeFrFrozen).toBe(true);
-    expect(shape.localeUkFrozen).toBe(true);
   });
 });
 
 // ---------------------------------------------------------------------------
-// Per-viewer resolution
-// ---------------------------------------------------------------------------
-
-test.describe('locale — per-viewer :lang() resolution', () => {
-  test('each viewer picks the bundle matching its lang attribute', async ({ page }) => {
-    await page.goto('/demo/i18n.html', { waitUntil: 'networkidle' });
-    for (const lang of LANGUAGES) {
-      const viewer = page.getByTestId(lang);
-      const active = await viewer.evaluate((el) => {
-        const v = el as unknown as { locale: Record<string, string> };
-        return v.locale.cmBack;
-      });
-      expect(active, `${lang} → cmBack`).toBe(EXPECTED[lang].cmBack);
-    }
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Geolocate (MapML.js Test 6)
+// Geolocate
 // ---------------------------------------------------------------------------
 
 test.describe('locale — geolocate control', () => {

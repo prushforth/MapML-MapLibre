@@ -1,13 +1,14 @@
-// Regenerates the vendored locale files under `src/i18n/_locales/` from the
+// Regenerates the locale files under `src/i18n/_locales/` from the
 // `mapml-extension` devDependency, which is the single upstream source of
 // truth for all MapML UI strings (see src/i18n/locale.ts).
 //
-// Run via `npm run sync:locales`. The generated files are committed so
-// `tsc` / vitest / offline builds keep working without a network fetch.
+// Runs on postinstall, prebuild and typecheck (`npm run sync:locales`). The
+// generated files are gitignored: every build takes the strings of the
+// mapml-extension commit package-lock.json pins, as MapML.js's build does.
 //
 // Fail-safe: if the installed upstream is missing any key this project
 // consumes (`LOCALE_KEYS` in locale.ts), the script aborts WITHOUT writing,
-// so a stale upstream can never silently drop strings from the vendored copy.
+// so a stale upstream can never silently drop strings from the generated copy.
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -16,9 +17,11 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
 
-const LANGS = ['en', 'fr', 'ja', 'sv', 'uk'];
+// Only English and French are built in, as in MapML.js (load-locales.js);
+// other languages come from a <map-options> at runtime.
+const LANGS = ['en', 'fr'];
 const upstreamDir = resolve(repoRoot, 'node_modules/mapml-extension/src/_locales');
-const vendoredDir = resolve(repoRoot, 'src/i18n/_locales');
+const generatedDir = resolve(repoRoot, 'src/i18n/_locales');
 
 function fail(msg) {
   console.error(`sync:locales — ${msg}`);
@@ -60,7 +63,7 @@ for (const lang of LANGS) {
   }
   // Round-trip through JSON.parse to validate and normalize formatting.
   const raw = JSON.parse(readFileSync(src, 'utf8'));
-  const destDir = resolve(vendoredDir, lang);
+  const destDir = resolve(generatedDir, lang);
   if (!existsSync(destDir)) mkdirSync(destDir, { recursive: true });
   writeFileSync(
     resolve(destDir, 'messages.json'),

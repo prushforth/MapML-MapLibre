@@ -548,18 +548,17 @@ Full MapML.js localisation model ported.
 **Model** (mirrors MapML.js's `_setLocale` in `src/mapml-viewer.js` +
 `GlobalM.js`):
 
-- Five bundles are frozen at module load and exposed on the `M`
-  singleton (`M.options.localeEn` / `localeFr` / `localeJa` / `localeSv` /
-  `localeUk`). MapML.js only bundles `localeEn` + `localeFr`; we ship
-  more, but the shape is identical.
-- `M.options.locale` starts as the bundle that best matches
-  `navigator.language`, defaulting to English. Overridable at load time
-  by a `<map-options>` element in `<head>` whose `innerHTML` is a JSON
-  object with a `locale` field — same `Object.assign(M.options, …)`
-  semantics MapML.js uses.
+- English and French are built in, as in MapML.js, generated from
+  mapml-extension at install/build time, frozen at module load and
+  exposed as `M.options.localeEn` / `localeFr`.
+- `M.options.locale` starts as English, whatever the browser's language.
+  Any other language comes from a `<map-options>` element in `<head>`
+  whose `innerHTML` is a JSON object with a `locale` field — same
+  `Object.assign(M.options, …)` semantics MapML.js uses (mapml-extension
+  injects one, standing in for a browser that implements MapML).
 - Per-viewer, `getViewerLocale(viewer)` matches the viewer against the
-  CSS `:lang()` selector for every bundled tag and falls through to
-  `M.options.locale` when no bundled tag matches — `<html lang="…">`
+  CSS `:lang(fr)` / `:lang(en)` selectors and falls through to
+  `M.options.locale` when neither matches — `<html lang="…">`
   and `lang="browser-language"` both work as in MapML.js.
 - `window.M` is attached as a compatibility escape hatch so pages that
   inspect `M.options.locale` from author JS keep working.
@@ -600,21 +599,13 @@ Full MapML.js localisation model ported.
     before reaching the top-left controls — matches the natural tab
     order Leaflet Markers give MapML.js (`keyboard: true` default).
 
-**Tests**: [tests/i18n.spec.ts](tests/i18n.spec.ts) ports each block of
-MapML.js's `test/e2e/mapml-viewer/localization.test.js`, adapted to our
-control set (Tests 1–4 + 6, plus a `<html lang>` inheritance case and
-an M-options invariants block). Coverage across en / fr / uk on
-[demo/i18n.html](demo/i18n.html), plus a runtime `<map-options>` override
-on [demo/i18n-options.html](demo/i18n-options.html).
+**Tests**: mapml-test's `test/e2e/mapml-viewer/localization.test.js`
+covers the model and the localised surfaces for every implementation;
+[tests/i18n.spec.ts](tests/i18n.spec.ts) keeps only the `M.options`
+shape and the user-location dot's tab stop.
 
 ### Remaining gaps
 
-- **Attribution keyboard-shortcuts dialog** — MapML.js's
-  `AttributionButton` injects a `<dialog class="shortcuts-dialog">` with
-  the `kbdShortcuts` / `kbdMovement` tables plus an opener link in the
-  attribution popover. Not ported yet. When it lands, extend `Locale`
-  with `kbdShortcuts`, `kbdMovement`, `kbd*` (all already in the
-  vendored `mapml-extension` bundle) and consume them.
 - **Geolocate: visible last-known tooltip** — for the BACKGROUND
   state, MapML.js/Leaflet still shows a hover-only tooltip; we set
   `title` + `aria-label` on the dot (both hover + AT visible) but
