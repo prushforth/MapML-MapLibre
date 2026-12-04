@@ -1013,8 +1013,8 @@ link, then the nav bar.
   - [tests/wms-query.spec.ts:649](../tests/wms-query.spec.ts) —
     *"single-feature response still renders as `1/1` with prev/next
     disabled (feature-click parity)"*
-  - [tests/map-feature.spec.ts](../tests/map-feature.spec.ts) —
-    static-feature popup keyboard tests (14 cases).
+  - mapml-test's core/popupTabNavigation.test.js — static-feature
+    popup keyboard tests.
 
 **Status**:
 | Implementation | Coverage | Notes |

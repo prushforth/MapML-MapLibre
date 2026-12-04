@@ -1206,14 +1206,6 @@ export class MapLibreRenderer implements MapRenderer {
     const map = this.#map;
     if (!map) return;
     this.#updateLinkPreviewFromCursor(e);
-    // While the content popup is open the hover popup is suppressed
-    // (see `#updateFeaturePopupFromCursor`); nothing to swap onto.
-    // Reset the cursor + retract state so a subsequent close of the
-    // content popup lands us in a clean baseline.
-    if (this.#featureContentPopup?.isOpen()) {
-      map.getCanvas().style.cursor = '';
-      return;
-    }
     // The pointer may still be inside a lower-stacked feature layer
     // (e.g. leaving a Point but still hovering the underlying Polygon
     // fill). Re-query and keep the popup up on that feature's caption
@@ -1309,6 +1301,9 @@ export class MapLibreRenderer implements MapRenderer {
     // retracts when that `<map-layer>` is unchecked / removed.
     this.#contentPopupSourceId =
       typeof feature.source === 'string' ? feature.source : null;
+    // Opening it retracted the tooltip; as MapML.js's sticky tooltip,
+    // which reopens on click, show it again under the pointer.
+    this.#updateFeaturePopupFromCursor(e);
   };
 
   /** Focus `featureEl`'s focus stop, if it is rendered. */
@@ -1952,7 +1947,20 @@ export class MapLibreRenderer implements MapRenderer {
     // instead of `focusFeature`: closing the popup by keyboard returns
     // focus to the map, not the feature. Dropping the source proxy makes
     // the close handler focus the canvas.
+    // A popup the pointer opened has no source stop; as MapML.js's
+    // `focusFeature`, a key that closes it still focuses its feature's.
+    const toFeature = (): void => {
+      if (this.#popupSourceItem !== null || this.#contentPopupIsQuery) return;
+      const featureEl = this.#contentPopupFeatureEl;
+      const index = this.#featureFocusIndex;
+      const item = featureEl && index ? index.getFeatureItem(featureEl) : undefined;
+      const proxy = item ? index?.proxyForItem(item.sourceId, item.featureId) : undefined;
+      if (item === undefined || proxy === undefined) return;
+      this.#popupSourceItem = item;
+      this.#popupSourceProxy = proxy;
+    };
     const closeToMap = (): void => {
+      toFeature();
       if (this.featureIndexOverlayActive) {
         this.#popupSourceProxy = null;
         this.#popupSourceItem = null;
@@ -1985,6 +1993,7 @@ export class MapLibreRenderer implements MapRenderer {
     if (isCloseButton && key === 'Tab' && !ev.shiftKey) {
       ev.preventDefault();
       ev.stopPropagation();
+      toFeature();
       this.#featureContentPopup?.remove();
       return;
     }
@@ -2024,25 +2033,15 @@ export class MapLibreRenderer implements MapRenderer {
   }
 
   /**
-   * Update (or open) the feature-caption popup with whatever the
-   * topmost captioned feature under the cursor is. No-op when nothing
-   * under the cursor carries a caption — MapLibre's own mouseleave
-   * will retract the popup once the pointer clears every feature
-   * layer.
-   *
-   * Suppressed entirely while the content popup is open, so the
-   * hover tooltip doesn't paint over the click-popup's text.
+   * Update (or open) the feature-caption popup with the name of the
+   * topmost interactive feature under the cursor. No-op when there is
+   * none — MapLibre's own mouseleave will retract the popup once the
+   * pointer clears every feature layer. As MapML.js's sticky Leaflet
+   * tooltip, it stays while a popup the pointer opened is open.
    */
   #updateFeaturePopupFromCursor(e: maplibregl.MapLayerMouseEvent): void {
     const map = this.#map;
     if (!map) return;
-    if (this.#featureContentPopup?.isOpen()) {
-      // Belt and braces — the content popup should have retracted
-      // this one on open, but a stale mousemove could re-open it
-      // between the click and the popup mounting into the DOM.
-      this.#featurePopup?.remove();
-      return;
-    }
     const caption = this.#pickTopFeatureAtCursor(e);
     if (caption === null) return;
     this.#ensureFeaturePopup().setLngLat(e.lngLat).setText(caption).addTo(map);
@@ -2050,18 +2049,23 @@ export class MapLibreRenderer implements MapRenderer {
 
   /**
    * Query every registered feature sub-layer at the cursor and return
-   * the topmost feature's caption. Preference order is
-   * point (circle) → linestring (line) → polygon (fill), matching
-   * MapML.js's Leaflet behaviour where marker DOM sits above vector
-   * SVG and so wins the tooltip race even when a background polygon
-   * covers the same pixel. Within each geometry role, painter order
-   * still applies (later-added layer on top). Returns `null` when
-   * nothing under the cursor carries a caption.
+   * the name of the topmost interactive feature (one with
+   * `<map-properties>` or a link, as MapML.js binds a tooltip only to
+   * those): its caption, else the locale's `dfFeatureCaption`.
+   * Preference order is point (circle) → linestring (line) → polygon
+   * (fill), matching MapML.js's Leaflet behaviour where marker DOM sits
+   * above vector SVG and so wins the tooltip race even when a
+   * background polygon covers the same pixel. Within each geometry
+   * role, painter order still applies (later-added layer on top).
+   * Returns `null` when no interactive feature is under the cursor.
    */
   #pickTopFeatureAtCursor(e: maplibregl.MapLayerMouseEvent): string | null {
-    const feature = this.#pickTopFeature(e, 'caption');
-    const caption = feature?.properties?.caption;
-    return typeof caption === 'string' && caption !== '' ? caption : null;
+    const feature = this.#pickTopFeature(e, ['propertiesHtml', 'linkHref']);
+    if (feature === null) return null;
+    const caption = feature.properties?.caption;
+    return typeof caption === 'string' && caption !== ''
+      ? caption
+      : this.#mapmlLocale.dfFeatureCaption;
   }
 
   /**

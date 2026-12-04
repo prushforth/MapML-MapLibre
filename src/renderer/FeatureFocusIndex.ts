@@ -393,6 +393,11 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     return true;
   }
 
+  /** The focus proxy registered for the given (source, feature) pair. */
+  proxyForItem(sourceId: string, featureId: number): HTMLElement | undefined {
+    return this.#entries.get(FeatureFocusIndex.#keyOf(sourceId, featureId))?.proxy;
+  }
+
   /**
    * Look up the {@link FeatureFocusItem} registered for the given
    * (source, feature) pair. Returns `undefined` when nothing matches.
@@ -436,7 +441,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
         break;
       }
     }
-    if (entry === undefined) return false;
+    if (entry === undefined || !FeatureFocusIndex.#isStop(entry.item)) return false;
     const idx = this.#sorted.indexOf(entry);
     if (idx >= 0) {
       this.#setCurrent(idx);
@@ -631,6 +636,15 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     return btn;
   }
 
+  /**
+   * Whether an item is a focus stop: a sub-part, or a feature with a popup
+   * or a link (MapML.js geometry.js `updateInteraction` indexes
+   * `onEachFeature || link`).
+   */
+  static #isStop(item: FeatureFocusItem): boolean {
+    return item.partIndex !== undefined || item.hasPopup || item.hasLink;
+  }
+
   static #keyOf(sourceId: string, featureId: number, partIndex?: number): string {
     return `${sourceId}\0${featureId}\0${partIndex ?? ''}`;
   }
@@ -679,7 +693,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
       // MapLibre sub-layers so proxies for out-of-zoom features are
       // hidden as well.
       const z = wholeMapmlZoom(this.#toMapmlZoom(map.getZoom()));
-      if (z < item.min || z > item.max) {
+      if (z < item.min || z > item.max || !FeatureFocusIndex.#isStop(item)) {
         proxy.remove();
         entry.inbound = false;
         entry.dist = Infinity;
