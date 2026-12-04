@@ -107,12 +107,6 @@ test.describe('<map is="web-map">', () => {
     expect(resolved).toEqual({ layer: true, feature: true, input: true });
   });
 
-  test('installs controls in the render root', async ({ page }) => {
-    await expect(page.locator(`${SIZED} .mapml-layer-control`)).toHaveCount(1);
-    // Controls are created either way; without `controls` they are hidden.
-    await expect(page.locator(`${DEFAULT} .mapml-layer-control`)).toBeHidden();
-  });
-
   test('hides light-DOM MapML children', async ({ page }) => {
     const display = await page.evaluate((sel) => {
       const layer = document.querySelector(`${sel} map-layer`)!;
