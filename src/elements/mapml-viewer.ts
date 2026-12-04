@@ -2795,7 +2795,13 @@ ${debugOverlayCss}`;
     this.#renderer.addControl(this.#controls.featureIndexControl, 'top-right');
 
     // bottom-left: scale
-    this.#controls.scale = new MapmlScaleControl({ unit: 'metric' });
+    // M.options.announceScale, normalised as MapML.js's _createControls.
+    const scale = M.options.announceScale;
+    const metric =
+      scale === 'metric' || (scale !== 'imperial' && scale?.metric !== false);
+    this.#controls.scale = new MapmlScaleControl({
+      unit: metric ? 'metric' : 'imperial'
+    });
     this.#renderer.addControl(this.#controls.scale, 'bottom-left');
 
     // top-left: zoom, search, reload, fullscreen. Search is opt-in (hidden

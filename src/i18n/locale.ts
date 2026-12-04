@@ -400,6 +400,14 @@ export interface MOptions {
    */
   announceMovement: boolean;
   /**
+   * The scale bar's units. Mirrors MapML.js's `M.options.announceScale`
+   * (`src/mapml/DefaultMapOptions.js`): `'metric'`, `'imperial'`, or
+   * `{ metric, imperial }`. As in MapML.js, the bar and its spoken
+   * description are metric unless `metric` is `false`. Read when a
+   * viewer creates its controls.
+   */
+  announceScale: 'metric' | 'imperial' | { metric?: boolean; imperial?: boolean };
+  /**
    * Feature-index accessibility overlay preference. Tri-state:
    *   - `'on'`  — force the overlay on, overriding author markup / UI.
    *   - `'off'` — force it off, overriding author markup / UI.
@@ -483,6 +491,8 @@ export const M: MSingleton = {
     // writing `M.options.announceMovement = true` before mounting a
     // `<mapml-viewer>`.
     announceMovement: false,
+    // MapML.js parity: `src/mapml/DefaultMapOptions.js#announceScale`.
+    announceScale: { metric: true, imperial: false },
     // Tri-state feature-index overlay preference; no preference by
     // default. Legacy boolean `<map-options>` values are migrated in
     // `applyMapOptionsOverride`.

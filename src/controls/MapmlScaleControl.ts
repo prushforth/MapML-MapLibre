@@ -23,8 +23,50 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
  * Port of `MapML.js/src/mapml/control/ScaleBar.js`. The class name of
  * the hidden output element (`mapml-screen-reader-output-scale`) is
  * kept identical so existing CSS and Playwright selectors carry over.
+ *
+ * The ruler is measured and rounded as Leaflet's `Control.Scale` does
+ * (mapml-test docs/CONTRACT.md, "Scale bar"), not as MapLibre's: the
+ * distance across `maxWidth` px from the map's LEFT edge, at half its
+ * height, where MapLibre measures `maxWidth` px centred on the map. In
+ * a conic CRS the scale varies across the view, so in CBMTILE at zoom 0
+ * MapLibre's ruler read 3000 km where MapML.js's reads 2000 km.
  */
+/** Leaflet's `CRS.Earth.R`, which every MapML.js CRS uses for `map.distance`. */
+const EARTH_RADIUS = 6371000;
+
 export class MapmlScaleControl extends maplibregl.ScaleControl {
+  /**
+   * Leaflet's `Control.Scale._update`, replacing MapLibre's centred
+   * measurement. MapLibre's `onAdd` binds this to `move`.
+   */
+  override _onMove = (): void => {
+    const map = this._map;
+    const container = this._container;
+    if (!map || !container) return;
+    const maxWidth = this.options.maxWidth ?? 100;
+    const y = map.getContainer().clientHeight / 2;
+    const maxMeters = leafletDistance(
+      map.unproject([0, y]),
+      map.unproject([maxWidth, y])
+    );
+    if (!maxMeters) return;
+    if (this.options.unit === 'imperial') {
+      const maxFeet = maxMeters * 3.2808399;
+      if (maxFeet > 5280) {
+        const maxMiles = maxFeet / 5280;
+        const miles = getRoundNum(maxMiles);
+        setScale(container, maxWidth, `${miles} mi`, miles / maxMiles);
+      } else {
+        const feet = getRoundNum(maxFeet);
+        setScale(container, maxWidth, `${feet} ft`, feet / maxFeet);
+      }
+    } else {
+      const meters = getRoundNum(maxMeters);
+      const label = meters < 1000 ? `${meters} m` : `${meters / 1000} km`;
+      setScale(container, maxWidth, label, meters / maxMeters);
+    }
+  };
+
   #output: HTMLOutputElement | undefined;
   #canvasFocusHandler: (() => void) | undefined;
   #moveHandler: (() => void) | undefined;
@@ -103,7 +145,8 @@ export class MapmlScaleControl extends maplibregl.ScaleControl {
     const rulerText = (container.textContent ?? '').replace(/\u00A0/g, ' ').trim();
     if (!rulerText) return;
 
-    const widthPx = container.getBoundingClientRect().width;
+    // The ruler's width as set, as MapML.js reads Leaflet's.
+    const widthPx = parseFloat(container.style.width);
     const unit = (this.options.unit ?? 'metric') as 'metric' | 'imperial' | 'nautical';
     const description = formatScaleDescription(widthPx, rulerText, unit);
     if (!description) return;
@@ -159,6 +202,33 @@ export function formatScaleDescription(
   const cm = round1((widthPx / dpi) * 2.54);
   const ground = expandUnits(rulerText, unit);
   return `${cm} centimeters to ${ground}`;
+}
+
+/** Leaflet's `CRS.Earth.distance` (haversine). */
+function leafletDistance(a: maplibregl.LngLat, b: maplibregl.LngLat): number {
+  const rad = Math.PI / 180;
+  const lat1 = a.lat * rad;
+  const lat2 = b.lat * rad;
+  const sinDLat = Math.sin(((b.lat - a.lat) * rad) / 2);
+  const sinDLon = Math.sin(((b.lng - a.lng) * rad) / 2);
+  const h = sinDLat * sinDLat + Math.cos(lat1) * Math.cos(lat2) * sinDLon * sinDLon;
+  return EARTH_RADIUS * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+/** Leaflet's `Control.Scale._getRoundNum`: 1, 2, 3 or 5 times a power of ten. */
+function getRoundNum(num: number): number {
+  const pow10 = Math.pow(10, `${Math.floor(num)}`.length - 1);
+  let d = num / pow10;
+  d = d >= 10 ? 10 : d >= 5 ? 5 : d >= 3 ? 3 : d >= 2 ? 2 : 1;
+  return pow10 * d;
+}
+
+/** Leaflet's `Control.Scale._updateScale`, with MapLibre's non-breaking space. */
+function setScale(container: HTMLElement, maxWidth: number, label: string, ratio: number): void {
+  const width = `${Math.round(maxWidth * ratio)}px`;
+  if (container.style.width !== width) container.style.width = width;
+  const text = label.replace(' ', '\u00a0');
+  if (container.textContent !== text) container.textContent = text;
 }
 
 function round1(v: number): number {
