@@ -521,11 +521,8 @@ Sources of truth:
 - Element: [src/elements/map-caption.ts](src/elements/map-caption.ts)
 - Observer + sync: `#installCaptionObserver` / `#syncCaptionAriaLabel`
   in [src/elements/mapml-viewer.ts](src/elements/mapml-viewer.ts)
-- Fixtures: [demo/map-caption.html](demo/map-caption.html),
-  [demo/map-caption-author-label.html](demo/map-caption-author-label.html)
-- Tests: [tests/map-caption.spec.ts](tests/map-caption.spec.ts) —
-  7 tests porting MapML.js's
-  `test/e2e/mapml-viewer/mapml-viewerCaption.test.js`.
+- Tests: mapml-test `test/e2e/mapml-viewer/mapml-viewerCaption.test.js`
+  (moved there from tests/map-caption.spec.ts).
 
 ### Remaining gaps
 
