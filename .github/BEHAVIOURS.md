@@ -615,7 +615,7 @@ count is the same as the original.
 
 **MapML-MapLibre implementation**:
 - **Not yet covered** as a dedicated test. The extent's disabled-
-  cascade is exercised by [tests/disabled-out-of-view.spec.ts](../tests/disabled-out-of-view.spec.ts),
+  cascade is exercised by mapml-test's layers/multipleExtents.test.js,
   but query-link re-registration through checkbox toggling isn't
   independently pinned.
 
