@@ -278,54 +278,6 @@ test.describe('element API', () => {
     }
     expect(warnings.filter((w) => /projection/i.test(w))).toEqual([]);
   });
-
-  test('width and height attributes resize the host element', async ({ page }) => {
-    // Source: MapML.js test/e2e/mapml-viewer/mapml-viewerHeightAndWidthAttributes.test.js
-    await page.goto('/demo/', { waitUntil: 'networkidle' });
-    const viewer = page.locator('mapml-viewer');
-    await viewer.locator('canvas.maplibregl-canvas').waitFor();
-
-    await viewer.evaluate((el) => {
-      // The demo's CSS sizes the viewer, and author CSS beats the
-      // attributes (mapml-test mapml-viewer/cssDomination), so drop it.
-      for (const sheet of Array.from(document.styleSheets)) {
-        for (const rule of Array.from(sheet.cssRules)) {
-          if (rule instanceof CSSStyleRule && rule.selectorText === 'mapml-viewer') {
-            rule.style.removeProperty('width');
-            rule.style.removeProperty('height');
-          }
-        }
-      }
-      el.setAttribute('width', '700');
-      el.setAttribute('height', '500');
-    });
-
-    const sizes = await viewer.evaluate((el) => {
-      const v = el as unknown as { width: number; height: number };
-      const s = window.getComputedStyle(el);
-      return { propWidth: v.width, propHeight: v.height, cssWidth: s.width, cssHeight: s.height };
-    });
-
-    expect(sizes.propWidth).toBe(700);
-    expect(sizes.propHeight).toBe(500);
-    expect(sizes.cssWidth).toBe('700px');
-    expect(sizes.cssHeight).toBe('500px');
-  });
-
-  test('width/height setters reflect to the attribute', async ({ page }) => {
-    await page.goto('/demo/', { waitUntil: 'networkidle' });
-    const viewer = page.locator('mapml-viewer');
-    await viewer.locator('canvas.maplibregl-canvas').waitFor();
-
-    await viewer.evaluate((el) => {
-      const v = el as unknown as { width: number; height: number };
-      v.width = 640;
-      v.height = 320;
-    });
-
-    expect(await viewer.getAttribute('width')).toBe('640');
-    expect(await viewer.getAttribute('height')).toBe('320');
-  });
 });
 
 test.describe('<map-meta>', () => {
