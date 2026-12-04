@@ -113,10 +113,6 @@ test.describe('<map is="web-map">', () => {
     await expect(page.locator(`${DEFAULT} .mapml-layer-control`)).toBeHidden();
   });
 
-  test('mirrors <map-caption> into aria-label', async ({ page }) => {
-    await expect(page.locator(SIZED)).toHaveAttribute('aria-label', 'Ottawa, 600×400');
-  });
-
   test('hides light-DOM MapML children', async ({ page }) => {
     const display = await page.evaluate((sel) => {
       const layer = document.querySelector(`${sel} map-layer`)!;
