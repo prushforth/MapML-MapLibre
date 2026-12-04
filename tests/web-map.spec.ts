@@ -3,8 +3,8 @@
  *
  * Ports MapML.js's `test/e2e/api/domApi-web-map.test.js` scenarios:
  * the element upgrades, hosts its map chrome on a child div's shadow
- * root, honours the default object size + width/height attributes, and
- * its MapML children resolve it as their owning viewer.
+ * root, and its MapML children resolve it as their owning viewer. (Its
+ * sizing is in mapml-test web-map/mapHeightAndWidthAttributes.test.js.)
  */
 import { test, expect, type Page } from './hermetic-test';
 
@@ -32,26 +32,6 @@ test.describe('<map is="web-map">', () => {
     expect(await page.evaluate((sel) => document.querySelector(sel)!.shadowRoot, DEFAULT)).toBeNull();
     expect(await renderRootChildCount(page, DEFAULT)).toBeGreaterThan(0);
     await expect(page.locator(`${DEFAULT} canvas.maplibregl-canvas`)).toHaveCount(1);
-  });
-
-  test('applies the 300x150 default object size', async ({ page }) => {
-    const box = await page.locator(DEFAULT).boundingBox();
-    // 2px inset border on each axis, per the UA-iframe-like default.
-    expect(box?.width).toBeCloseTo(304, 0);
-    expect(box?.height).toBeCloseTo(154, 0);
-  });
-
-  test('honours width / height attributes', async ({ page }) => {
-    const box = await page.locator(SIZED).boundingBox();
-    expect(box?.width).toBeCloseTo(604, 0);
-    expect(box?.height).toBeCloseTo(404, 0);
-
-    await page.evaluate((sel) => {
-      document.querySelector(sel)!.setAttribute('width', '350');
-    }, SIZED);
-    await expect
-      .poll(async () => (await page.locator(SIZED).boundingBox())?.width)
-      .toBeCloseTo(354, 0);
   });
 
   test('exposes the same element API as <mapml-viewer>', async ({ page }) => {
