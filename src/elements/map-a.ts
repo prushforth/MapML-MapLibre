@@ -34,10 +34,11 @@ import type { MapmlViewer } from './mapml-viewer';
  * focus stops and links of their own, as their own SVG paths are in
  * MapML.js (see {@link import('../core/feature').featureIndexStops}).
  *
- * Deliberately out of scope for the first slice:
- *
- *   - Visited-state styling (MapML.js sets `.map-a-visited` + a
- *     purple stroke on the source path after activation).
+ * A linked feature is stroked in MapML.js's link colours, `#0000EE`
+ * and `#6c00a2` once followed (`linkVisited`, from
+ * {@link import('../core/featureLinks').markLinkVisited}), by the
+ * baseline of the line paint expressions
+ * ({@link import('../core/paintExpressions').DEFAULT_FEATURE_PAINT}).
  *
  * The link preview (MapML.js's `.mapml-link-preview` toast showing
  * the resolved `href`) is the renderer's, see `MapLibreRenderer`.

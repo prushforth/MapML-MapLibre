@@ -23,6 +23,7 @@ import { mapmlZxyTileRegistry } from './mapLibreZxyProtocol';
 import { toMapLibreZoom } from '../core/zoomScale';
 import {
   DEFAULT_FEATURE_PAINT,
+  withInlineStyle,
   type PaintOverrides
 } from '../core/paintExpressions';
 
@@ -711,8 +712,11 @@ describe('MapLibreFeatureHandle — setStyle', () => {
     };
     h.setStyle(overrides);
     expect(map.getPaintProperty(fill, 'fill-color')).toBe('#ff0000');
-    expect(map.getPaintProperty(line, 'line-color')).toBe('#00ff00');
-    expect(map.getPaintProperty(line, 'line-width')).toBe(2);
+    // a feature's inline style (a <map-span style>) comes first
+    expect(map.getPaintProperty(line, 'line-color')).toEqual(
+      withInlineStyle('line-color', '#00ff00')
+    );
+    expect(map.getPaintProperty(line, 'line-width')).toEqual(withInlineStyle('line-width', 2));
     expect(map.getPaintProperty(circle, 'circle-color')).toBe('#0000ff');
   });
 

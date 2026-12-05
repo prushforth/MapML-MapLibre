@@ -66,7 +66,7 @@ import { FeatureIndexOverlay } from '../renderer/FeatureIndexOverlay';
 import { featureIndexOverlayCss } from '../renderer/featureIndexOverlay.css';
 import { type Locale, getViewerLocale, M } from '../i18n/locale';
 import type { QueryFeatureProperties } from '../core/queryResponse';
-import { handleFeatureLink, readFeatureLink } from '../core/featureLinks';
+import { handleFeatureLink, markLinkVisited, readFeatureLink } from '../core/featureLinks';
 import { MapFeature } from './map-feature';
 import type { MapLayer } from './map-layer';
 import type { MapExtent } from './map-extent';
@@ -680,6 +680,13 @@ ${debugOverlayCss}`;
         // the `_self` in-place-replace semantics.
         const owningLayer =
           item.featureEl instanceof MapFeature ? item.featureEl.parentLayer : null;
+        // Draw the followed link in the visited colour.
+        if (
+          item.featureEl instanceof MapFeature &&
+          markLinkVisited(item.featureEl, link.linkHref)
+        ) {
+          owningLayer?.notifyFeaturesChanged();
+        }
         handleFeatureLink(this, owningLayer, link);
       }
     };

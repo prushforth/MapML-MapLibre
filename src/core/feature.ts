@@ -424,12 +424,14 @@ export function shapesToGeoJson(
 /**
  * One contiguous boundary run of a shape, split at `<map-span>`
  * boundaries. `className` is the span's `class` attribute for a
- * span-wrapped run, or `null` for a bare-text run (which inherits the
- * geometry's own class). Coordinates are in GCRS `[lon, lat]`.
+ * span-wrapped run, or `null` for a bare-text run or a span without
+ * one (which inherit the geometry's own class). Coordinates are in GCRS `[lon, lat]`.
  */
 export interface BoundarySegment {
   coordinates: [number, number][];
   className: string | null;
+  /** The span's inline `style` attribute, if any. */
+  style?: string | null;
 }
 
 /** Whether any `<map-coordinates>` inside `el` wraps a `<map-span>`. */
@@ -465,21 +467,31 @@ export function boundarySegmentsFromElement(
   closed = true
 ): BoundarySegment[] {
   const segments: BoundarySegment[] = [];
-  const toGcrs = (pts: [number, number][], className: string | null): void => {
+  const toGcrs = (
+    pts: [number, number][],
+    className: string | null,
+    style: string | null = null
+  ): void => {
     if (pts.length < 2) return;
     segments.push({
       coordinates: pts.map(([x, y]) => toGcrsPoint(x, y, cs, projection, zoom)),
-      className
+      className,
+      ...(style !== null ? { style } : {})
     });
   };
   for (const coords of el.querySelectorAll('map-coordinates')) {
     // The runs in document order: text (`className: null`) and spans.
-    const runs: { pts: [number, number][]; className: string | null }[] = [];
+    const runs: {
+      pts: [number, number][];
+      span: boolean;
+      className: string | null;
+      style?: string | null;
+    }[] = [];
     let textRun = '';
     const flushText = (): void => {
       const pts = pairs(parseCoordinatesText(textRun));
       textRun = '';
-      if (pts.length > 0) runs.push({ pts, className: null });
+      if (pts.length > 0) runs.push({ pts, span: false, className: null });
     };
     for (const node of Array.from(coords.childNodes)) {
       if (node.nodeType === node.ELEMENT_NODE) {
@@ -490,7 +502,12 @@ export function boundarySegmentsFromElement(
           flushText();
           const pts = pairs(parseCoordinatesText(elNode.textContent ?? ''));
           if (pts.length > 0) {
-            runs.push({ pts, className: elNode.getAttribute('class') });
+            runs.push({
+              pts,
+              span: true,
+              className: elNode.getAttribute('class'),
+              style: elNode.getAttribute('style')
+            });
           }
           continue;
         }
@@ -501,15 +518,15 @@ export function boundarySegmentsFromElement(
     const neighbour = (i: number): (typeof runs)[number] | undefined =>
       closed ? runs[(i + runs.length) % runs.length] : runs[i];
     runs.forEach((run, i) => {
-      if (run.className !== null) {
-        toGcrs(run.pts, run.className);
+      if (run.span) {
+        toGcrs(run.pts, run.className, run.style ?? null);
         return;
       }
       const prev = neighbour(i - 1);
       const next = neighbour(i + 1);
       const before =
-        prev && prev !== run && prev.className !== null ? prev.pts[prev.pts.length - 1] : undefined;
-      const after = next && next !== run && next.className !== null ? next.pts[0] : undefined;
+        prev && prev !== run && prev.span ? prev.pts[prev.pts.length - 1] : undefined;
+      const after = next && next !== run && next.span ? next.pts[0] : undefined;
       toGcrs([...(before ? [before] : []), ...run.pts, ...(after ? [after] : [])], null);
     });
   }

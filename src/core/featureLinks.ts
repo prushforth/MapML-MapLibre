@@ -16,6 +16,28 @@ export interface FeatureLinkProperties {
   linkType?: string;
   /** `<map-a inplace>` was present. */
   linkInplace?: boolean;
+  /** The link has been followed (MapML.js path.js `link.visited`). */
+  linkVisited?: boolean;
+}
+
+/** The `<map-a>`s whose links have been followed. */
+const visitedLinks = new WeakSet<Element>();
+
+/**
+ * Mark the `<map-a>`s of a feature that link to `href` as followed, so
+ * the feature is drawn in the visited link colour (MapML.js path.js sets
+ * `link.visited` and strokes the link's path `#6c00a2`). Returns whether
+ * any was newly marked, i.e. whether the feature needs drawing again.
+ */
+export function markLinkVisited(featureEl: Element, href: string): boolean {
+  let marked = false;
+  for (const a of featureEl.querySelectorAll('map-a')) {
+    if (a.getAttribute('href') === href && !visitedLinks.has(a)) {
+      visitedLinks.add(a);
+      marked = true;
+    }
+  }
+  return marked;
 }
 
 /**
@@ -54,6 +76,7 @@ export function featureLinkFromElement(a: Element | null): FeatureLinkProperties
   const type = a.getAttribute('type');
   if (type) out.linkType = type;
   if (a.hasAttribute('inplace')) out.linkInplace = true;
+  if (visitedLinks.has(a)) out.linkVisited = true;
   return out;
 }
 

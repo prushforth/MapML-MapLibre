@@ -441,7 +441,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
         break;
       }
     }
-    if (entry === undefined || !FeatureFocusIndex.#isStop(entry.item)) return false;
+    if (entry === undefined) return false;
     const idx = this.#sorted.indexOf(entry);
     if (idx >= 0) {
       this.#setCurrent(idx);
@@ -613,7 +613,12 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     // localized default heading (parity with the popup's h3 fallback).
     const label = item.caption !== '' ? item.caption : this.#locale.dfFeatureCaption;
     btn.setAttribute('aria-label', label);
+    // A feature with neither a link nor a popup is still a stop (MapML.js
+    // geometry.js `updateInteraction` indexes every feature, `onEachFeature`
+    // being always set), whose `<g>` has an aria-label and no role, which
+    // Chromium exposes as a group.
     if (item.hasLink) btn.setAttribute('role', 'link');
+    else if (item.partIndex === undefined && !item.hasPopup) btn.setAttribute('role', 'group');
     // Start non-tabbable; the refresh pass promotes the nearest
     // inbound entry to tabindex="0".
     btn.tabIndex = -1;
@@ -634,15 +639,6 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     // `pointer-events: none` on the container (see #installStyles).
     btn.style.pointerEvents = 'none';
     return btn;
-  }
-
-  /**
-   * Whether an item is a focus stop: a sub-part, or a feature with a popup
-   * or a link (MapML.js geometry.js `updateInteraction` indexes
-   * `onEachFeature || link`).
-   */
-  static #isStop(item: FeatureFocusItem): boolean {
-    return item.partIndex !== undefined || item.hasPopup || item.hasLink;
   }
 
   static #keyOf(sourceId: string, featureId: number, partIndex?: number): string {
@@ -693,7 +689,7 @@ export class FeatureFocusIndex implements FeatureIndexHost {
       // MapLibre sub-layers so proxies for out-of-zoom features are
       // hidden as well.
       const z = wholeMapmlZoom(this.#toMapmlZoom(map.getZoom()));
-      if (z < item.min || z > item.max || !FeatureFocusIndex.#isStop(item)) {
+      if (z < item.min || z > item.max) {
         proxy.remove();
         entry.inbound = false;
         entry.dist = Infinity;

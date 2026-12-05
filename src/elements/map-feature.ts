@@ -18,6 +18,7 @@ import {
   type FeatureCS,
   type FeatureShape
 } from '../core/feature';
+import { inlineStyleProperties } from '../core/paintExpressions';
 import {
   featureToGeoJson,
   type Mapml2GeojsonFeature,
@@ -359,7 +360,10 @@ export class MapFeature extends HTMLElement {
           out.push(...shapesToGeoJson([shape], this.cs, projection, fillProps, zoom));
         }
         for (const seg of boundarySegmentsFromElement(source, this.cs, projection, zoom, isPolygon)) {
-          const segProps: Record<string, unknown> = { ...perShape };
+          const segProps: Record<string, unknown> = {
+            ...perShape,
+            ...inlineStyleProperties(seg.style ?? null)
+          };
           if (seg.className !== null) {
             const segTokens = seg.className.trim().split(/\s+/).filter((t) => t !== '');
             // A span with an empty class inherits the geometry's class.

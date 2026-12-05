@@ -8,6 +8,7 @@ import type {
 } from '../core/RendererHandles';
 import {
   DEFAULT_FEATURE_PAINT,
+  withInlineStyle,
   type PaintOverrides
 } from '../core/paintExpressions';
 import type { MapLibreMapLike } from './mapLibreMap';
@@ -1254,7 +1255,18 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
           ['!', ['coalesce', ['get', 'boundaryEmitted'], false]]
         ]
       ]),
-      paint: { 'line-color': '#3388ff', 'line-width': 3, 'line-opacity': 1 },
+      paint: {
+        // Linked features take MapML.js's link colours (DEFAULT_FEATURE_PAINT)
+        'line-color': withInlineStyle(
+          'line-color',
+          DEFAULT_FEATURE_PAINT['line-color']
+        ) as maplibregl.ExpressionSpecification,
+        'line-width': withInlineStyle(
+          'line-width',
+          DEFAULT_FEATURE_PAINT['line-width']
+        ) as maplibregl.ExpressionSpecification,
+        'line-opacity': 1
+      },
       layout: { ...visLayout, 'line-join': 'round', 'line-cap': 'round' }
     });
     map.addLayer({
@@ -1269,8 +1281,12 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
       paint: {
         'circle-color': '#3388ff',
         'circle-radius': 5,
-        'circle-stroke-color': '#ffffff',
-        'circle-stroke-width': 2
+        'circle-stroke-color': DEFAULT_FEATURE_PAINT[
+          'circle-stroke-color'
+        ] as maplibregl.ExpressionSpecification,
+        'circle-stroke-width': DEFAULT_FEATURE_PAINT[
+          'circle-stroke-width'
+        ] as maplibregl.ExpressionSpecification
       },
       layout: visLayout
     });
@@ -1315,12 +1331,18 @@ export class MapLibreFeatureHandle implements FeatureRendererLayer {
       map.setPaintProperty(
         line,
         'line-color',
-        overrides.line['line-color'] ?? DEFAULT_FEATURE_PAINT['line-color']
+        withInlineStyle(
+          'line-color',
+          overrides.line['line-color'] ?? DEFAULT_FEATURE_PAINT['line-color']
+        )
       );
       map.setPaintProperty(
         line,
         'line-width',
-        overrides.line['line-width'] ?? DEFAULT_FEATURE_PAINT['line-width']
+        withInlineStyle(
+          'line-width',
+          overrides.line['line-width'] ?? DEFAULT_FEATURE_PAINT['line-width']
+        )
       );
       // `line-dasharray` has no meaningful baseline (undefined → solid).
       // Only push when the override provides a value — otherwise let

@@ -1148,7 +1148,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
       // The feature's own link is the one wrapping its geometry as a
       // whole, not whichever its first shape has.
       const featureProps: Record<string, unknown> = { ...props };
-      for (const key of ['linkHref', 'linkTarget', 'linkType', 'linkInplace']) {
+      for (const key of ['linkHref', 'linkTarget', 'linkType', 'linkInplace', 'linkVisited']) {
         delete featureProps[key];
       }
       const featureLink = stops !== null ? featureLinkFromElement(stops.link) : null;

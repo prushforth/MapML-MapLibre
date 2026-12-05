@@ -136,16 +136,27 @@ export interface PaintDefaults {
 export const DEFAULT_FEATURE_PAINT: PaintDefaults = {
   'fill-color': '#3388ff',
   'fill-opacity': 0.2,
-  'line-color': '#3388ff',
+  'line-color': linkPaint(['case', ['==', ['get', 'linkVisited'], true], '#6c00a2', '#0000EE'], '#3388ff'),
   'line-opacity': 1,
-  'line-width': 3,
+  'line-width': linkPaint(1, 3),
   'line-dasharray': undefined,
   'circle-color': '#3388ff',
   'circle-radius': 5,
-  'circle-stroke-color': '#ffffff',
-  'circle-stroke-width': 2,
+  'circle-stroke-color': linkPaint(['case', ['==', ['get', 'linkVisited'], true], '#6c00a2', '#0000EE'], '#ffffff'),
+  'circle-stroke-width': linkPaint(1, 2),
   'circle-stroke-opacity': 1
 };
+
+/**
+ * A baseline that differs for a linked feature (one carrying a
+ * `linkHref`): MapML.js strokes a link's path `#0000EE` (`#6c00a2` once
+ * followed), 1px wide (featureRenderer.js `_updatePathStyle`), as
+ * presentation attributes, so the author's CSS still wins. Here that is
+ * the terminal branch of each `["case", …]`, after the author's rules.
+ */
+function linkPaint(linked: MaplibreExpression, otherwise: MaplibreExpression): MaplibreExpression {
+  return ['case', ['has', 'linkHref'], linked, otherwise];
+}
 
 /**
  * Compile a rule list into a bundle of paint overrides for the three
@@ -249,6 +260,43 @@ export function compilePaintOverrides(
 }
 
 type PaintProp = FillPaint | LinePaint | CirclePaint;
+
+/**
+ * The paint values an element's inline `style` attribute gives, keyed
+ * `style:<paint property>`, to bake into the feature's properties (see
+ * {@link withInlineStyle}). MapML.js copies a `<map-span>`'s attributes,
+ * `style` among them, onto the SVG path it draws the run with
+ * (featureRenderer.js `_createPath`), where the inline style beats every
+ * rule.
+ */
+export function inlineStyleProperties(style: string | null): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const declaration of (style ?? '').split(';')) {
+    const colon = declaration.indexOf(':');
+    if (colon < 0) continue;
+    const property = declaration.slice(0, colon).trim().toLowerCase();
+    const value = declaration.slice(colon + 1).trim();
+    for (const [paintProp, paint] of paintValuesFor({ property, value })) {
+      if (paintProp === 'line-color' || paintProp === 'line-width') {
+        out[`style:${paintProp}`] = paint;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * A feature's inline style (baked by {@link inlineStyleProperties}) ahead
+ * of `expr`, the author's rules and the baseline.
+ */
+export function withInlineStyle(
+  paintProp: 'line-color' | 'line-width',
+  expr: MaplibreExpression
+): MaplibreExpression {
+  const key = `style:${paintProp}`;
+  const value = paintProp === 'line-color' ? ['to-color', ['get', key]] : ['to-number', ['get', key]];
+  return ['case', ['has', key], value, expr];
+}
 
 /**
  * Build the boolean predicate for a class-selector chain. Single
