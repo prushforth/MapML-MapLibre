@@ -1075,8 +1075,7 @@ depends on it.
 - Attribute mutation observer (`#queryableAttrObserver`) for
   `checked` / `disabled` / `hidden` changes so the reticle reacts
   to author-driven state toggles.
-- Test file: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts)
-  (13 test cases).
+- Tests: mapml-test's core/reticle.test.js, on every implementation.
 
 ---
 
@@ -1098,9 +1097,7 @@ has the `hidden` attribute set (not visible).
   contract.
 
 **MapML-MapLibre implementation**:
-- Test: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts) —
-  *"reticle is mounted inside the map container with the canvas"*
-  + *"reticle is hidden by default (no keyboard focus)"*.
+- Test: mapml-test's core/reticle.test.js.
 
 **Status**:
 | Implementation | Coverage | Notes |
@@ -1134,8 +1131,7 @@ canvas but shouldn't show the reticle).
   on `keyup`/`keydown`, `false` on `mousedown`.
 
 **MapML-MapLibre implementation**:
-- Test: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts) —
-  *"reticle shows on keydown when a queryable layer is present"*.
+- Test: mapml-test's core/reticle.test.js.
 
 **Status**:
 | Implementation | Coverage | Notes |
@@ -1159,8 +1155,7 @@ geographic point.
   arrow keys"`.
 
 **MapML-MapLibre implementation**:
-- Test: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts) —
-  *"reticle stays visible across arrow-key map moves"*.
+- Test: mapml-test's core/reticle.test.js.
 
 **Status**:
 | Implementation | Coverage | Notes |
@@ -1183,8 +1178,7 @@ on mousedown.
 - No dedicated e2e test in upstream; covered by manual QA.
 
 **MapML-MapLibre implementation**:
-- Test: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts) —
-  *"reticle hides on mousedown even when the canvas keeps focus"*.
+- Test: mapml-test's core/reticle.test.js.
 
 **Status**:
 | Implementation | Coverage | Notes |
@@ -1206,8 +1200,7 @@ loses focus.
   tab out"`.
 
 **MapML-MapLibre implementation**:
-- Test: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts) —
-  *"reticle hides when the canvas loses focus (blur)"*.
+- Test: mapml-test's core/reticle.test.js.
 
 **Status**:
 | Implementation | Coverage | Notes |
@@ -1231,11 +1224,7 @@ brings it back.
   is unselected, shows on reselect"`.
 
 **MapML-MapLibre implementation**:
-- Tests: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts) —
-  *"reticle hides when the last queryable layer is un-checked"*,
-  *"reticle re-appears when the queryable layer is re-checked"*,
-  *"reticle hides when the parent `<map-layer>` is un-checked
-  (checked cascades)"*.
+- Test: mapml-test's core/reticle.test.js.
 - Implementation detail: viewer runs a targeted `MutationObserver`
   on `checked` / `disabled` / `hidden` attributes so the reticle
   reacts even when the change doesn't fire `mapml:layerschanged`
@@ -1265,10 +1254,7 @@ opens with aggregated features.
   Space or Enter.
 
 **MapML-MapLibre implementation**:
-- Test: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts) —
-  *"Space at the map centre fires a query and opens a popup"*
-  (asserts the outbound URL carries the fixture centre lng/lat,
-  and the popup opens with the response feature).
+- Test: mapml-test's core/reticle.test.js.
 
 **Status**:
 | Implementation | Coverage | Notes |
@@ -1289,8 +1275,7 @@ opens with aggregated features.
   branch).
 
 **MapML-MapLibre implementation**:
-- Test: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts) —
-  *"Enter at the map centre also fires a query"*.
+- Test: mapml-test's core/reticle.test.js.
 
 **Status**:
 | Implementation | Coverage | Notes |
@@ -1315,9 +1300,7 @@ rel="query">`.
   nothing.
 
 **MapML-MapLibre implementation**:
-- Test: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts) —
-  *"Space fires no query when the crosshair is hidden (no
-  queryable layer)"*.
+- Test: mapml-test's core/reticle.test.js.
 
 **Status**:
 | Implementation | Coverage | Notes |
@@ -1340,8 +1323,7 @@ Space would otherwise do by default when nothing intercepts it).
   key handler already stops browser default keys.
 
 **MapML-MapLibre implementation**:
-- Test: [tests/crosshair.spec.ts](../tests/crosshair.spec.ts) —
-  *"Space preventDefault: does not scroll the host page"*.
+- Test: mapml-test's core/reticle.test.js.
 
 **Status**:
 | Implementation | Coverage | Notes |

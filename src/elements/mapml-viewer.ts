@@ -338,6 +338,25 @@ class extends Base {
   #crosshair: HTMLDivElement | undefined;
 
   /**
+   * The map's focus ring, MapML.js's `.mapml-outline`: a sibling of the
+   * {@link #crosshair}, shown while the canvas has focus and either
+   * {@link #mapOutlined} or the canvas is `:focus-visible` with no
+   * {@link #mapOutlineSuppressed}. MapML.js shows two rings that between
+   * them make that rule: its `.mapml-outline` (`Crosshair.js`
+   * `_addOrRemoveMapOutline`), after a key event on the map, and the
+   * browser's `:focus-visible` outline on Leaflet's container, which
+   * Leaflet hides after a mouse press on the map until a key is next
+   * pressed (`DomUtil.preventOutline`).
+   */
+  #mapOutline: HTMLDivElement | undefined;
+
+  /** The last key event on the canvas wasn't Shift+Tab leaving it. */
+  #mapOutlined = false;
+
+  /** A mouse press on the canvas, until a key is next pressed. */
+  #mapOutlineSuppressed = false;
+
+  /**
    * `true` while the map canvas is in a keyboard-navigation focus
    * state — flipped on `focus` (Tab-in, or programmatic `.focus()`
    * from a keyboard-driven flow such as popup Escape or the popup's
@@ -1997,6 +2016,11 @@ ${debugOverlayCss}`;
       el.innerHTML = crosshairSvg;
       container.appendChild(el);
       this.#crosshair = el;
+      const outline = document.createElement('div');
+      outline.className = 'mapml-outline';
+      outline.setAttribute('hidden', '');
+      container.appendChild(outline);
+      this.#mapOutline = outline;
 
       // Canvas focus / mouse-vs-keyboard tracking. A keyboard-driven
       // focus event (Tab-in, or programmatic `.focus()` after a
@@ -2010,8 +2034,10 @@ ${debugOverlayCss}`;
       const canvas = map.getCanvas();
       canvas.addEventListener('focus', this.#onCanvasFocus);
       canvas.addEventListener('keydown', this.#onCanvasKeyDown);
+      canvas.addEventListener('keyup', this.#onCanvasKeyUp);
       canvas.addEventListener('mousedown', this.#onCanvasMouseDown);
       canvas.addEventListener('blur', this.#onCanvasBlur);
+      window.addEventListener('keydown', this.#onWindowKeyDown, true);
 
       // Re-tally crosshair visibility when `<map-layer>` `checked`
       // or `disabled` state flips, so a user un-checking the
@@ -2047,13 +2073,19 @@ ${debugOverlayCss}`;
     const canvas = map?.getCanvas();
     canvas?.removeEventListener('focus', this.#onCanvasFocus);
     canvas?.removeEventListener('keydown', this.#onCanvasKeyDown);
+    canvas?.removeEventListener('keyup', this.#onCanvasKeyUp);
     canvas?.removeEventListener('mousedown', this.#onCanvasMouseDown);
     canvas?.removeEventListener('blur', this.#onCanvasBlur);
+    window.removeEventListener('keydown', this.#onWindowKeyDown, true);
     this.removeEventListener('mapml:layerschanged', this.#updateCrosshairVisibility);
     this.#queryableAttrObserver?.disconnect();
     this.#queryableAttrObserver = null;
     this.#crosshair?.remove();
     this.#crosshair = undefined;
+    this.#mapOutline?.remove();
+    this.#mapOutline = undefined;
+    this.#mapOutlined = false;
+    this.#mapOutlineSuppressed = false;
     this.#mapKeyboardFocused = false;
     this.#recentPointerDown = false;
   }
@@ -2068,6 +2100,7 @@ ${debugOverlayCss}`;
    * tabbable element, so mouse-triggered focus is filtered here).
    */
   #onCanvasFocus = (): void => {
+    this.#updateMapOutline();
     if (this.#recentPointerDown) return;
     if (!this.#mapKeyboardFocused) {
       this.#mapKeyboardFocused = true;
@@ -2076,6 +2109,8 @@ ${debugOverlayCss}`;
   };
 
   #onCanvasKeyDown = (e: KeyboardEvent): void => {
+    this.#mapOutlined = !(e.shiftKey && e.key === 'Tab');
+    this.#updateMapOutline();
     // Bail out entirely while the map context menu is open. MapML.js
     // gates its own keydown handling on `_mapMenuVisible`, so arrow
     // keys and single-letter shortcuts route through the menu (not
@@ -2158,7 +2193,20 @@ ${debugOverlayCss}`;
     }
   };
 
+  #onCanvasKeyUp = (): void => {
+    this.#mapOutlined = true;
+    this.#updateMapOutline();
+  };
+
+  #onWindowKeyDown = (): void => {
+    if (!this.#mapOutlineSuppressed) return;
+    this.#mapOutlineSuppressed = false;
+    this.#updateMapOutline();
+  };
+
   #onCanvasMouseDown = (): void => {
+    this.#mapOutlined = false;
+    this.#mapOutlineSuppressed = true;
     // Mouse click clears the keyboard-focus indicator \u2014 mouse
     // users don't need the reticle since they can click where they
     // want. Matches MapML.js's Crosshair which flips `isFocused`
@@ -2180,9 +2228,12 @@ ${debugOverlayCss}`;
       this.#mapKeyboardFocused = false;
       this.#updateCrosshairVisibility();
     }
+    this.#updateMapOutline();
   };
 
   #onCanvasBlur = (): void => {
+    this.#mapOutlined = false;
+    this.#updateMapOutline();
     if (this.#mapKeyboardFocused) {
       this.#mapKeyboardFocused = false;
       this.#updateCrosshairVisibility();
@@ -2204,6 +2255,16 @@ ${debugOverlayCss}`;
    * fire, so the reticle is exactly present when a keyboard query
    * would actually do something.
    */
+  #updateMapOutline(): void {
+    const canvas = this.#renderer.map?.getCanvas();
+    if (!this.#mapOutline || !canvas) return;
+    const shown =
+      canvas.matches(':focus') &&
+      (this.#mapOutlined ||
+        (!this.#mapOutlineSuppressed && canvas.matches(':focus-visible')));
+    this.#mapOutline.toggleAttribute('hidden', !shown);
+  }
+
   #updateCrosshairVisibility = (): void => {
     if (!this.#crosshair) return;
     const shouldShow =

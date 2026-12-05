@@ -54,4 +54,19 @@ export const crosshairCss = /* css */ `
      explicit z-index so \`1\` puts us just above it. */
   z-index: 1;
 }
+/* The map's focus ring (MapML.js mapml.css), inset, as MapLibre's
+   container clips its overflow. The canvas's own outline is off: the ring
+   stands for it. */
+.mapml-outline {
+  position: absolute;
+  inset: 0;
+  outline-style: auto;
+  outline-offset: -2px;
+  pointer-events: none;
+  color: initial;
+  z-index: 1;
+}
+.maplibregl-canvas:focus {
+  outline: none;
+}
 `;
