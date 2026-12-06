@@ -54,6 +54,7 @@ import { MapmlSearchControl } from '../controls/MapmlSearchControl';
 import { searchControlCss } from '../controls/searchControl.css';
 import { ControlsTokenList, CONTROLSLIST_TOKENS } from '../core/controlsList';
 import { MapmlAttributionControl } from '../controls/MapmlAttributionControl';
+import { layerAttribution } from './map-link';
 import { attributionControlCss } from '../controls/attributionControl.css';
 import { MAPLIBRE_LOGO_ICON } from '../controls/maplibreLogo';
 import { MapmlGeolocateControl } from '../controls/MapmlGeolocateControl';
@@ -1784,6 +1785,7 @@ ${debugOverlayCss}`;
           root.restack();
         }
       }
+      this.syncLayerAttributions();
       this.dispatchEvent(new CustomEvent('mapml:layerschanged'));
     });
   }
@@ -1821,10 +1823,7 @@ ${debugOverlayCss}`;
     // active" predicate from false to true and reveal the reticle
     // (if the canvas is already keyboard-focused).
     this.#updateCrosshairVisibility();
-    // Surface the owning layer's license in the attribution control.
-    // A query-only layer registers no MapLibre source, so its
-    // `<map-link rel="license">` text would otherwise be lost.
-    this.#syncQueryAttributions();
+    this.syncLayerAttributions();
   }
 
   /**
@@ -1845,25 +1844,25 @@ ${debugOverlayCss}`;
     // Reticle may need to hide when the last queryable link is
     // removed (or the last visible one).
     this.#updateCrosshairVisibility();
-    // Drop the (now-departed) layer's query-only attribution entry.
-    this.#syncQueryAttributions();
+    this.syncLayerAttributions();
   }
 
   /**
-   * Push the current set of query-only layer attributions into the
-   * attribution control. Reads each registered link's
-   * {@link MapLink.queryAttribution} live, so this reflects the
-   * present `<map-link rel="license">` state each time it runs.
-   * No-op until the attribution control is installed; callers that
-   * may run before install (e.g. {@link registerQueryLink} during
-   * the connect race) are covered by a re-sync in
-   * {@link #installAttribution}.
+   * Push the licenses of the checked layers, in DOM order, into the
+   * attribution control's standalone attributions. As in MapML.js
+   * (`MapLayer.getAttribution`), a checked layer's license shows whatever
+   * it draws: a query-only or inline-feature layer registers no MapLibre
+   * source whose `attribution` would carry it. No-op until the control is
+   * installed ({@link #installAttribution} re-syncs).
+   *
+   * @internal Called by {@link MapLayer} when its `checked` changes.
    */
-  #syncQueryAttributions(): void {
+  syncLayerAttributions(): void {
     if (!this.#attribution) return;
     const attrs: string[] = [];
-    for (const link of this.#queryLinks) {
-      const a = link.queryAttribution;
+    for (const layer of this.#layers) {
+      if (!layer.checked) continue;
+      const a = layerAttribution(layer);
       if (a) attrs.push(a);
     }
     this.#attribution.setExtraAttributions(attrs);
@@ -2782,9 +2781,9 @@ ${debugOverlayCss}`;
     });
     this.#renderer.addControl(this.#attribution, 'bottom-right');
 
-    // Query links may have registered before the control existed
-    // (connect race); surface their layers' licenses now.
-    this.#syncQueryAttributions();
+    // Layers may have connected before the control existed; surface
+    // their licenses now.
+    this.syncLayerAttributions();
 
     const map = this.#renderer.map;
     if (!map) return;

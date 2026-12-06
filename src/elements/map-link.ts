@@ -3391,38 +3391,33 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * links are joined with `; ` for parity with MapLibre's own multi-source
    * attribution joiner.
    */
-  /**
-   * Public read of the owning layer's attribution string (its
-   * `<map-link rel="license">` children, formatted). Used by the
-   * viewer's query-click coordinator to surface attribution for
-   * layers whose only renderable children are `<map-link rel="query">`
-   * — such a layer registers no MapLibre source/image layer, so its
-   * license text has nothing to ride on and would otherwise be lost.
-   * Returns `undefined` when the owning layer declares no licenses.
-   */
-  get queryAttribution(): string | undefined {
-    return this.#extractAttribution();
-  }
-
   #extractAttribution(): string | undefined {
     const layer = this.parentLayer;
-    if (!layer) return undefined;
-    const parts: string[] = [];
-    // `layer.contentRoot` is the layer's shadow root when it's in
-    // remote mode (`src` attribute present), else the layer element
-    // itself — so `<map-link rel="license">` copied from a remote
-    // MapML `<map-head>` surfaces here alongside inline licenses.
-    for (const child of layer.contentRoot.children) {
-      if (child.tagName.toLowerCase() !== 'map-link') continue;
-      const rel = (child.getAttribute('rel') ?? '').toLowerCase();
-      if (rel !== 'license') continue;
-      const title = child.getAttribute('title') ?? '';
-      const href = child.getAttribute('href') ?? '';
-      if (!title && !href) continue;
-      parts.push(formatLicenseLink(title, href));
-    }
-    return parts.length > 0 ? parts.join('; ') : undefined;
+    return layer ? layerAttribution(layer) : undefined;
   }
+}
+
+/**
+ * The attribution HTML of a `<map-layer>`'s `<map-link rel="license">`
+ * children, inline or in its `<map-layer src>` document, joined with `; `
+ * (undefined if none).
+ */
+export function layerAttribution(layer: MapLayer): string | undefined {
+  const parts: string[] = [];
+  // `layer.contentRoot` is the layer's shadow root when it's in
+  // remote mode (`src` attribute present), else the layer element
+  // itself — so `<map-link rel="license">` copied from a remote
+  // MapML `<map-head>` surfaces here alongside inline licenses.
+  for (const child of layer.contentRoot.children) {
+    if (child.tagName.toLowerCase() !== 'map-link') continue;
+    const rel = (child.getAttribute('rel') ?? '').toLowerCase();
+    if (rel !== 'license') continue;
+    const title = child.getAttribute('title') ?? '';
+    const href = child.getAttribute('href') ?? '';
+    if (!title && !href) continue;
+    parts.push(formatLicenseLink(title, href));
+  }
+  return parts.length > 0 ? parts.join('; ') : undefined;
 }
 
 function formatLicenseLink(title: string, href: string): string {

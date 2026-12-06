@@ -1636,6 +1636,9 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
       // it. Dismiss it (no-op for a static feature-click popup) so
       // unchecking the layer clears the popup — matching MapML.js.
       this.viewer?.renderer.closeQueryPopup();
+      // A checked layer's license shows in the attribution, an unchecked
+      // one's doesn't (MapML.js).
+      this.viewer?.syncLayerAttributions();
       // Keep the focus-index in sync with `checked`. Rebuilding the
       // aggregated GeoJSON is a no-op reupload (features haven't
       // changed), but the rebuild also republishes the focus items

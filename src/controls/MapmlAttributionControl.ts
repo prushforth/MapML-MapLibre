@@ -50,10 +50,10 @@ export class MapmlAttributionControl extends maplibregl.AttributionControl {
   #dialog: HTMLDialogElement | null = null;
   /**
    * Standalone attribution strings not tied to a MapLibre source or
-   * layer — set via {@link setExtraAttributions}. Used for layers
-   * whose only renderable children are `<map-link rel="query">`,
-   * which register no source that would otherwise carry an
-   * `attribution` string.
+   * layer — set via {@link setExtraAttributions}: the licenses of the
+   * checked layers, including those (query-only, inline features) that
+   * register no source that would otherwise carry an `attribution`
+   * string.
    */
   #extraAttributions: readonly string[] = [];
 
@@ -143,10 +143,8 @@ export class MapmlAttributionControl extends maplibregl.AttributionControl {
 
   /**
    * Replace the set of standalone attribution strings (see
-   * {@link #extraAttributions}) and re-render. Called by the viewer's
-   * query-click coordinator whenever a `<map-link rel="query">`
-   * registers or unregisters, so a query-only layer's license shows
-   * in the attribution control alongside source-backed layers.
+   * {@link #extraAttributions}) and re-render. Called by the viewer
+   * whenever its layers, or one's `checked`, change.
    */
   setExtraAttributions(attributions: readonly string[]): void {
     this.#extraAttributions = attributions.slice();
@@ -221,8 +219,8 @@ export class MapmlAttributionControl extends maplibregl.AttributionControl {
       seen.add(trimmed);
     }
 
-    // 4) Standalone attributions not tied to a source or layer —
-    //    `<map-link rel="query">`-only layers, pushed via
+    // 4) Standalone attributions not tied to a source or layer — the
+    //    checked layers' licenses, pushed via
     //    {@link setExtraAttributions}. Appended after source /
     //    image-layer attributions; deduped against them.
     for (const attr of this.#extraAttributions) {
