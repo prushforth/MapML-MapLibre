@@ -6,11 +6,11 @@ import { expect, test, type Page, type Request, type Route } from './hermetic-te
  *
  * The image of the view (its bbox, width and height, after every move) and
  * the layer's removal are tested for every implementation in mapml-test
- * test/e2e/layers/templatedImageLayer.test.js. What stays: GCRS location
- * inputs resolve to degrees (MapML.js sends PCRS metres for them), the
- * MapLibre `type: "image"` source is what's installed, the license reaches
- * the attribution, and unsupported inputs warn-and-skip rather than
- * installing a broken layer.
+ * test/e2e/layers/templatedImageLayer.test.js, and a layer's license in the
+ * attribution in elements/map-link/map-link-security.test.js. What stays:
+ * GCRS location inputs resolve to degrees (MapML.js sends PCRS metres for
+ * them), the MapLibre `type: "image"` source is what's installed, and
+ * unsupported inputs warn-and-skip rather than installing a broken layer.
  *
  * Fixture: [demo/wms-image.html](../demo/wms-image.html).
  */
@@ -122,43 +122,6 @@ test.describe('<map-link rel="image"> (WMS-shaped)', () => {
     for (const t of values) {
       expect(t).toBe('image');
     }
-  });
-
-  test('license link surfaces in the attribution popover', async ({ page }) => {
-    await stubFakeHosts(page);
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await expect.poll(() => layerIds(page).then((ids) => ids.length)).toBe(2);
-
-    // Force the compact <details> open — MapLibre keeps the popover
-    // collapsed by default, so `.maplibregl-ctrl-attrib-inner` is
-    // hidden until the summary button is toggled. The control lives
-    // in the viewer's shadow root (matches how other attribution
-    // tests reach it).
-    await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer');
-      const details = v?.shadowRoot?.querySelector<HTMLDetailsElement>(
-        '.maplibregl-ctrl-attrib'
-      );
-      if (details) {
-        details.open = true;
-        details.classList.add('maplibregl-compact-show');
-      }
-    });
-
-    // The attribution popover now includes the sacred Maps4HTML
-    // prefix + every registered source's attribution. Our license
-    // link's href surfaces verbatim; matching on it keeps the
-    // assertion stable regardless of MapLibre's own prefix
-    // formatting.
-    const attributionHtml = await page.evaluate(() => {
-      const v = document.querySelector('mapml-viewer');
-      return (
-        v?.shadowRoot?.querySelector('.maplibregl-ctrl-attrib-inner')?.innerHTML ??
-        null
-      );
-    });
-    expect(attributionHtml).toContain('example.test/license');
   });
 
   test('unsupported <map-input> shape (tilematrix column on rel="image") warns and installs no layer', async ({ page }) => {

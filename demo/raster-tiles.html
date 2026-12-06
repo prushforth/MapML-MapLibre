@@ -78,17 +78,6 @@
       </map-layer>
     </template>
 
-    <template data-testid="no-tref">
-      <map-layer data-testid="lyr-notref" label="NoTref" checked>
-        <map-extent units="OSMTILE" checked>
-          <map-input name="z" type="zoom" min="0" max="6"></map-input>
-          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
-          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
-          <map-link rel="tile" type="image/png"></map-link>
-        </map-extent>
-      </map-layer>
-    </template>
-
     <template data-testid="bad-axis">
       <map-layer data-testid="lyr-badaxis" label="BadAxis" checked>
         <map-extent units="OSMTILE" checked>
@@ -99,48 +88,6 @@
             rel="tile"
             type="image/png"
             tref="https://badaxis.example.test/{z}/{lon}/{lat}.png"
-          ></map-link>
-        </map-extent>
-      </map-layer>
-    </template>
-
-    <!-- No `type` attribute at all: MapML.js defaults to `image/*`, and
-         we match that so the vast majority of authors can omit the
-         attribute for raster tile layers. See raster-tiles.spec.ts. -->
-    <template data-testid="no-type">
-      <map-layer data-testid="lyr-notype" label="NoType" checked>
-        <map-extent units="OSMTILE" checked>
-          <map-input name="z" type="zoom" min="0" max="6"></map-input>
-          <map-input name="x" type="location" axis="column" units="tilematrix"></map-input>
-          <map-input name="y" type="location" axis="row" units="tilematrix"></map-input>
-          <map-link
-            rel="tile"
-            tref="https://notype.example.test/{z}/{x}/{y}.png"
-          ></map-link>
-        </map-extent>
-      </map-layer>
-    </template>
-
-    <!--
-      Bbox-per-tile ("WMS GetMap") tile layer that declares NO
-      <map-input type="zoom">. The tref's only template variables are
-      the four tile-corner inputs; zoom is implicit in each tile's
-      bbox. Ports the intent of MapML.js issue #669 / the upstream
-      "Templated tile layer works without <map-input> for zoom level"
-      test: such a layer must still install a renderer layer and fetch
-      tiles. See raster-tiles.spec.ts.
-    -->
-    <template data-testid="no-zoom-input">
-      <map-layer data-testid="lyr-nozoom" label="NoZoomInput" checked>
-        <map-extent units="OSMTILE" checked>
-          <map-input name="txmin" type="location" position="top-left" axis="easting" units="tilematrix"></map-input>
-          <map-input name="tymin" type="location" position="bottom-left" axis="northing" units="tilematrix"></map-input>
-          <map-input name="txmax" type="location" position="top-right" axis="easting" units="tilematrix"></map-input>
-          <map-input name="tymax" type="location" position="top-left" axis="northing" units="tilematrix"></map-input>
-          <map-link
-            rel="tile"
-            type="image/png"
-            tref="https://nozoom.example.test/wms?service=WMS&request=GetMap&version=1.3.0&format=image/png&crs=EPSG:3857&width=256&height=256&bbox={txmin},{tymin},{txmax},{tymax}"
           ></map-link>
         </map-extent>
       </map-layer>

@@ -1,4 +1,9 @@
-import { pcrsBoundsToLngLatBox, tilematrixToPcrs } from '../core/crs';
+import {
+  formatPcrsExtent,
+  pcrsBoundsToLngLatBox,
+  tilematrixToPcrs,
+  type MapmlExtent
+} from '../core/crs';
 import { shadowCrossingClosest, shadowCrossingClosestViewer } from '../core/shadow';
 
 /**
@@ -135,6 +140,26 @@ export class MapTile extends HTMLElement {
     const [west, north] = tilematrixToPcrs(projection, this.col, this.row, this.zoom);
     const [east, south] = tilematrixToPcrs(projection, this.col + 1, this.row + 1, this.zoom);
     return pcrsBoundsToLngLatBox(projection, { min: [west, south], max: [east, north] });
+  }
+
+  /**
+   * The tile's cell of its viewer's tile matrix, as MapML.js's extent
+   * object, its zoom range the tile's zoom alone (MapML.js `map-tile.js`
+   * `_calculateExtent`). `null` until the tile is in a viewer.
+   */
+  get extent(): MapmlExtent | null {
+    const viewer = shadowCrossingClosestViewer(this) as { projection?: string } | null;
+    if (!this.isConnected || !viewer) return null;
+    const projection = viewer.projection ?? 'OSMTILE';
+    const zoom = this.zoom;
+    const [west, north] = tilematrixToPcrs(projection, this.col, this.row, zoom);
+    const [east, south] = tilematrixToPcrs(projection, this.col + 1, this.row + 1, zoom);
+    return formatPcrsExtent({ min: [west, south], max: [east, north] }, projection, {
+      minZoom: zoom,
+      maxZoom: zoom,
+      minNativeZoom: zoom,
+      maxNativeZoom: zoom
+    });
   }
 
   override getAttribute(name: string): string | null {
