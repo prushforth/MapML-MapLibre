@@ -1130,17 +1130,23 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
       ) {
         return;
       }
-      // GCRS bounding box for the focus-ring overlay. Falls back
-      // to a degenerate box at the centroid when `.extent` is
-      // unavailable (rare — MapFeature.extent is derivable
-      // whenever `pcrsBounds` is, which we just proved above).
-      // MapmlExtent's `topLeft.gcrs` is (west, north);
-      // `bottomRight.gcrs` is (east, south).
-      const ext = child.extent;
-      const bboxWest = ext?.topLeft.gcrs.horizontal ?? centerLng;
-      const bboxNorth = ext?.topLeft.gcrs.vertical ?? centerLat;
-      const bboxEast = ext?.bottomRight.gcrs.horizontal ?? centerLng;
-      const bboxSouth = ext?.bottomRight.gcrs.vertical ?? centerLat;
+      // GCRS bounding box for the focus-ring overlay: the box of the
+      // feature's vertices, which is what MapML.js's outline around the
+      // drawn <g> frames. Not `.extent`: a lone point's extent is a tile
+      // at its zoom, so the ring framed a 256px square around a point.
+      // Falls back to a degenerate box at the centroid.
+      const vertexPcrs = shapesToVertexPcrsBounds(
+        child.shapes,
+        child.cs,
+        projection,
+        child.zoom
+      );
+      const [bboxWest, bboxNorth] = vertexPcrs
+        ? pcrsToGcrs(projection, vertexPcrs.min[0], vertexPcrs.max[1])
+        : [centerLng, centerLat];
+      const [bboxEast, bboxSouth] = vertexPcrs
+        ? pcrsToGcrs(projection, vertexPcrs.max[0], vertexPcrs.min[1])
+        : [centerLng, centerLat];
       const caption = typeof props.caption === 'string' ? props.caption : '';
       const zoom = typeof props.zoom === 'number' ? props.zoom : 0;
       const min = typeof props.min === 'number' ? props.min : 0;
@@ -1171,12 +1177,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
         bboxSouth,
         bboxEast,
         bboxNorth,
-        pcrsBounds: shapesToVertexPcrsBounds(
-          child.shapes,
-          child.cs,
-          projection,
-          child.zoom
-        ),
+        pcrsBounds: vertexPcrs,
         zoom,
         min,
         max,
