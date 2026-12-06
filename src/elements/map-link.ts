@@ -43,7 +43,7 @@ import { MapLayer } from './map-layer';
 import { MapFeature } from './map-feature';
 import { MapTile, tileResponseURL, type MapTileRunOwner } from './map-tile';
 import type { MapmlViewer } from './mapml-viewer';
-import type { RendererLayer } from '../core/LayerGroup';
+import type { GroupChild, RendererLayer } from '../core/LayerGroup';
 import { harvestMetaTile } from '../renderer/mapLibreMapmlTileProtocol';
 import type {
   FeatureRendererLayer,
@@ -330,43 +330,52 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * `<map-tile>` raster runs with `<map-feature>` vector runs; each
    * grafted tile registers here on connect via {@link registerMapTile}
    * because this link is the nearest {@link MapTileRunOwner} across the
-   * shadow boundary. Rendered as a single `mapmltile://`-backed raster
-   * source by {@link #rebuildTiles}. Empty for every non-features link.
+   * shadow boundary. Rendered by {@link #rebuildTiles}, one
+   * `mapmltile://`-backed raster source per run. Empty for every
+   * non-features link.
    */
   #mapTiles = new Set<MapTile>();
   /** Coalescing flag for {@link notifyMapTilesChanged}. */
   #mapTilesChangeScheduled = false;
   /**
-   * Handle rendering {@link #mapTiles} as one raster mosaic.
-   * `undefined` until the first tile registers; torn down when the
-   * last tile leaves or the link tears down. Lives in the parent
-   * extent's group (beneath the layer-level aggregated feature source
-   * in paint order, so vector features overlay the raster mosaic).
+   * The handles rendering {@link #mapTiles}, one per run of adjacent
+   * `<map-tile>`s in the shadow root (as MapML.js's `MapTileLayer`s),
+   * with the run's first tile, in DOM order. They live in the parent
+   * extent's group, which `<map-layer>.reassertExtentOrder` keeps in
+   * the response's DOM order among the runs of `<map-feature>`s.
    */
-  #tileRunHandle: MapTileRunRendererLayer | undefined;
+  #tileRuns: { anchor: Element; handle: MapTileRunRendererLayer }[] = [];
   /**
    * `rel="tile" type="text/mapml"` mode. The protocol-backed raster
    * handle (one MapLibre source per stacked `<map-tile>` run). Distinct
    * from {@link #handle} so teardown can dispose it alongside the
-   * {@link #mapmlFeatureHandle} without conflating the two. `undefined`
+   * {@link #mapmlFeatureHandles} without conflating the two. `undefined`
    * for every other link mode.
    */
   #mapmlTileHandle: MapmlTileRendererLayer | undefined;
   /**
-   * `rel="tile" type="text/mapml"` mode. Link-owned GeoJSON source
-   * holding the `<map-feature>`s harvested from fetched tiles. Not
-   * grafted into the shadow root (the features are converted to
-   * GeoJSON directly), so it renders without re-parenting — matching
-   * MapML.js's render-don't-reparent behaviour for tiled features.
+   * `rel="tile" type="text/mapml"` mode. Link-owned GeoJSON sources
+   * holding the `<map-feature>`s harvested from fetched tiles, one per
+   * level: level `k` holds the features that follow `k` of their tile
+   * document's `<map-tile>`s, and is drawn over raster run `k - 1`
+   * ({@link MapmlTileRendererLayer.setLevels}), so each tile draws in
+   * its DOM order, as in MapML.js. Created as features of a level
+   * arrive. Not grafted into the shadow root (the features are
+   * converted to GeoJSON directly), so they render without
+   * re-parenting — matching MapML.js's render-don't-reparent behaviour
+   * for tiled features.
    */
-  #mapmlFeatureHandle: FeatureRendererLayer | undefined;
+  #mapmlFeatureHandles: (FeatureRendererLayer | undefined)[] = [];
+  /** The id of {@link #mapmlTileHandle}, which its level handles extend. */
+  #mapmlTileId = '';
   /**
-   * Harvested GeoJSON features keyed by tile key (`"z/x/y"`). Rebuilt
-   * into {@link #mapmlFeatureHandle}'s source on each flush. Pruned on
+   * Harvested GeoJSON features keyed by tile key (`"z/x/y"`), by level
+   * (see {@link #mapmlFeatureHandles}). Rebuilt into the level handles'
+   * sources on each flush. Pruned on
    * `moveend` to the current zoom + viewport tile range so stale tiles
    * don't accumulate.
    */
-  #mapmlTileFeatures = new Map<string, GeoJSON.Feature[]>();
+  #mapmlTileFeatures = new Map<string, GeoJSON.Feature[][]>();
   /**
    * The style sources of each harvested tile document, in document
    * order, keyed like {@link #mapmlTileFeatures}. They apply after the
@@ -714,14 +723,15 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    */
   get extent(): MapmlExtent | null {
     if (this.disabled) return null;
-    // `rel="features"` supports a tref-less inline mode where the
-    // link's `<map-feature>` children live directly in the light DOM.
-    // Every other rel value (tile/image/query/…) requires a tref to
-    // have an extent \u2014 without one there's nothing to render or
-    // fetch, so `.extent` is meaningless.
-    const isInlineFeatures =
+    // A tref-less `rel="features"` link has an extent, as in MapML.js,
+    // whose `tref` getter gives it the blank template plus its extent's
+    // inputs, though it draws nothing. Every other rel value
+    // (tile/image/query/…) requires a tref to have an extent \u2014
+    // without one there's nothing to render or fetch, so `.extent` is
+    // meaningless (a custom tile link's tiles are the author's).
+    const isTreflessFeatures =
       this.rel === 'features' && !this.hasAttribute('tref');
-    if (!this.hasAttribute('tref') && !isInlineFeatures && !this.#isCustomTile) {
+    if (!this.hasAttribute('tref') && !isTreflessFeatures && !this.#isCustomTile) {
       return null;
     }
     const extent = this.parentExtent;
@@ -791,9 +801,10 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    */
   isVisible(): boolean {
     if (this.disabled) return false;
-    const isInlineFeatures =
+    // In view as MapML.js's is (see `extent`), though it draws nothing.
+    const isTreflessFeatures =
       this.rel === 'features' && !this.hasAttribute('tref');
-    if (!this.hasAttribute('tref') && !isInlineFeatures && !this.#isCustomTile) {
+    if (!this.hasAttribute('tref') && !isTreflessFeatures && !this.#isCustomTile) {
       return false;
     }
     // A vector tile link is drawn only once it has a stylesheet (MapML.js
@@ -1398,10 +1409,9 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       result.kind === 'wms-tile' ? result.templateUrl : result.url
     );
 
-    // Raster runs first so their MapLibre layers land BELOW the feature
-    // layers created next — features must overlay the raster (painter
-    // order). The group's child order (raster then features) matches, so
-    // any later reorder cascade keeps features on top.
+    // The fetched documents' raster runs, and the harvested features
+    // among them (`#flushMapmlFeatures` creates a level's source as its
+    // features arrive, and the handle stacks it: painter order).
     const tileHandle = viewer.renderer.createMapmlTileLayer({
       id,
       template,
@@ -1416,23 +1426,12 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       }
     });
 
-    // Link-owned GeoJSON source for the harvested `<map-feature>`s.
-    // Created empty up front so the first parsed tile has a target.
-    const featureHandle = viewer.renderer.createFeatureCollectionLayer({
-      id: `${id}::features`,
-      data: { type: 'FeatureCollection', features: [] },
-      visible: extent.renders,
-      ...(attribution !== undefined ? { attribution } : {})
-    });
-
     this.#handle = tileHandle;
     this.#mapmlTileHandle = tileHandle;
-    this.#mapmlFeatureHandle = featureHandle;
+    this.#mapmlTileId = id;
     this.#registeredId = id;
 
-    // Raster runs beneath, harvested features above (painter order).
     extent.group.addLayer(tileHandle);
-    extent.group.addLayer(featureHandle);
     extent.viewer?.notifyLayersChanged();
 
     // Prune stale-zoom / off-view harvested tiles as the user
@@ -1481,7 +1480,10 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     // other zooms are cleared later by `#pruneMapmlTileFeatures` on
     // moveend, which lets a mid-flight zoom-transition parse land
     // without wiping the last-visible frame's features.
-    this.#mapmlTileFeatures.set(info.key, this.#harvestFeatures(info.doc));
+    this.#mapmlTileFeatures.set(
+      info.key,
+      this.#harvestFeatures(info.doc, info.z, info.x, info.y)
+    );
     this.#mapmlTileStyles.set(info.key, this.#harvestTileStyles(info.doc, info.url));
     this.#scheduleMapmlFeatureFlush();
   }
@@ -1537,15 +1539,17 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
 
   /**
    * Convert every `<map-feature>` in a parsed tile document to GeoJSON
-   * WITHOUT connecting it to the live tree. Each feature is imported
+   * WITHOUT connecting it to the live tree, by level: the number of the
+   * cell's `<map-tile>`s (its raster runs, as the `mapmlmetatile://`
+   * handler counts them) before it. Each feature is imported
    * into the host document (so its custom element upgrades) and
    * converted via {@link MapFeature.toGeoJsonFeatures}, which needs only
    * the detached subtree plus the viewer's projection (a detached
    * feature can't reach the viewer itself) — no re-parenting into the
    * shadow root.
    */
-  #harvestFeatures(doc: XMLDocument): GeoJSON.Feature[] {
-    const out: GeoJSON.Feature[] = [];
+  #harvestFeatures(doc: XMLDocument, z: number, x: number, y: number): GeoJSON.Feature[][] {
+    const out: GeoJSON.Feature[][] = [];
     // The tile's coordinate system is declared once in `<map-head>`
     // (`<map-meta name="cs">`), not on each geometry. A detached
     // `<map-feature>` can't walk up to that meta, so its `cs` getter
@@ -1554,7 +1558,19 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     const csMeta = doc.querySelector('map-meta[name="cs"]');
     const cs = csMeta?.getAttribute('content')?.trim() ?? '';
     const projection = this.viewer?.projection ?? 'OSMTILE';
-    for (const el of doc.querySelectorAll('map-feature')) {
+    let level = 0;
+    for (const el of doc.querySelectorAll('map-feature, map-tile')) {
+      if (el.localName === 'map-tile') {
+        if (
+          el.getAttribute('col') === String(x) &&
+          el.getAttribute('row') === String(y) &&
+          el.getAttribute('zoom') === String(z) &&
+          (el.getAttribute('src') ?? '') !== ''
+        ) {
+          level++;
+        }
+        continue;
+      }
       const imported = document.importNode(el, true);
       customElements.upgrade(imported);
       if (imported instanceof MapFeature) {
@@ -1564,7 +1580,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
             geom.setAttribute('cs', cs);
           }
         }
-        out.push(...imported.toGeoJsonFeatures({ projection }));
+        (out[level] ??= []).push(...imported.toGeoJsonFeatures({ projection }));
       }
     }
     return out;
@@ -1589,23 +1605,45 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
    * always follows a style load.
    */
   #flushMapmlFeatures(): void {
-    const handle = this.#mapmlFeatureHandle;
-    if (!handle) return;
-    const features: GeoJSON.Feature[] = [];
-    for (const arr of this.#mapmlTileFeatures.values()) {
-      for (const f of arr) features.push(f);
+    const tileHandle = this.#mapmlTileHandle;
+    const viewer = this.viewer;
+    if (!tileHandle || !viewer) return;
+    const levels: GeoJSON.Feature[][] = [];
+    for (const byLevel of this.#mapmlTileFeatures.values()) {
+      byLevel.forEach((arr, level) => {
+        if (arr) (levels[level] ??= []).push(...arr);
+      });
     }
-    // Stable numeric ids so click-to-popup can locate a hit by
-    // `(source, id)`, matching `MapLayer.#rebuildFeatures`.
-    features.forEach((f, i) => {
-      f.id = i;
-    });
-    handle.setData({ type: 'FeatureCollection', features });
+    let created = false;
     const layer = this.parentLayer;
-    if (layer) {
-      handle.setStyle(
-        compilePaintOverrides([...layer.featureStyleRules(), ...this.#tileStyleRules()])
-      );
+    const style = layer
+      ? compilePaintOverrides([...layer.featureStyleRules(), ...this.#tileStyleRules()])
+      : undefined;
+    const handles = this.#mapmlFeatureHandles;
+    for (let level = 0; level < Math.max(levels.length, handles.length); level++) {
+      const features = levels[level] ?? [];
+      let handle = handles[level];
+      if (handle === undefined) {
+        if (features.length === 0) continue;
+        handle = viewer.renderer.createFeatureCollectionLayer({
+          id: `${this.#mapmlTileId}::features${level}`,
+          data: { type: 'FeatureCollection', features: [] },
+          visible: false
+        });
+        handles[level] = handle;
+        created = true;
+      }
+      // Stable numeric ids so click-to-popup can locate a hit by
+      // `(source, id)`, matching `MapLayer.#rebuildFeatures`.
+      features.forEach((f, i) => {
+        f.id = i;
+      });
+      handle.setData({ type: 'FeatureCollection', features });
+      if (style) handle.setStyle(style);
+    }
+    if (created) {
+      tileHandle.setLevels(handles);
+      viewer.notifyLayersChanged();
     }
   }
 
@@ -2185,29 +2223,21 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
   }
 
   /**
-   * Set up a `rel="features"` link. Two modes, distinguished by the
-   * presence of a `tref` attribute:
+   * Set up a `rel="features"` link. On the initial `whenReady()` and
+   * every subsequent `moveend`, we evaluate the `tref` against the
+   * current viewport, fetch the resulting MapML fragment, parse the
+   * XML, and adopt every `<map-feature>` (and other legal fragment
+   * content) into a shadow root on this link. Grafted `<map-feature>`
+   * elements upgrade + connect on insertion; each one walks up via
+   * `shadowCrossingClosestByTag` to register with the enclosing
+   * `<map-layer>`, which rebuilds its feature composites to include
+   * them. Mirrors MapML.js's `TemplatedFeaturesOrTilesLayer._onMoveEnd`
+   * lifecycle. Without a `tref` the link draws nothing, its light-DOM
+   * children included, as in MapML.js (whose blank template fetches
+   * nothing, and is emptied at the first move); it still has an
+   * `extent` and is in view.
    *
-   *   * **Remote**: `tref` is set. On the initial `whenReady()` and
-   *     every subsequent `moveend`, we evaluate the template against
-   *     the current viewport, fetch the resulting MapML fragment,
-   *     parse the XML, and adopt every `<map-feature>` (and other
-   *     legal fragment content) into a shadow root on this link.
-   *     Grafted `<map-feature>` elements upgrade + connect on
-   *     insertion; each one walks up via `shadowCrossingClosestByTag`
-   *     to register with the enclosing `<map-layer>`, which rebuilds
-   *     its aggregated GeoJSON source to include them. Mirrors
-   *     MapML.js's `TemplatedFeaturesOrTilesLayer._onMoveEnd`
-   *     lifecycle.
-   *   * **Inline**: no `tref`. The link acts as a light-DOM
-   *     container: authored `<map-feature>` children live directly
-   *     under `<map-link>` and don't require any fetch. The
-   *     `<map-layer>` rebuild walker (see
-   *     `MapLayer.#rebuildFeatures`) dives into `<map-link
-   *     rel="features">.children` to pick them up. No shadow root is
-   *     attached in this mode \u2014 leaving the light DOM authoritative.
-   *
-   * Neither mode registers its own renderer layer with the extent:
+   * The link registers no renderer layer of its own with the extent:
    * the aggregated source is owned by `<map-layer>`, so per-layer
    * visibility / opacity fan-out already covers the features under
    * this link. This matches the existing inline-under-`<map-layer>`
@@ -2225,20 +2255,15 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     await viewer.whenReady();
     if (!this.#connected) return;
 
-    // Inline mode: no tref \u2192 features are already light-DOM
-    // children. They register with the enclosing `<map-layer>` on
-    // their own; nothing to fetch, no listener to install. The
-    // extent's disabled-cascade still needs to know we're a
-    // renderable participant \u2014 `isVisible()` returns true for a
-    // `rel="features"` inline link when the current view intersects
-    // the extent's bbox + zoom.
+    // No tref: nothing to fetch or draw, though the link is in view
+    // (`isVisible()`), as in MapML.js.
     if (!this.hasAttribute('tref')) {
       extent.validateDisabled();
       return;
     }
 
-    // Remote mode: attach shadow root, install moveend listener,
-    // fire an initial fetch. Grafted features register with the
+    // Attach shadow root, install moveend listener, fire an initial
+    // fetch. Grafted features register with the
     // outer `<map-layer>` when they connect, so the layer's rebuild
     // walker picks them up automatically.
     this.#ensureShadowRoot();
@@ -2336,23 +2361,17 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
   }
 
   /**
-   * Rebuild the raster source backing this link's grafted
-   * `<map-tile>` run. Collects every registered tile's `src` into a
-   * `"z/x/y"` → URL table (relative srcs resolved against the link's
-   * base), unions their footprints for the source `bounds`, and hands
-   * the result to the renderer's `mapmltile://` handle. Lazy-creates
-   * the handle on the first non-empty pass and slots it into the
-   * parent extent's group so opacity + rendered-state cascade from the
-   * extent / layer reach it; tears it down when the last tile is gone.
+   * Rebuild the raster sources backing this link's grafted
+   * `<map-tile>`s, one per run of adjacent tiles. Collects each run's
+   * tiles' `src` into a `"z/x/y"` → URL table and hands it to a
+   * `mapmltile://` handle, kept by position across rebuilds and slotted
+   * into the parent extent's group so opacity + rendered-state cascade
+   * from the extent / layer reach it; surplus handles are torn down.
    *
    * The MapML.js analog is `TemplatedFeaturesOrTilesLayer` building a
-   * `MapTileLayer` per contiguous `<map-tile>` run. This port folds a
-   * link's tiles into ONE source: OSMTILE tiles at a given zoom never
-   * overlap, so a single raster mosaic is equivalent and avoids the
-   * per-run bookkeeping. (Arbitrary interleaving of raster runs ABOVE
-   * feature runs within one link is not modelled here — grafted
-   * features aggregate at the `<map-layer>` level and paint above this
-   * source.)
+   * `MapTileLayer` per contiguous `<map-tile>` run, drawn in DOM order
+   * among the runs of `<map-feature>`s (`<map-layer>` builds a feature
+   * composite per run, and `reassertExtentOrder` stacks them all).
    */
   async #rebuildTiles(): Promise<void> {
     const viewer = this.viewer;
@@ -2364,65 +2383,98 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     const extent = this.parentExtent ?? this.#owningExtent;
     if (extent === null) return;
 
-    const tiles = new Map<string, string>();
-    for (const tile of this.#mapTiles) {
-      const src = tile.src;
-      if (src === '') continue;
-      // Iteration is registration (== graft-append == DOM) order; a
-      // later duplicate cell wins, matching a re-declared tile.
-      // Resolved against the tile's document: the response it came in
-      // (MapML.js `map-tile.js` `getBase()`), else this link's base.
+    // Resolved against the tile's document: the response it came in
+    // (MapML.js `map-tile.js` `getBase()`), else this link's base.
+    const resolve = (tile: MapTile): string | null => {
+      if (tile.src === '') return null;
       const responseURL = tileResponseURL.get(tile);
-      tiles.set(
-        tile.tileKey,
-        responseURL !== undefined
-          ? new URL(src, responseURL).href
-          : this.#resolveAgainstBase(src)
-      );
-    }
-
-    if (tiles.size === 0) {
-      if (this.#tileRunHandle !== undefined) {
-        const handle = this.#tileRunHandle;
-        this.#tileRunHandle = undefined;
-        extent.group.removeLayer(handle);
-        handle.remove();
-        viewer.notifyLayersChanged();
+      return responseURL !== undefined
+        ? new URL(tile.src, responseURL).href
+        : this.#resolveAgainstBase(tile.src);
+    };
+    // One run per run of adjacent `<map-tile>`s in the shadow root, in
+    // DOM order (a later duplicate cell wins, matching a re-declared
+    // tile); `<map-layer>.reassertExtentOrder` stacks them among the
+    // runs of `<map-feature>`s.
+    const runs: { anchor: Element; tiles: Map<string, string> }[] = [];
+    const placed = new Set<MapTile>();
+    let run: (typeof runs)[number] | null = null;
+    for (const child of this.shadowRoot?.children ?? []) {
+      if (child.localName === 'map-tile') {
+        const tile = child as MapTile;
+        if (!this.#mapTiles.has(tile)) continue;
+        if (run === null) {
+          run = { anchor: tile, tiles: new Map() };
+          runs.push(run);
+        }
+        placed.add(tile);
+        const src = resolve(tile);
+        if (src !== null) run.tiles.set(tile.tileKey, src);
+      } else if (child.localName === 'map-feature') {
+        run = null;
       }
-      return;
     }
-
-    if (this.#tileRunHandle !== undefined) {
-      // Same run, changed `src`(s): re-register the table + force a
-      // reload through the protocol handler.
-      this.#tileRunHandle.setTiles(tiles);
-      return;
+    for (const tile of this.#mapTiles) {
+      if (placed.has(tile)) continue;
+      const src = resolve(tile);
+      if (src === null) continue;
+      if (run === null) {
+        run = { anchor: tile, tiles: new Map() };
+        runs.push(run);
+      }
+      run.tiles.set(tile.tileKey, src);
     }
+    const drawn = runs.filter((r) => r.tiles.size > 0);
 
-    const id = `map-tiles-${++nextMapTileRunId}`;
-    // No `minzoom` / `maxzoom` / `bounds` on the source. The grafted
-    // `<map-tile>`s are standard web-mercator (OSMTILE === XYZ) tiles,
-    // and GeoServer (mapmlfeatures) picks the tile zoom from the
-    // request's `bbox` + `width`/`height` — i.e. the on-screen
-    // resolution. MapLibre's zoom is defined for 512px tiles, so a
-    // 256px raster source's native covering zoom is `mapZoom + 1` (the
-    // viewer's MapML zoom, see core/zoomScale.ts), which is exactly the
-    // zoom GeoServer returns for that resolution.
-    // Leaving the source's zoom range and bounds unconstrained lets
-    // MapLibre request that natural zoom on every view; the per-view
-    // registry (refreshed on each `moveend` refetch, re-uploaded via
-    // `setTiles`) is the sole data gate. Clamping the source to the
-    // first view's tile zoom/bounds instead froze it: after a zoom or
-    // pan MapLibre kept requesting the stale `z/x/y`, which the fresh
-    // registry no longer held, and the mosaic went blank.
-    this.#tileRunHandle = viewer.renderer.createMapTileRunLayer({
-      id,
-      tiles,
-      visible: extent.renders,
-      projection: extent.units
+    const previous = this.#tileRuns;
+    for (const { handle } of previous.slice(drawn.length)) {
+      extent.group.removeLayer(handle);
+      handle.remove();
+    }
+    let changed = previous.length !== drawn.length;
+    this.#tileRuns = drawn.map(({ anchor, tiles }, i) => {
+      const kept = previous[i];
+      if (kept) {
+        // Same run, changed `src`(s): re-register the table + force a
+        // reload through the protocol handler.
+        kept.handle.setTiles(tiles);
+        if (kept.anchor !== anchor) changed = true;
+        return { anchor, handle: kept.handle };
+      }
+      // No `minzoom` / `maxzoom` / `bounds` on the source. The grafted
+      // `<map-tile>`s are standard web-mercator (OSMTILE === XYZ) tiles,
+      // and GeoServer (mapmlfeatures) picks the tile zoom from the
+      // request's `bbox` + `width`/`height` — i.e. the on-screen
+      // resolution. MapLibre's zoom is defined for 512px tiles, so a
+      // 256px raster source's native covering zoom is `mapZoom + 1` (the
+      // viewer's MapML zoom, see core/zoomScale.ts), which is exactly the
+      // zoom GeoServer returns for that resolution.
+      // Leaving the source's zoom range and bounds unconstrained lets
+      // MapLibre request that natural zoom on every view; the per-view
+      // registry (refreshed on each `moveend` refetch, re-uploaded via
+      // `setTiles`) is the sole data gate. Clamping the source to the
+      // first view's tile zoom/bounds instead froze it: after a zoom or
+      // pan MapLibre kept requesting the stale `z/x/y`, which the fresh
+      // registry no longer held, and the mosaic went blank.
+      const handle = viewer.renderer.createMapTileRunLayer({
+        id: `map-tiles-${++nextMapTileRunId}`,
+        tiles,
+        visible: extent.renders,
+        projection: extent.units
+      });
+      extent.group.addLayer(handle);
+      return { anchor, handle };
     });
-    extent.group.addLayer(this.#tileRunHandle);
-    viewer.notifyLayersChanged();
+    if (changed) viewer.notifyLayersChanged();
+  }
+
+  /**
+   * The handles drawing the runs of `<map-tile>`s a `rel="features"`
+   * response grafted, each with the run's first tile, for
+   * `<map-layer>.reassertExtentOrder`.
+   */
+  get tileRuns(): readonly { anchor: Element; handle: GroupChild }[] {
+    return this.#tileRuns;
   }
 
   /**
@@ -3221,28 +3273,24 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       handle.remove();
       extent?.viewer?.notifyLayersChanged();
     }
-    // Tear down the grafted-tile raster mosaic (rel="features"). The
+    // Tear down the grafted-tile raster runs (rel="features"). The
     // grafted `<map-tile>` disconnect callbacks that follow a shadow-
     // root wipe fire `unregisterMapTile` → `notifyMapTilesChanged`,
     // but that microtask rebuild bails because the link is no longer
-    // connected — so drop the handle synchronously here.
-    if (this.#tileRunHandle !== undefined) {
-      const tileHandle = this.#tileRunHandle;
-      this.#tileRunHandle = undefined;
-      extent?.group.removeLayer(tileHandle);
-      tileHandle.remove();
+    // connected — so drop the handles synchronously here.
+    if (this.#tileRuns.length > 0) {
+      for (const { handle } of this.#tileRuns) {
+        extent?.group.removeLayer(handle);
+        handle.remove();
+      }
+      this.#tileRuns = [];
       extent?.viewer?.notifyLayersChanged();
     }
     // Tear down the `rel="tile" type="text/mapml"` link-owned feature
-    // source (the raster-run handle rides on `#handle`, disposed above).
+    // sources (the raster-run handle rides on `#handle`, disposed above).
     // Clear the harvested-tile state so a re-apply starts clean.
-    if (this.#mapmlFeatureHandle !== undefined) {
-      const featureHandle = this.#mapmlFeatureHandle;
-      this.#mapmlFeatureHandle = undefined;
-      extent?.group.removeLayer(featureHandle);
-      featureHandle.remove();
-      extent?.viewer?.notifyLayersChanged();
-    }
+    for (const featureHandle of this.#mapmlFeatureHandles) featureHandle?.remove();
+    this.#mapmlFeatureHandles = [];
     this.#mapmlTileHandle = undefined;
     this.#mapmlTileFeatures.clear();
     this.#mapmlTileStyles.clear();

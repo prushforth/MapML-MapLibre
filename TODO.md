@@ -1165,8 +1165,8 @@ starting" \u2192 "further out".
   ported ([src/elements/map-tile.ts](src/elements/map-tile.ts)): it
   snapshots `row`/`col`/`zoom` as immutable post-connect, and walks the
   shadow boundary to register with its nearest `MapTileRunOwner`.
-  `MapLink` owns grafted `rel="features"` runs (see
-  [tests/link-features-tiles.spec.ts](tests/link-features-tiles.spec.ts)),
+  `MapLink` owns grafted `rel="features"` runs (see mapml-test
+  `layers/templatedFeaturesOrTilesLayer.test.js`),
   and `MapLayer` owns inline authored tiles (Tier 1, below).
   - **Tier 1** — *done* (mapml-test `cross-port: core/layerContextMenu`).
     `MapLayer` implements the three `MapTileRunOwner` methods and folds
@@ -1366,8 +1366,9 @@ query resolves through the existing `evaluateQueryTemplate` cursor shapes
 (tile i/j, tilematrix col/row, zoom) → text/mapml popup. Fixtures
 [demo/link-tile-mapml.html](demo/link-tile-mapml.html) +
 [demo/map-link-rel-tile-mapml.html](demo/map-link-rel-tile-mapml.html);
-tests [tests/link-tile-mapml.spec.ts](tests/link-tile-mapml.spec.ts)
-(incl. the WMTS GetFeatureInfo query case).
+tests in mapml-test `layers/templatedMapMLTileLayer.test.js`,
+`layers/templatedFeaturesOrTilesLayer.test.js` and
+`layers/queryLink.test.js` (the WMTS GetFeatureInfo query case).
 text/mapml and application/geo+json query response renderings
 opacity weirdness of layers with hidden extents
 compass control

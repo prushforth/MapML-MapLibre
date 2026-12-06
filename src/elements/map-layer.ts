@@ -139,14 +139,16 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   /**
    * This layer's GeoJSON feature composites, in DOM order: one per run
    * of adjacent `<map-feature>` children, anchored by the run's first
-   * feature, and one per `<map-extent>` whose `<map-link
-   * rel="features">` grafted features, anchored by the extent. MapML.js
-   * draws a layer's content in DOM order, each run in its own
-   * `MapFeatureLayer`, so a `<map-tile>` run or `<map-extent>` between
-   * two features draws between them. Built by {@link #rebuildFeatures};
-   * owned directly (bypasses `renderer.#legacyHandles`).
+   * feature, and one per run of adjacent `<map-feature>`s a `<map-link
+   * rel="features">` grafted into its shadow root, anchored likewise.
+   * MapML.js draws a layer's content, and a response's, in DOM order,
+   * each run in its own `MapFeatureLayer`, so a `<map-tile>` run or
+   * `<map-extent>` between two features draws between them. Built by
+   * {@link #rebuildFeatures}; owned directly (bypasses
+   * `renderer.#legacyHandles`). `group` is the one the handle is in
+   * (see {@link #featureRunGroup}).
    */
-  #featureRuns: { anchor: Element; handle: FeatureRendererLayer }[] = [];
+  #featureRuns: { anchor: Element; handle: FeatureRendererLayer; group: LayerGroup }[] = [];
   /** The registered `<map-feature>`s that are children of {@link contentRoot}. */
   #inlineFeatures = new WeakSet<MapFeature>();
   /**
@@ -924,21 +926,27 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   }
 
   #removeFeatureRuns(): void {
-    for (const { anchor, handle } of this.#featureRuns) {
-      this.#featureRunGroup(anchor).removeLayer(handle);
+    for (const { handle, group } of this.#featureRuns) {
+      group.removeLayer(handle);
       handle.remove();
     }
     this.#featureRuns = [];
   }
 
   /**
-   * The group a feature composite belongs in: a `<map-extent>`'s
-   * templated features are drawn by the extent, so they take its
-   * opacity and place (MapML.js adds them to the extent's container);
-   * a run of this layer's own `<map-feature>`s belongs to `#group`.
+   * The group a feature composite belongs in: the features a `<map-link
+   * rel="features">` fetched are drawn by its `<map-extent>`, so they
+   * take its opacity and place (MapML.js adds them to the extent's
+   * container); a run of this layer's own `<map-feature>`s belongs to
+   * `#group`.
    */
   #featureRunGroup(anchor: Element): LayerGroup {
-    return anchor instanceof MapExtent ? anchor.group : this.#group;
+    const root = anchor.getRootNode();
+    const extent =
+      root instanceof ShadowRoot && root.host instanceof MapLink
+        ? root.host.parentExtent
+        : null;
+    return extent?.group ?? this.#group;
   }
 
   #removeTileRuns(): void {
@@ -1224,12 +1232,12 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // remote (Slice B: shadow root) cases uniformly.
     //
     // Also dive one level into `<map-extent> > <map-link rel="features">`
-    // to pick up features that a templated link has grafted into its
-    // shadow root (remote MapML fragments) or that an author has
-    // authored directly as `<map-link>` light-DOM children (inline
-    // MapML fragments). Both paths route their `<map-feature>` set
-    // into a composite of this layer's own, one per extent, drawn by
-    // the extent (in its group, see `#featureRunGroup`).
+    // to pick up the features that a templated link has grafted into
+    // its shadow root, in a composite of this layer's own per run,
+    // drawn by the extent (in its group, see `#featureRunGroup`). A
+    // features link without a `tref` has no shadow root, and its
+    // light-DOM children draw nothing, as in MapML.js (no template, no
+    // `_templatedLayer`).
     //
     // Adjacent `<map-feature>`s share a composite, as they share a
     // `MapFeatureLayer` in MapML.js; a `<map-tile>` or `<map-extent>`
@@ -1252,7 +1260,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
         // renderer-layer id, so the normal `refreshVisibility` fan-
         // out from `MapExtent.attributeChangedCallback('checked')`
         // doesn't reach it \u2014 filtering here is the single choke-
-        // point for both inline and remote features modes.
+        // point for the features of every link of the extent.
         //
         // Filter on extent-level state only (`checked` + `disabled`),
         // NOT on the full `renders` cascade: layer-level `checked`
@@ -1261,21 +1269,25 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
         // its sub-layers rather than tearing down the composite \u2014
         // matches the direct-under-layer `<map-feature>` model.
         if (!child.checked || child.disabled) continue;
-        const extentRun: Run = { anchor: child, features: [], focusItems: [] };
-        runs.push(extentRun);
         for (const grand of child.children) {
-          if (grand instanceof MapLink && grand.rel === 'features') {
-            // Author-set `<map-link rel="features" disabled>`: skip
-            // both the inline light-DOM `<map-feature>` children and
-            // any grafted-from-remote shadow-root children. In remote
-            // mode `#teardown` also wipes the shadow root when the
-            // disabled attribute is added, so the shadow tree is
-            // empty here; the filter is still cheap and correct for
-            // the inline path where the light DOM is authoritative.
-            if (grand.disabled) continue;
-            const linkRoot: ParentNode = grand.shadowRoot ?? grand;
-            for (const inner of linkRoot.children) {
-              if (inner instanceof MapFeature) consumeFeature(inner, extentRun);
+          // Author-set `<map-link rel="features" disabled>`: `#teardown`
+          // also wipes the shadow root when the disabled attribute is
+          // added, so the shadow tree is empty here.
+          if (!(grand instanceof MapLink) || grand.rel !== 'features' || grand.disabled) {
+            continue;
+          }
+          // The response's runs, each in its place among its runs of
+          // `<map-tile>`s (`reassertExtentOrder`).
+          let linkRun: Run | null = null;
+          for (const inner of grand.shadowRoot?.children ?? []) {
+            if (inner instanceof MapFeature) {
+              if (linkRun === null) {
+                linkRun = { anchor: inner, features: [], focusItems: [] };
+                runs.push(linkRun);
+              }
+              consumeFeature(inner, linkRun);
+            } else if (inner.localName === 'map-tile') {
+              linkRun = null;
             }
           }
         }
@@ -1294,11 +1306,11 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     const changed =
       previous.length !== drawn.length ||
       previous.some(({ anchor }, i) => anchor !== drawn[i]!.anchor);
-    for (const { anchor, handle } of previous.slice(drawn.length)) {
+    for (const { handle, group } of previous.slice(drawn.length)) {
       // Detach from the group first so we don't leak a dead handle
       // reference; `handle.remove()` tears down the MapLibre
       // sources / layers.
-      this.#featureRunGroup(anchor).removeLayer(handle);
+      group.removeLayer(handle);
       handle.remove();
     }
     let created = false;
@@ -1307,8 +1319,9 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
       const kept = previous[i];
       if (kept) {
         // A kept composite now in another's place moves to its group.
+        if (kept.group !== group) kept.group.removeLayer(kept.handle);
         if (!group.hasLayer(kept.handle)) group.addLayer(kept.handle);
-        return { anchor, handle: kept.handle };
+        return { anchor, handle: kept.handle, group };
       }
       // A new composite: create its handle via the renderer factory and
       // slot it into its group. The group's `#pushEffectiveToChild`
@@ -1320,7 +1333,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
         visible: this.checked
       });
       group.addLayer(handle);
-      return { anchor, handle };
+      return { anchor, handle, group };
     });
     // New, gone or regrouped composites: restack in DOM order, and let
     // the layer control know an otherwise-empty layer has content.
@@ -1364,11 +1377,14 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
    * Re-sort this layer's group children to match current DOM order —
    * the guard that keeps the layer's content drawn in DOM order, as
    * MapML.js draws it, when the DOM is mutated at runtime (script,
-   * paste, drag-drop) after the initial parse. `<map-extent>`'s group
-   * (the composite of its templated features last in it), and each run of
-   * `<map-feature>`s or `<map-tile>`s at its first element; `#group`
-   * otherwise holds them in connection order. Any legacy direct-child
-   * handles keep their relative order after them.
+   * paste, drag-drop) after the initial parse. `<map-extent>`'s group,
+   * and each run of `<map-feature>`s or `<map-tile>`s at its first
+   * element; `#group` otherwise holds them in connection order. Any
+   * legacy direct-child handles keep their relative order after them.
+   * In each extent's group, the runs of `<map-tile>`s and
+   * `<map-feature>`s a `<map-link rel="features">` response grafted
+   * are put in the response's DOM order, link after link, in the
+   * places they hold among the extent's other handles.
    *
    * Called from {@link MapmlViewer.notifyLayersChanged}'s coalesced
    * restack; the viewer runs the global leaf cascade afterwards.
@@ -1376,21 +1392,13 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
   reassertExtentOrder(): void {
     const anchored = new Map<Element, GroupChild[]>();
     for (const { anchor, handle } of [...this.#featureRuns, ...this.#tileRuns]) {
-      if (anchor instanceof MapExtent) {
-        // An extent's templated features, in the extent's group, draw
-        // on top of the rest of what it draws.
-        const group = anchor.group;
-        if (group.hasLayer(handle) && [...group.children()].at(-1) !== handle) {
-          group.moveChild(handle, group.size - 1);
-        }
-        continue;
-      }
       anchored.set(anchor, [...(anchored.get(anchor) ?? []), handle]);
     }
     const desired: GroupChild[] = [];
     for (const el of this.contentRoot.children) {
       if (el instanceof MapExtent && this.#group.hasLayer(el.group)) {
         desired.push(el.group);
+        this.#orderResponses(el, anchored);
       }
       desired.push(...(anchored.get(el) ?? []));
     }
@@ -1398,6 +1406,32 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
       if (!desired.includes(child)) desired.push(child);
     }
     if (desired.length === this.#group.size) this.#group.reorder(desired);
+  }
+
+  /** {@link reassertExtentOrder} for one extent's `features` links. */
+  #orderResponses(extent: MapExtent, anchored: Map<Element, GroupChild[]>): void {
+    const group = extent.group;
+    const sequence: GroupChild[] = [];
+    for (const link of extent.children) {
+      if (!(link instanceof MapLink) || link.rel !== 'features') continue;
+      const tiles = new Map(link.tileRuns.map(({ anchor, handle }) => [anchor, handle]));
+      const ordered: GroupChild[] = [];
+      for (const el of link.shadowRoot?.children ?? []) {
+        for (const handle of [...(anchored.get(el) ?? []), tiles.get(el)]) {
+          if (handle !== undefined && group.hasLayer(handle)) ordered.push(handle);
+        }
+      }
+      for (const { handle } of link.tileRuns) {
+        if (group.hasLayer(handle) && !ordered.includes(handle)) ordered.push(handle);
+      }
+      sequence.push(...ordered);
+    }
+    if (sequence.length < 2) return;
+    const members = new Set(sequence);
+    const children = [...group.children()];
+    let next = 0;
+    const desired = children.map((child) => (members.has(child) ? sequence[next++]! : child));
+    if (desired.some((child, i) => child !== children[i])) group.reorder(desired);
   }
 
   /**

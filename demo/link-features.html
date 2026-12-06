@@ -31,11 +31,9 @@
         register with the enclosing <map-layer>, feeding its
         aggregated GeoJSON source.
 
-      - lyr-inline: no `tref`. The link acts as a plain light-DOM
-        container: its <map-feature> children live in the light DOM
-        directly. The layer's rebuild walk dives one level into
-        <map-extent> > <map-link rel="features"> children so those
-        features render alongside any direct-under-layer siblings.
+      - lyr-inline: no `tref`. As in MapML.js, the link draws nothing,
+        its light-DOM <map-feature> children included: inline
+        features belong directly in a <map-layer>.
 
       Both extents cover the whole world (no per-input min/max) so
       any viewport shows something.

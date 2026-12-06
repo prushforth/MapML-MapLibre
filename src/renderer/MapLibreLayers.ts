@@ -572,6 +572,11 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
   #visible: boolean;
   #opacity = 1;
   #runCount = 0;
+  /** {@link setLevels}. */
+  #levels: (RendererLayer | undefined)[] = [];
+  /** What the group last placed this handle above ({@link moveAbove}). */
+  #below: RendererLayer | undefined;
+  #placed = false;
   #unwatchRegrid: (() => void) | undefined;
 
   constructor(map: MapLibreMapLike, options: MapmlTileLayerOptions) {
@@ -694,6 +699,17 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
     }
     this.#runCount = count;
     this.topStackingId = this.#runId(count - 1);
+    // The levels over the new runs go back above them.
+    if (this.#levels.length > 0) this.#stack(this.#below, this.#placed);
+  }
+
+  setLevels(levels: readonly (RendererLayer | undefined)[]): void {
+    this.#levels = [...levels];
+    for (const level of this.#levels) {
+      level?.setVisible(this.#visible);
+      level?.setOpacity(this.#opacity);
+    }
+    this.#stack(this.#below, this.#placed);
   }
 
   setVisible(visible: boolean): void {
@@ -705,6 +721,7 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
         this.#map.setLayoutProperty(runId, 'visibility', value);
       }
     }
+    for (const level of this.#levels) level?.setVisible(visible);
   }
 
   setOpacity(opacity: number): void {
@@ -715,24 +732,55 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
         this.#map.setPaintProperty(runId, 'raster-opacity', this.#opacity);
       }
     }
+    for (const level of this.#levels) level?.setOpacity(this.#opacity);
   }
 
   moveAbove(below?: RendererLayer): void {
-    // Re-insert each run layer above the previous anchor: run 0 lands
-    // above `below`, each higher run above the run we just moved,
-    // preserving painter order (mirrors the vector-tile substack walk).
-    if (this.#runCount === 0) return;
-    let previousId: string | undefined;
-    for (let k = 0; k < this.#runCount; k++) {
-      const runId = this.#runId(k);
-      if (!this.#map.getLayer(runId)) continue;
-      const anchor = previousId ?? below?.topStackingId;
-      const beforeId =
-        anchor === undefined
-          ? undefined
-          : beforeIdForMoveAbove(this.#map, runId, anchor);
-      this.#map.moveLayer(runId, beforeId);
-      previousId = runId;
+    this.#below = below;
+    this.#placed = true;
+    this.#stack(below, true);
+  }
+
+  /**
+   * Stack the runs and the levels among them in painter order, bottom
+   * first: `levels[0]`, run 0, `levels[1]`, run 1, … Each lands above
+   * the one before; the first above `below`, or, while this handle
+   * hasn't been placed by its group (`placeFirst` false), where it is.
+   */
+  #stack(below: RendererLayer | undefined, placeFirst: boolean): void {
+    const map = this.#map;
+    const run = (k: number): RendererLayer | undefined => {
+      const id = this.#runId(k);
+      if (!map.getLayer(id)) return undefined;
+      return {
+        id,
+        kind: 'mapml-tile',
+        topStackingId: id,
+        moveAbove: (anchor?: RendererLayer) =>
+          map.moveLayer(
+            id,
+            anchor === undefined
+              ? undefined
+              : beforeIdForMoveAbove(map, id, anchor.topStackingId)
+          ),
+        setVisible: () => {},
+        setOpacity: () => {},
+        remove: () => {}
+      };
+    };
+    const sequence: (RendererLayer | undefined)[] = [this.#levels[0]];
+    const top = Math.max(this.#runCount, this.#levels.length - 1);
+    for (let k = 0; k < top; k++) sequence.push(run(k), this.#levels[k + 1]);
+    let anchor = below;
+    let first = true;
+    for (const layer of sequence) {
+      if (layer === undefined) continue;
+      if (!first || placeFirst) layer.moveAbove(anchor);
+      first = false;
+      anchor = layer;
+    }
+    if (anchor !== undefined && anchor !== below) {
+      this.topStackingId = anchor.topStackingId;
     }
   }
 

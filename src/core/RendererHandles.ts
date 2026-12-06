@@ -77,5 +77,12 @@ export interface MapTileRunRendererLayer extends RendererLayer {
 export interface MapmlTileRendererLayer extends RendererLayer {
   readonly kind: 'mapml-tile';
   setRunCount(count: number): void;
+  /**
+   * The layers drawn among the runs, as a tile document's content is
+   * drawn in DOM order: `levels[0]` under run 0, `levels[k]` over run
+   * `k - 1` (and under run `k`). They take this handle's visibility and
+   * opacity, and its place: they belong to no group of their own.
+   */
+  setLevels(levels: readonly (RendererLayer | undefined)[]): void;
 }
 
