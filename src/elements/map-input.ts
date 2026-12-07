@@ -1,4 +1,5 @@
 import type { MapInputDef } from '../core/template';
+import { parseMetaContent } from '../core/mapMeta';
 import type { MapLayer } from './map-layer';
 import type { MapmlViewer } from './mapml-viewer';
 import { shadowCrossingClosestByTag, shadowCrossingClosestViewer } from '../core/shadow';
@@ -33,6 +34,34 @@ export class MapInput extends HTMLElement {
 
   get type(): string {
     return this.getAttribute('type') ?? '';
+  }
+
+  /**
+   * MapML.js parity (`map-input.js`): a zoom input's `min`, else the `min`
+   * of a zoom `<map-meta>` in its extent, else its layer's extent zoom.
+   * Other types return `undefined`, as MapML.js.
+   */
+  get min(): string | undefined {
+    return this.#zoomLimit('min');
+  }
+  set min(value: string) {
+    if (value) this.setAttribute('min', value);
+  }
+
+  get max(): string | undefined {
+    return this.#zoomLimit('max');
+  }
+  set max(value: string) {
+    if (value) this.setAttribute('max', value);
+  }
+
+  #zoomLimit(which: 'min' | 'max'): string | undefined {
+    if (this.type !== 'zoom') return undefined;
+    if (this.hasAttribute(which)) return this.getAttribute(which) ?? undefined;
+    const meta = this.parentElement?.querySelector('map-meta[name=zoom]');
+    if (meta) return parseMetaContent(meta.getAttribute('content'))[which];
+    const zoom = this.getLayerEl()?.extent?.zoom;
+    return (which === 'min' ? zoom?.minZoom : zoom?.maxZoom)?.toString();
   }
 
   toDefinition(): MapInputDef {

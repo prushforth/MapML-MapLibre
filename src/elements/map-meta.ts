@@ -1,4 +1,6 @@
-import { isMapMetaName, type MapMetaName } from '../core/mapMeta';
+import { isMapMetaName } from '../core/mapMeta';
+
+const CS_VALUES = ['tcrs', 'tilematrix', 'pcrs', 'gcrs', 'map', 'tile'];
 
 /**
  * `<map-meta>` — author-supplied default for `projection` / `extent` / `cs` /
@@ -13,21 +15,22 @@ import { isMapMetaName, type MapMetaName } from '../core/mapMeta';
 export class MapMeta extends HTMLElement {
   static readonly observedAttributes = ['name', 'content'] as const;
 
-  /** Returns the `name` attribute, or `null` if absent / unrecognised. */
-  get name(): MapMetaName | null {
-    const a = this.getAttribute('name');
-    return a !== null && isMapMetaName(a) ? a : null;
+  /** Returns the `name` attribute, or `null` if absent. */
+  get name(): string | null {
+    return this.getAttribute('name');
   }
-  set name(value: MapMetaName) {
-    this.setAttribute('name', value);
+  /** As MapML.js `map-meta.js`: only `projection`, `extent`, `cs` and `zoom` are set. */
+  set name(value: string) {
+    if (isMapMetaName(value)) this.setAttribute('name', value);
   }
 
   /** Raw `content` attribute value, or `null` if absent. */
   get content(): string | null {
     return this.getAttribute('content');
   }
-  set content(value: string | null) {
-    if (value === null) this.removeAttribute('content');
-    else this.setAttribute('content', value);
+  /** As MapML.js `map-meta.js`: a `cs` meta takes only a coordinate system. */
+  set content(value: string) {
+    if (this.name === 'cs' && !CS_VALUES.includes(value)) return;
+    this.setAttribute('content', value);
   }
 }

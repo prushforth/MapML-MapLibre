@@ -1557,6 +1557,17 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
       // Inline content negotiates its projection too; the pass is
       // deferred because this layer's children have not connected yet.
       this.#scheduleProjectionNegotiation();
+      const viewer = this.#owningViewer;
+      // A viewer that never gets ready (removed first) never readies its
+      // layers either.
+      viewer
+        ?.whenReady()
+        .then(() => {
+          if (this.isConnected && this.#owningViewer === viewer) {
+            this.#dispatchLoadedMetadata();
+          }
+        })
+        .catch(() => undefined);
     }
     // Register the `media` gate after the initial setup. If the
     // query doesn't match, `#registerMediaQuery` will call
@@ -2270,6 +2281,18 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // *subsequent* author-driven `src` change starts from zero.
     this.#altRedirects = 0;
     this.#remoteLoaded = true;
+    this.#dispatchLoadedMetadata();
+  }
+
+  /**
+   * MapML.js `layer.js` fires `loadedmetadata` (the HTMLMediaElement event
+   * name) at the end of a layer's initialisation, once it is ready (web-map-doc
+   * layer-api "Events").
+   */
+  #dispatchLoadedMetadata(): void {
+    this.dispatchEvent(
+      new CustomEvent('loadedmetadata', { detail: { target: this } })
+    );
   }
 
   /**
@@ -2510,7 +2533,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     console.warn('<map-layer src>: failed to load remote content', cause);
     this.dispatchEvent(
       new CustomEvent('error', {
-        detail: { src: this.getAttribute('src'), cause },
+        detail: { target: this, src: this.getAttribute('src'), cause },
         bubbles: false,
         cancelable: false
       })
