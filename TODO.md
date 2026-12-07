@@ -767,7 +767,7 @@ Sources of truth:
     [tests/context-menu.spec.ts](tests/context-menu.spec.ts)
     ("GeoJSON Feature" + "FeatureCollection" branches).
   - MapML → GeoJSON: 12 tests in
-    [tests/mapml2geojson.spec.ts](tests/mapml2geojson.spec.ts).
+    mapml-test `test/e2e/geojson/mapml2geojson.test.js`.
 - Reference: `../MapML.js/src/mapml/utils/Util.js#geojson2mapml`,
   `#mapml2geojson`, `#_geometry2geojson`, `#_table2properties`,
   `#_breakArray`, and the entry points in

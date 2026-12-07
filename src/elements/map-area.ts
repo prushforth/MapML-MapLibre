@@ -58,6 +58,15 @@ export class MapArea extends HTMLAreaElement {
   /** Re-raise the area above any layer that lands after it. */
   #raiseListener = (): void => this.#raise();
 
+  /** As MapML.js's: `default` when the attribute is absent. */
+  override get shape(): string {
+    return this.getAttribute('shape') ?? 'default';
+  }
+
+  override set shape(value: string) {
+    this.setAttribute('shape', value);
+  }
+
   connectedCallback(): void {
     const viewer = shadowCrossingClosestViewer(this) as AreaHost | null;
     // A plain `<area>` in an ordinary image map has no viewer — leave it
@@ -172,20 +181,16 @@ export class MapArea extends HTMLAreaElement {
 
     const shape = (this.getAttribute('shape') ?? 'default').toLowerCase();
     if (shape === 'default') {
-      // The whole visible map is the hyperlink target — MapML.js uses
-      // `map.getBounds()` for the same case.
-      const b = map.getBounds();
-      const w = b.getWest();
-      const s = b.getSouth();
-      const e = b.getEast();
-      const n = b.getNorth();
-      return [
-        [w, n],
-        [e, n],
-        [e, s],
-        [w, s],
-        [w, n]
-      ];
+      // The whole visible map is the hyperlink target, as MapML.js's. Its
+      // corners, not `map.getBounds()`, whose lng/lat box is skewed in a
+      // projection like CBMTILE.
+      const { clientWidth: w, clientHeight: h } = map.getContainer();
+      return close([
+        [0, 0],
+        [w, 0],
+        [w, h],
+        [0, h]
+      ]);
     }
 
     const points = this.#coordsToArray(poster);
