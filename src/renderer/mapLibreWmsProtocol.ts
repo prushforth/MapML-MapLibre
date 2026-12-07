@@ -197,5 +197,13 @@ export function substituteWmsTileCorners(
       : south;
     url = url.split(`{${token}}`).join(String(value));
   }
-  return url;
+  // The link's zoom, column and row inputs, which evaluateTileTemplate
+  // left as MapLibre's tokens: this URL is never template-expanded again.
+  return url
+    .split('{z}')
+    .join(String(z))
+    .split('{x}')
+    .join(String(x))
+    .split('{y}')
+    .join(String(row));
 }

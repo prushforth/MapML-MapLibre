@@ -94,7 +94,8 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   by its four corners. Layer / extent / link / feature `zoomTo()` use
   `renderer.fitPcrsBounds`. Harvested `text/mapml` features convert in the
   viewer's CRS; the debug tile grid draws any CRS's matrix.
-  Tests: `projection-layers.spec.ts` (every layer type in WGS84 + APSTILE),
+  Tests: mapml-test `layers/templatedLayerProjections.test.js` (every
+  layer type in each projection; was `projection-layers.spec.ts`),
   `projection-alternate.spec.ts` (`rel=alternate` Path A on a WGS84 /
   APSTILE map: an OSMTILE doc follows its alternate, whose relative `tref`
   resolves against the alternate doc, with no ping-pong on the back-link).
@@ -140,10 +141,10 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   view at zoom 3. Leaving the off-screen tiles out would mean holes while
   dragging, so the prefetch ring stays.
   Tests: `regrid.test.ts` (context, stale detection),
-  `MapLibreLayers.test.ts` (CBMTILE raster handle), and a CBMTILE block in
-  `projection-layers.spec.ts` (every layer type; requests ⊇ the view's
-  tiles and ⊆ the tiles under the quad tiles drawing it; zoom 2→3, which
-  share quad zoom 5, re-requests from level 3).
+  `MapLibreLayers.test.ts` (CBMTILE raster handle), and the CBMTILE block
+  of mapml-test `layers/templatedLayerProjections.test.js` (every layer
+  type; requests ⊇ the view's tiles; zoom 2→3, which share quad zoom 5,
+  re-requests from level 3).
   Step 3 *(done)*: verified the rest of the Phase 4 checklist in CBMTILE
   by hand, side by side with MapML.js on mapml-test's CBMTILE fixtures
   and real CBMT tiles (`mapml-viewer`, `templatedImageLayer`,

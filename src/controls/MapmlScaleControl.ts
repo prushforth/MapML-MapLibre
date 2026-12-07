@@ -164,11 +164,13 @@ export class MapmlScaleControl extends maplibregl.ScaleControl {
   #announce(): void {
     const out = this.#output;
     if (!out) return;
-    const label = this._container?.getAttribute('aria-label') ?? '';
-    if (!label) return;
+    if (!this._container?.getAttribute('aria-label')) return;
     out.textContent = '';
+    // The label as it is then: a move in the meantime (a key zoom right
+    // after focus) has already announced the new scale.
     setTimeout(() => {
-      if (this.#output === out) out.textContent = label;
+      const label = this._container?.getAttribute('aria-label') ?? '';
+      if (this.#output === out && label) out.textContent = label;
     }, 100);
   }
 }
