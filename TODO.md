@@ -96,9 +96,10 @@ Reopened now that MapLibre 6.15+ has `addProjection` (see the
   viewer's CRS; the debug tile grid draws any CRS's matrix.
   Tests: mapml-test `layers/templatedLayerProjections.test.js` (every
   layer type in each projection; was `projection-layers.spec.ts`),
-  `projection-alternate.spec.ts` (`rel=alternate` Path A on a WGS84 /
-  APSTILE map: an OSMTILE doc follows its alternate, whose relative `tref`
-  resolves against the alternate doc, with no ping-pong on the back-link).
+  mapml-test `elements/map-layer/map-layer-alternate.test.js` (`rel=alternate`
+  Path A in each projection, remote and inline: the layer follows its
+  alternate, whose relative `tref`s resolve against the alternate doc, with
+  no ping-pong on the back-link; was `projection-alternate.spec.ts`).
   Not done: vector tiles (MVT / pmtiles) outside OSMTILE. (Inline static
   `<map-tile>` in a `<map-layer>` renders since Tier 1 of the
   `<map-tile>` entry below.)
@@ -1008,7 +1009,7 @@ Sources of truth:
   [src/elements/map-link.ts](src/elements/map-link.ts)
 - Tests: [tests/remote-layer.spec.ts](tests/remote-layer.spec.ts)
   (8) + [tests/remote-alternate.spec.ts](tests/remote-alternate.spec.ts)
-  (4)
+  (1; the rest is mapml-test `elements/map-layer/map-layer-alternate`)
 
 ## `<map-link rel="tile">` — WMS-GetMap-per-tile variant  *(done)*
 
