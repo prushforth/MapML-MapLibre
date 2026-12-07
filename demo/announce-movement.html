@@ -36,9 +36,9 @@
       OSMTILE fixture with a narrow declared extent centred on the UK
       so ArrowLeft pans quickly out of west bounds. `<map-meta name="extent">`
       pins the aggregate layer bounds that AnnounceMovement compares
-      the map view against; `<map-meta name="zoom">` pins min/max
-      zoom so we can hit the "At minimum zoom level" boundary case at
-      zoom 0.
+      the map view against; the layer's `<map-meta name="zoom">` gives
+      the map its min/max zoom so we can hit the "At minimum zoom level"
+      boundary case at zoom 0.
     -->
     <mapml-viewer
       data-testid="testviewer"
@@ -48,7 +48,6 @@
       zoom="1"
       controls
     >
-      <map-meta name="zoom" content="min=0,max=6"></map-meta>
       <map-layer data-testid="testlayer" label="UK" checked>
         <map-meta
           name="extent"

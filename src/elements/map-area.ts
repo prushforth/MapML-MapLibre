@@ -25,6 +25,7 @@
  *    `target` and `type` are honoured. The defaults (`_blank` +
  *    `text/html`) reproduce MapML.js's `window.open(this.href)`.
  */
+import { gcrsToPcrs, pcrsToGcrs } from '../core/crs';
 import { shadowCrossingClosestViewer } from '../core/shadow';
 import type { FeatureRendererLayer } from '../core/RendererHandles';
 import type { PaintOverrides } from '../core/paintExpressions';
@@ -143,7 +144,11 @@ export class MapArea extends HTMLAreaElement {
       this.#handle.setData(data);
     }
     this.#handle.setStyle(this.#paintOverrides());
-    this.#handle.setFocusItems([this.#focusItem(this.#handle.id, ring, properties)]);
+    // Only a linked area is a focus stop: an `<area>` without an `href`
+    // isn't focusable in an HTML image map either.
+    this.#handle.setFocusItems(
+      href !== '' ? [this.#focusItem(viewer, this.#handle.id, ring, properties)] : []
+    );
     this.#raise();
   }
 
@@ -281,35 +286,48 @@ export class MapArea extends HTMLAreaElement {
     };
   }
 
-  /** Keyboard-focus proxy so an area is reachable by Tab, like a feature. */
+  /**
+   * Keyboard-focus proxy so a linked area is reachable by Tab, like a
+   * feature: indexed at the centre of its shape's PCRS box, which the
+   * feature index overlay also tests against its reticle.
+   */
   #focusItem(
+    viewer: AreaHost,
     sourceId: string,
     ring: readonly [number, number][],
     properties: Record<string, unknown>
   ) {
-    let west = Infinity;
-    let south = Infinity;
-    let east = -Infinity;
-    let north = -Infinity;
+    const projection = viewer.projection;
+    const min: [number, number] = [Infinity, Infinity];
+    const max: [number, number] = [-Infinity, -Infinity];
     for (const [lng, lat] of ring) {
-      west = Math.min(west, lng);
-      east = Math.max(east, lng);
-      south = Math.min(south, lat);
-      north = Math.max(north, lat);
+      const [x, y] = gcrsToPcrs(projection, lng, lat);
+      min[0] = Math.min(min[0], x);
+      min[1] = Math.min(min[1], y);
+      max[0] = Math.max(max[0], x);
+      max[1] = Math.max(max[1], y);
     }
+    const [centerLng, centerLat] = pcrsToGcrs(
+      projection,
+      (min[0] + max[0]) / 2,
+      (min[1] + max[1]) / 2
+    );
+    const [bboxWest, bboxNorth] = pcrsToGcrs(projection, min[0], max[1]);
+    const [bboxEast, bboxSouth] = pcrsToGcrs(projection, max[0], min[1]);
     return {
       sourceId,
       featureId: 0,
       featureEl: this as HTMLElement,
       caption: this.alt,
       hasPopup: false,
-      hasLink: this.getAttribute('href') !== null,
-      centerLng: (west + east) / 2,
-      centerLat: (south + north) / 2,
-      bboxWest: west,
-      bboxSouth: south,
-      bboxEast: east,
-      bboxNorth: north,
+      hasLink: true,
+      centerLng,
+      centerLat,
+      bboxWest,
+      bboxSouth,
+      bboxEast,
+      bboxNorth,
+      pcrsBounds: { min, max },
       zoom: 0,
       min: 0,
       max: MAX_ZOOM,

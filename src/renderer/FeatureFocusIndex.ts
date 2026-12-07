@@ -786,11 +786,11 @@ export class FeatureFocusIndex implements FeatureIndexHost {
     // popup. Renderer-side suppresses the tooltip when the content
     // popup is open (same suppression as hover). As in MapML.js, a
     // feature without a caption shows the locale's default, and a
-    // linked sub-part shows none (only the feature's SVG group binds a
-    // Leaflet tooltip there).
+    // linked sub-part or an `<area>` shows none (only the feature's SVG
+    // group binds a Leaflet tooltip there).
     if (idx >= 0) {
       const entry = this.#sorted[idx]!;
-      if (entry.item.partIndex !== undefined) {
+      if (entry.item.partIndex !== undefined || entry.item.featureEl.localName === 'area') {
         this.#onFocusCaption(null, null);
         return;
       }

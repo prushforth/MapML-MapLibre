@@ -17,7 +17,6 @@ import {
   type GeoJsonInput,
   type Geojson2MapmlOptions
 } from '../core/geojson2mapml';
-import { parseExtentMeta, parseZoomMeta, type ExtentMeta, type ZoomMeta } from '../core/mapMeta';
 import { prettyPrintMapml } from '../core/prettyPrintMapml';
 import {
   isMapmlProjection,
@@ -710,15 +709,6 @@ ${debugOverlayCss}`;
         handleFeatureLink(this, owningLayer, link);
       }
     };
-    // Honour viewer-level <map-meta name="zoom" content="min=…,max=…">
-    // as the renderer's zoom bounds. Layer-level meta is handled
-    // separately once the layer extent infrastructure lands.
-    const zoomMeta = this.#findViewerZoomMeta();
-    if (zoomMeta !== null) {
-      initOptions.minZoom = zoomMeta.min;
-      initOptions.maxZoom = zoomMeta.max;
-    }
-
     this.#renderer.init(initOptions);
 
     // Reflect any pre-existing width/height attributes onto the host.
@@ -1673,12 +1663,9 @@ ${debugOverlayCss}`;
    *     `map.getBounds()` (GCRS lon/lat corners), projected to PCRS,
    *     then handed to {@link formatPcrsExtent} to fill in the
    *     per-zoom `tcrs` / `tilematrix` arrays.
-   *   - `zoom.minZoom` / `zoom.maxZoom` prefer the map's declared
-   *     range (from viewer-level `<map-meta name="zoom">` or the map
-   *     option) when it isn't at the projection default; otherwise
-   *     they aggregate across every registered `<map-layer>.extent.zoom`
-   *     \u2014 same fallback MapML.js uses when `map.getMaxZoom()` is
-   *     unset.
+   *   - `zoom.minZoom` / `zoom.maxZoom` aggregate across every
+   *     registered `<map-layer>.extent.zoom`, or are the projection's
+   *     whole range when no layer gives one.
    *
    * Returns `null` until the underlying MapLibre map is instantiated.
    */
@@ -1689,37 +1676,26 @@ ${debugOverlayCss}`;
     const pcrs = this.#viewPcrsBounds({ wrap: false });
     if (pcrs === null) return null;
 
-    // MapML.js prefers `map.getMinZoom()` / `getMaxZoom()` when the
-    // author set them (via `<map-meta name="zoom">` \u2014 which we
-    // forward into RendererInitOptions at init time); it falls back to
-    // aggregating layer zoom ranges only when the map itself hasn't
-    // been pinned. We approximate that by checking whether the viewer
-    // has a `<map-meta name="zoom">` of its own; if so, the renderer's
-    // min/max is authoritative. If not, we aggregate.
     let minZoom: number;
     let maxZoom: number;
-    if (this.#findViewerZoomMeta() !== null) {
-      ({ minZoom, maxZoom } = this.#renderer.getZoomRange());
+    let acc: { minZoom: number; maxZoom: number } | null = null;
+    for (const layer of this.#layers) {
+      const z = layer.extent?.zoom;
+      if (z === undefined || z === null) continue;
+      acc =
+        acc === null
+          ? { minZoom: z.minZoom, maxZoom: z.maxZoom }
+          : {
+              minZoom: Math.min(acc.minZoom, z.minZoom),
+              maxZoom: Math.max(acc.maxZoom, z.maxZoom)
+            };
+    }
+    if (acc !== null) {
+      minZoom = acc.minZoom;
+      maxZoom = acc.maxZoom;
     } else {
-      let acc: { minZoom: number; maxZoom: number } | null = null;
-      for (const layer of this.#layers) {
-        const z = layer.extent?.zoom;
-        if (z === undefined || z === null) continue;
-        acc =
-          acc === null
-            ? { minZoom: z.minZoom, maxZoom: z.maxZoom }
-            : {
-                minZoom: Math.min(acc.minZoom, z.minZoom),
-                maxZoom: Math.max(acc.maxZoom, z.maxZoom)
-              };
-      }
-      if (acc !== null) {
-        minZoom = acc.minZoom;
-        maxZoom = acc.maxZoom;
-      } else {
-        minZoom = 0;
-        maxZoom = projectionMaxZoom(projection);
-      }
+      minZoom = 0;
+      maxZoom = projectionMaxZoom(projection);
     }
 
     return formatPcrsExtent(pcrs, projection, { minZoom, maxZoom });
@@ -2487,10 +2463,8 @@ ${debugOverlayCss}`;
   }
 
   /**
-   * After MapLibre's first `load` fires, apply any author-supplied
-   * `<map-meta name="extent">` as the initial view (when no explicit
-   * `lat`/`lon`/`zoom` attributes are set), then prime the history ring
-   * with that view as the first entry.
+   * After MapLibre's first `load` fires, re-assert any authored view,
+   * then prime the history ring with it as the first entry.
    */
   async #initialView(): Promise<void> {
     await this.#renderer.whenReady();
@@ -2502,15 +2476,7 @@ ${debugOverlayCss}`;
       this.hasAttribute('lat') ||
       this.hasAttribute('lon') ||
       this.hasAttribute('zoom');
-    if (!hasExplicitView) {
-      const extentMeta = this.#findViewerExtentMeta();
-      if (extentMeta !== null) {
-        this.#renderer.fitPcrsBounds(extentMeta.bounds);
-        if (extentMeta.zoom !== undefined) {
-          map.setZoom(this.#renderer.toNativeZoom(extentMeta.zoom));
-        }
-      }
-    } else {
+    if (hasExplicitView) {
       // Re-assert the authored centre / zoom now that the style (and, for
       // `view="globe"`, the globe projection) has finished loading.
       // MapLibre's globe can leave its camera at latitude 0 until the first
@@ -2548,38 +2514,6 @@ ${debugOverlayCss}`;
       this.#setMapMinAndMaxZoom();
       this.#zoomRangeFromLayers = true;
     });
-  }
-
-  /**
-   * Look up a direct-child `<map-meta name="extent">` of this viewer
-   * (ignoring nested `<map-meta>` inside `<map-layer>`) and parse its
-   * content. Returns `null` when absent or malformed. Reprojection
-   * uses the viewer's own `projection`, so PCRS / TCRS / TILEMATRIX
-   * / GCRS extents are all accepted uniformly.
-   */
-  #findViewerExtentMeta(): ExtentMeta | null {
-    const direct = this.querySelector(
-      ':scope > map-meta[name="extent"]'
-    ) as MapMeta | null;
-    if (direct === null) return null;
-    return parseExtentMeta(direct.content, this.projection);
-  }
-
-  /**
-   * Look up a direct-child `<map-meta name="zoom" content="min=…,max=…">`
-   * and parse its content. Returns `null` when absent or malformed.
-   *
-   * Reads `content` via `getAttribute` rather than the `MapMeta.content`
-   * getter because element upgrade order is not guaranteed \u2014 our
-   * `connectedCallback` can fire while a light-DOM `<map-meta>`
-   * child is still an unupgraded `HTMLElement`, on which `.content`
-   * returns `undefined` and crashes {@link parseZoomMeta}'s
-   * `String.prototype.split` call.
-   */
-  #findViewerZoomMeta(): ZoomMeta | null {
-    const direct = this.querySelector(':scope > map-meta[name="zoom"]');
-    if (direct === null) return null;
-    return parseZoomMeta(direct.getAttribute('content'));
   }
 
   #captureCurrentView(): HistoryEntry {

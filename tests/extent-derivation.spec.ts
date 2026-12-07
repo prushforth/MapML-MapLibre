@@ -2,7 +2,7 @@ import { test, expect, type Page } from './hermetic-test';
 
 /**
  * MapML-MapLibre's own extent behaviour, where it differs from MapML.js
- * (both port-only, kept: mapml-test docs/FINISHING.md 1d). The rest of this
+ * (port-only, kept: mapml-test docs/FINISHING.md 1d). The rest of this
  * file moved to the cross-port suite (mapml-test port tests, batch 9:
  * elements/map-extent/map-extent, map-extent-api, map-layer/layer-extent,
  * mapml-viewer/general/mapml-viewer) or was superseded there.
@@ -23,38 +23,6 @@ async function build(page: Page, viewerHtml: string): Promise<void> {
   }, viewerHtml);
   await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
 }
-
-test.describe('<mapml-viewer>.extent', () => {
-  test('viewer-level <map-meta name="zoom"> pins the envelope\u2019s zoom range', async ({
-    page
-  }) => {
-    // With a viewer-level <map-meta name="zoom">, the renderer's
-    // min/max is authoritative (matches MapML.js's behaviour when the
-    // map itself has zoom bounds set).
-    await build(
-      page,
-      `
-      <mapml-viewer data-testid="v" controls lat="0" lon="0" zoom="2"
-                    style="width:400px;height:300px">
-        <map-meta name="zoom" content="min=2,max=7"></map-meta>
-        <map-layer label="A" checked>
-          <map-meta name="zoom" content="min=3,max=6"></map-meta>
-        </map-layer>
-      </mapml-viewer>
-      `
-    );
-
-    const zoom = await page
-      .locator('[data-testid="v"]')
-      .evaluate(
-        (el) =>
-          (el as unknown as {
-            extent: { zoom: { minZoom: number; maxZoom: number } };
-          }).extent.zoom
-      );
-    expect(zoom).toEqual({ minZoom: 2, maxZoom: 7 });
-  });
-});
 
 test.describe('<map-link>.extent', () => {
   test('returns null when the link isn\u2019t inside a <map-extent>', async ({ page }) => {
