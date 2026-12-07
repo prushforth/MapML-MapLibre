@@ -469,14 +469,10 @@ Sources of truth:
 - Subclass: [src/controls/MapmlAttributionControl.ts](src/controls/MapmlAttributionControl.ts)
   (overrides `_updateAttributions` to force prefix-first, source-order,
   no sanitize).
-- Fixtures: [demo/no-controls.html](demo/no-controls.html) (viewer with
-  no `controls` attribute; attribution still renders),
-  [demo/attribution-order.html](demo/attribution-order.html) (two
-  layers with distinguishable licenses; verifies layer-order).
-- Tests: [tests/attribution.spec.ts](tests/attribution.spec.ts) (6
-  tests: sacred install, prefix + icon `src` decodes, prefix left-most,
-  layer order, survives `removeAttribute('controls')`, unaffected by
-  `controlslist` tokens).
+- Tests: moved to mapml-test (port tests batch 10),
+  `mapml-viewer/general/mapml-viewer.js` and `api/general/domApi.js`;
+  tests/attribution.spec.ts and its demos (no-controls, attribution-order,
+  controls-list) were deleted.
 - Reference: `../MapML.js/src/mapml/control/AttributionButton.js` and
   the `Map.mergeOptions({attributionControl: false, toggleableAttributionControl: true})`
   init hook.
