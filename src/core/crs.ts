@@ -517,8 +517,17 @@ export function formatPcrsExtent(
     });
   }
 
-  const [minLon, minLat] = pcrsToGcrs(projection, minX, minY);
-  const [maxLon, maxLat] = pcrsToGcrs(projection, maxX, maxY);
+  let [minLon, minLat] = pcrsToGcrs(projection, minX, minY);
+  let [maxLon, maxLat] = pcrsToGcrs(projection, maxX, maxY);
+  // WGS84's pcrs goes on past the earth, where its gcrs ends: an extent's
+  // gcrs is the part of its box on the earth, or NaN if none of it is.
+  if (tiledCrs(projection).code === 'EPSG:4326') {
+    const onEarth = maxX > -180 && minX < 180 && maxY > -90 && minY < 90;
+    const clamp = (v: number, limit: number): number =>
+      onEarth ? Math.max(-limit, Math.min(limit, v)) : NaN;
+    [minLon, maxLon] = [clamp(minLon, 180), clamp(maxLon, 180)];
+    [minLat, maxLat] = [clamp(minLat, 90), clamp(maxLat, 90)];
+  }
 
   return {
     topLeft: {

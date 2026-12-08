@@ -43,7 +43,7 @@ interface AxisPairDef<T> {
 export interface CrsAxes {
   /** Tiled CRS pixels at a zoom: `x`, `y`; maxima depend on the zoom. */
   readonly tcrs: AxisPairDef<(zoom: number) => number> & { bounds(zoom: number): Bounds };
-  /** Projected CRS: `easting`, `northing` (WGS84: `longitude`, `latitude`). */
+  /** Projected CRS: `easting`, `northing`. */
   readonly pcrs: AxisPairDef<number> & { readonly bounds: Bounds };
   /** Geographic CRS: `longitude`, `latitude`. */
   readonly gcrs: AxisPairDef<number> & { readonly bounds: Bounds };
@@ -105,7 +105,6 @@ const sizeOf = (b: Bounds): [number, number] => [b.max[0] - b.min[0], b.max[1] -
  */
 function crsAxes(
   self: () => TiledCrs,
-  pcrsNames: [string, string],
   gcrsRange?: { lon: [number, number]; lat: [number, number] },
   gcrsFrom?: () => Bounds
 ): CrsAxes {
@@ -132,7 +131,7 @@ function crsAxes(
     },
     pcrs: {
       horizontal: {
-        name: pcrsNames[0],
+        name: 'easting',
         get min() {
           return self().bounds.min[0];
         },
@@ -141,7 +140,7 @@ function crsAxes(
         }
       },
       vertical: {
-        name: pcrsNames[1],
+        name: 'northing',
         get min() {
           return self().bounds.min[1];
         },
@@ -255,8 +254,6 @@ export interface TiledCrsDefinition {
   bounds: Bounds;
   resolutions: readonly number[];
   tileSize?: number;
-  /** PCRS axis names; `['easting', 'northing']` unless geographic. */
-  pcrsAxes?: [string, string];
   /** EPSG area of use; derived from `bounds` when omitted. */
   gcrsRange?: { lon: [number, number]; lat: [number, number] };
   /** The PCRS box whose corners, unprojected, give the gcrs range; `bounds` when omitted. */
@@ -300,7 +297,6 @@ export function createTiledCrs(def: TiledCrsDefinition): TiledCrs {
   };
   (crsObj as { crs: CrsAxes }).crs = crsAxes(
     () => crsObj,
-    def.pcrsAxes ?? ['easting', 'northing'],
     def.gcrsRange,
     def.gcrsFrom
   );
@@ -373,7 +369,7 @@ function createOsmtile(): TiledCrs {
       ];
     }
   };
-  (crsObj as { crs: CrsAxes }).crs = crsAxes(() => crsObj, ['easting', 'northing']);
+  (crsObj as { crs: CrsAxes }).crs = crsAxes(() => crsObj);
   return crsObj;
 }
 
@@ -392,7 +388,6 @@ const WGS84 = createTiledCrs({
     0.0000429153442383, 0.0000214576721191, 0.0000107288360596, 0.0000053644180298,
     0.0000026822090149, 0.0000013411045074, 0.0000006705522537, 0.0000003352761269
   ],
-  pcrsAxes: ['longitude', 'latitude'],
   // EPSG registry area of use, retrieved 2019-07-25
   gcrsRange: { lon: [-180.0, 180.0], lat: [-90.0, 90.0] }
 });

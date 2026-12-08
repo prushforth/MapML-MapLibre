@@ -120,10 +120,10 @@ describe('APSTILE (polar stereographic, one tile at zoom 0)', () => {
 });
 
 describe('WGS84', () => {
-  it('is 2x1 tiles at zoom 0, with longitude/latitude PCRS axes', () => {
+  it('is 2x1 tiles at zoom 0, with easting/northing PCRS axes', () => {
     const c = tiledCrs('WGS84').crs;
     expect([c.tilematrix.horizontal.max(0), c.tilematrix.vertical.max(0)]).toEqual([2, 1]);
-    expect([c.pcrs.horizontal.name, c.pcrs.vertical.name]).toEqual(['longitude', 'latitude']);
+    expect([c.pcrs.horizontal.name, c.pcrs.vertical.name]).toEqual(['easting', 'northing']);
   });
 
   it('projects degrees to themselves', () => {
