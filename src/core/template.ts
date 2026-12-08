@@ -92,6 +92,7 @@ export type ImageTemplateEvaluationResult =
         [number, number],
         [number, number]
       ];
+      crop?: ImageCrop;
     }
   | { kind: 'error'; reason: string };
 
@@ -146,6 +147,19 @@ export interface ViewSnapshot {
    * CRS but Web Mercator). The image source is placed by these.
    */
   gcrsCorners?: [[number, number], [number, number], [number, number], [number, number]];
+  /**
+   * The rows of the image of the view that are drawn, as fractions of
+   * its height from its top, when the view reaches past the latitudes
+   * MapLibre can place an image at (WGS84's poles, Web Mercator's
+   * limit): `gcrsCorners` are then those of the part on the earth.
+   */
+  imageCrop?: ImageCrop;
+}
+
+/** Rows of an image to draw, as fractions of its height from its top. */
+export interface ImageCrop {
+  top: number;
+  bottom: number;
 }
 
 /**
@@ -478,7 +492,8 @@ export function evaluateImageTemplate(
       [east, north],
       [east, south],
       [west, south]
-    ]
+    ],
+    ...(view.imageCrop ? { crop: view.imageCrop } : {})
   };
 }
 

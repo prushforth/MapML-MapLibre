@@ -3,7 +3,7 @@ import type { PcrsBounds } from '../core/crs';
 import type { MapmlView } from '../core/view';
 import type { Locale } from '../i18n/locale';
 import type { FeatureFocusItem } from './FeatureFocusIndex';
-import type { TileCorner } from '../core/template';
+import type { ImageCrop, TileCorner } from '../core/template';
 import type { TileZoom } from '../core/tileZoom';
 import type { PaintOverrides } from '../core/paintExpressions';
 import type { LayerGroup, RendererLayer } from '../core/LayerGroup';
@@ -365,6 +365,11 @@ export interface ImageLayerOptions {
     [number, number],
     [number, number]
   ];
+  /**
+   * The rows of the image to draw (fractions of its height from its
+   * top), placed at `coordinates`; the whole image when absent.
+   */
+  crop?: ImageCrop;
   /** When false, the layer is added with `visibility: none`. */
   visible?: boolean;
   /** Optional attribution HTML. */
@@ -384,6 +389,7 @@ export interface ImageLayerUpdate {
     [number, number],
     [number, number]
   ];
+  crop?: ImageCrop;
 }
 
 /**

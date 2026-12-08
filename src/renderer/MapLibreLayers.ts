@@ -53,6 +53,7 @@ import type {
   RasterTileLayerOptions,
   WmsTileLayerOptions
 } from './MapRenderer';
+import type { ImageCrop } from '../core/template';
 
 // Re-export for tests + adapter code that would otherwise reach into
 // the internal helpers.
@@ -811,19 +812,25 @@ export class MapLibreImageHandle implements ImageRendererLayer {
   readonly kind = 'image' as const;
   readonly topStackingId: string;
   #map: MapLibreMapLike;
+  /** The latest update; an older crop that finishes later is dropped. */
+  #update = 0;
+  /** The `blob:` url of the cropped image drawn now, if any. */
+  #croppedUrl: string | undefined;
 
   constructor(map: MapLibreMapLike, options: ImageLayerOptions) {
     this.#map = map;
     this.id = options.id;
     this.topStackingId = options.id;
-    const { url, coordinates, visible = true, attribution } = options;
+    const { url, coordinates, crop, visible = true, attribution } = options;
 
+    // A cropped image is drawn once it has been cropped (see update).
     const source: maplibregl.ImageSourceSpecification = {
       type: 'image',
-      url,
+      url: crop ? TRANSPARENT_IMAGE_URL : url,
       coordinates
     };
     map.addSource(this.id, source);
+    if (crop) this.update({ url, coordinates, crop });
 
     const layerSpec: maplibregl.RasterLayerSpecification = {
       id: this.id,
@@ -862,22 +869,65 @@ export class MapLibreImageHandle implements ImageRendererLayer {
   }
 
   update(payload: ImageLayerUpdate): void {
+    const update = ++this.#update;
+    if (!payload.crop) {
+      this.#show(payload.url, payload.coordinates);
+      return;
+    }
+    void cropImage(payload.url, payload.crop).then(
+      (url) => {
+        if (update !== this.#update) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        this.#show(url, payload.coordinates);
+        this.#croppedUrl = url;
+      },
+      (error: unknown) => console.warn('<map-link rel="image">: could not load', payload.url, error)
+    );
+  }
+
+  #show(url: string, coordinates: ImageLayerUpdate['coordinates']): void {
+    if (this.#croppedUrl) URL.revokeObjectURL(this.#croppedUrl);
+    this.#croppedUrl = undefined;
     const source = this.#map.getSource(this.id);
     if (!source) return;
-    const imageSource = source as maplibregl.ImageSource;
     // `updateImage` accepts either `{ url }`, `{ coordinates }`, or
     // both. Passing both in a single call skips the intermediate
     // fetch-with-stale-coords state.
-    imageSource.updateImage({
-      url: payload.url,
-      coordinates: payload.coordinates
-    });
+    (source as maplibregl.ImageSource).updateImage({ url, coordinates });
   }
 
   remove(): void {
+    this.#update++;
+    if (this.#croppedUrl) URL.revokeObjectURL(this.#croppedUrl);
+    this.#croppedUrl = undefined;
     if (this.#map.getLayer(this.id)) this.#map.removeLayer(this.id);
     if (this.#map.getSource(this.id)) this.#map.removeSource(this.id);
   }
+}
+
+/** A transparent 1x1 PNG, drawn while there is nothing else to draw. */
+const TRANSPARENT_IMAGE_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+/**
+ * Fetch the image at `url` and return a `blob:` url of its rows `crop`
+ * names (fractions of its height from its top), or a transparent image
+ * when that is less than a row.
+ */
+async function cropImage(url: string, crop: ImageCrop): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const image = await createImageBitmap(await response.blob());
+  const top = Math.round(crop.top * image.height);
+  const height = Math.round(crop.bottom * image.height) - top;
+  const canvas = new OffscreenCanvas(image.width, Math.max(1, height));
+  if (height > 0) {
+    canvas.getContext('2d')!.drawImage(image, 0, top, image.width, height, 0, 0, image.width, height);
+  }
+  image.close();
+  return URL.createObjectURL(await canvas.convertToBlob({ type: 'image/png' }));
 }
 
 // ─── Vector-tile handle (pmtiles + XYZ MVT) ─────────────────────

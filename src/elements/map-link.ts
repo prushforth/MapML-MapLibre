@@ -2132,6 +2132,7 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       // placeholder concerns here.
       url: this.#resolveAgainstBase(first.url),
       coordinates: first.coordinates,
+      ...(first.crop ? { crop: first.crop } : {}),
       visible: extent.renders,
       ...(attribution !== undefined ? { attribution } : {})
     });
@@ -2161,7 +2162,8 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       }
       imageHandle.update({
         url: this.#resolveAgainstBase(next.url),
-        coordinates: next.coordinates
+        coordinates: next.coordinates,
+        ...(next.crop ? { crop: next.crop } : {})
       });
     };
     this.#moveendListener = listener;
@@ -3499,17 +3501,33 @@ function buildViewSnapshot(
     // pixel bounds): MapLibre's `getBounds()` is the lng/lat box around
     // the viewport's corners, which in a conic or polar CRS isn't it.
     const pcrs = viewer.renderer.getViewPcrsBounds(atZoom === undefined ? {} : { zoom: atZoom })!;
-    // As below, a mercator image source can't take latitudes past the
-    // Web Mercator range, which a stepped box can reach.
-    const mercator = isWebMercatorProjection(projection);
-    const corner = (x: number, y: number): [number, number] => {
-      const [lng, lat] = pcrsToGcrs(projection, x, y);
-      return mercator
-        ? [lng, Math.max(-MAX_MERCATOR_LATITUDE, Math.min(MAX_MERCATOR_LATITUDE, lat))]
-        : [lng, lat];
-    };
+    const corner = (x: number, y: number): [number, number] => pcrsToGcrs(projection, x, y);
     const [west, south] = corner(pcrs.min[0], pcrs.min[1]);
     const [east, north] = corner(pcrs.max[0], pcrs.max[1]);
+    // MapLibre can't place an image past ±90° latitude (WGS84's poles),
+    // nor a mercator one past the Web Mercator range, which a WGS84 view
+    // or a stepped mercator box can reach. In both, latitude runs
+    // straight down the image, so the image is drawn from its rows on
+    // the earth, placed at the earth's edge.
+    const limit = isWebMercatorProjection(projection)
+      ? MAX_MERCATOR_LATITUDE
+      : tiledCrs(projection).code === 'EPSG:4326'
+        ? 90
+        : undefined;
+    let placed = { min: [...pcrs.min], max: [...pcrs.max] } as PcrsBounds;
+    let imageCrop: { top: number; bottom: number } | undefined;
+    if (limit !== undefined) {
+      const top = Math.min(pcrs.max[1], gcrsToPcrs(projection, 0, limit)[1]);
+      const bottom = Math.max(pcrs.min[1], gcrsToPcrs(projection, 0, -limit)[1]);
+      if (top < pcrs.max[1] || bottom > pcrs.min[1]) {
+        const height = pcrs.max[1] - pcrs.min[1];
+        imageCrop = {
+          top: (pcrs.max[1] - top) / height,
+          bottom: (pcrs.max[1] - bottom) / height
+        };
+        placed = { min: [pcrs.min[0], bottom], max: [pcrs.max[0], top] };
+      }
+    }
     return {
       widthPx: container.clientWidth,
       heightPx: container.clientHeight,
@@ -3518,11 +3536,12 @@ function buildViewSnapshot(
       gcrs: { west, south, east, north },
       gcrsBox: gcrsBox(projection, pcrs),
       gcrsCorners: [
-        corner(pcrs.min[0], pcrs.max[1]),
-        corner(pcrs.max[0], pcrs.max[1]),
-        corner(pcrs.max[0], pcrs.min[1]),
-        corner(pcrs.min[0], pcrs.min[1])
-      ]
+        corner(placed.min[0], placed.max[1]),
+        corner(placed.max[0], placed.max[1]),
+        corner(placed.max[0], placed.min[1]),
+        corner(placed.min[0], placed.min[1])
+      ],
+      ...(imageCrop ? { imageCrop } : {})
     };
   }
   const b = map.getBounds();
