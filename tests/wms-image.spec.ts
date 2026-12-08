@@ -7,9 +7,9 @@ import { expect, test, type Page, type Request, type Route } from './hermetic-te
  * The image of the view (its bbox, width and height, after every move) and
  * the layer's removal are tested for every implementation in mapml-test
  * test/e2e/layers/templatedImageLayer.test.js, and a layer's license in the
- * attribution in elements/map-link/map-link-security.test.js. What stays:
- * GCRS location inputs resolve to degrees (MapML.js sends PCRS metres for
- * them), the MapLibre `type: "image"` source is what's installed, and
+ * attribution in elements/map-link/map-link-security.test.js, and
+ * longitude/latitude location inputs in layers/gcrsLocationInputs.test.js.
+ * What stays: the MapLibre `type: "image"` source is what's installed, and
  * unsupported inputs warn-and-skip rather than installing a broken layer.
  *
  * Fixture: [demo/wms-image.html](../demo/wms-image.html).
@@ -23,20 +23,6 @@ const ONE_PIXEL_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64'
 );
-
-interface ParsedWms {
-  host: 'wms-pcrs' | 'wms-gcrs' | 'bad-axis';
-  params: URLSearchParams;
-}
-
-function parseWmsRequest(url: string): ParsedWms | null {
-  const m = /^https:\/\/(wms-pcrs|wms-gcrs|bad-axis)\.example\.test\/wms\?(.*)$/.exec(url);
-  if (!m) return null;
-  return {
-    host: m[1] as ParsedWms['host'],
-    params: new URLSearchParams(m[2])
-  };
-}
 
 async function stubFakeHosts(page: Page): Promise<void> {
   const handler = (route: Route): Promise<void> =>
@@ -76,40 +62,6 @@ async function sourceTypes(page: Page): Promise<Record<string, string>> {
 }
 
 test.describe('<map-link rel="image"> (WMS-shaped)', () => {
-  test('GCRS variant sends BBOX in longitude/latitude degrees', async ({ page }) => {
-    await stubFakeHosts(page);
-
-    const gcrsReqs: ParsedWms[] = [];
-    page.on('request', (req: Request) => {
-      const p = parseWmsRequest(req.url());
-      if (p?.host === 'wms-gcrs') gcrsReqs.push(p);
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await expect.poll(() => gcrsReqs.length).toBeGreaterThan(0);
-
-    const [west, south, east, north] = gcrsReqs[0]!.params
-      .get('BBOX')!
-      .split(',')
-      .map(Number) as [number, number, number, number];
-
-    // Degrees are bounded: lon ±180, lat ±85 (Web Mercator projection
-    // limit — MapLibre clamps latitudes beyond that).
-    expect(west).toBeGreaterThanOrEqual(-180);
-    expect(east).toBeLessThanOrEqual(180);
-    expect(south).toBeGreaterThanOrEqual(-85.06);
-    expect(north).toBeLessThanOrEqual(85.06);
-    expect(west).toBeLessThan(east);
-    expect(south).toBeLessThan(north);
-
-    // Fixture centre (-75, 45) must be inside the bbox.
-    expect(west).toBeLessThan(-75);
-    expect(east).toBeGreaterThan(-75);
-    expect(south).toBeLessThan(45);
-    expect(north).toBeGreaterThan(45);
-  });
-
   test('installs a MapLibre `type: "image"` source, not raster/geojson', async ({ page }) => {
     await stubFakeHosts(page);
     await page.goto(FIXTURE, { waitUntil: 'networkidle' });

@@ -5,6 +5,7 @@ import {
   MAX_MERCATOR_LATITUDE,
   osmtileGcrsToPcrs,
   pcrsBoundsOverlap,
+  pcrsBoundsToGcrsBox,
   pcrsBoundsToLngLatBox,
   pcrsToGcrs,
   pcrsToTcrs,
@@ -1273,17 +1274,12 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
     if (result.kind === 'wms-tile') {
       // Bbox-per-tile shape. The template URL still contains the
       // four corner tokens; the renderer's `mapmlwmstile://`
-      // protocol handler substitutes them per tile. The CS to
-      // substitute in is inferred from the first corner input's
-      // units — every corner input in a well-formed extent shares
-      // the same units (mixing `units="pcrs"` with `units="gcrs"`
-      // on the same tref would produce nonsensical bboxes).
-      const unitsForCorners = this.#wmsTileUnits(result.cornerMap, extent);
+      // protocol handler substitutes them per tile, each in the
+      // coordinate system its input's `axis` names.
       this.#handle = viewer.renderer.createWmsTileLayer({
         id,
         templateUrl: this.#resolveAgainstBase(result.templateUrl),
         cornerMap: result.cornerMap,
-        unitsForCorners,
         scheme: this.tms ? 'tms' : 'xyz',
         visible: extent.renders,
         projection: extent.units,
@@ -1401,7 +1397,6 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
       result.kind === 'wms-tile'
         ? {
             cornerMap: result.cornerMap,
-            unitsForCorners: this.#wmsTileUnits(result.cornerMap, extent),
             scheme: this.tms ? ('tms' as const) : ('xyz' as const)
           }
         : undefined;
@@ -3406,32 +3401,6 @@ export class MapLink extends HTMLElement implements MapTileRunOwner {
   }
 
   /**
-   * Inspect the `<map-input>`s named in `cornerMap` and return
-   * whichever CS (`'pcrs'` or `'gcrs'`) those inputs declare via
-   * `units`. `units="tilematrix"` is treated as PCRS to match MapML.js's
-   * `TemplatedTileLayer._setUpTileTemplateVars`, which stores
-   * tilematrix-labelled easting/northing inputs into the PCRS bucket.
-   *
-   * When corner inputs mix units — e.g. two `pcrs` and two `gcrs` in
-   * the same tref — we fall back to `pcrs`. That case is an authoring
-   * bug (WMS GetMap can only take one CS per request), but silently
-   * picking one avoids a runtime crash; the resulting requests will
-   * miss the map obviously enough that the author will notice.
-   */
-  #wmsTileUnits(
-    cornerMap: Record<string, 'west' | 'south' | 'east' | 'north'>,
-    extent: MapExtent
-  ): 'pcrs' | 'gcrs' {
-    const inputs = extent.getInputs();
-    const inputByName = new Map(inputs.map((i) => [i.name, i]));
-    for (const name of Object.keys(cornerMap)) {
-      const input = inputByName.get(name);
-      if (input?.units === 'gcrs') return 'gcrs';
-    }
-    return 'pcrs';
-  }
-
-  /**
    * Build attribution HTML from the owning layer's `<map-link rel="license">`
    * children. MapML conveys attribution through license links (per the
    * `<map-link>` spec — "the hyperlink is presented in the attribution
@@ -3547,6 +3516,7 @@ function buildViewSnapshot(
       zoom: Math.round(zoom),
       pcrs: { west: pcrs.min[0], south: pcrs.min[1], east: pcrs.max[0], north: pcrs.max[1] },
       gcrs: { west, south, east, north },
+      gcrsBox: gcrsBox(projection, pcrs),
       gcrsCorners: [
         corner(pcrs.min[0], pcrs.max[1]),
         corner(pcrs.max[0], pcrs.max[1]),
@@ -3578,7 +3548,8 @@ function buildViewSnapshot(
       south: pSouth,
       east: pEast,
       north: pNorth
-    }
+    },
+    gcrsBox: gcrsBox(projection, { min: [pWest, pSouth], max: [pEast, pNorth] })
   };
 }
 
@@ -3641,6 +3612,19 @@ function buildClickSnapshot(
       south: tileSouth,
       east: tileEast,
       north: tileNorth
-    }
+    },
+    tileGcrsBox: gcrsBox(projection, {
+      min: [tileWest, tileSouth],
+      max: [tileEast, tileNorth]
+    })
   };
+}
+
+/** The longitude/latitude box covering a PCRS box, edge by edge. */
+function gcrsBox(
+  projection: AnyProjection,
+  bounds: PcrsBounds
+): { west: number; south: number; east: number; north: number } {
+  const [west, south, east, north] = pcrsBoundsToGcrsBox(projection, bounds);
+  return { west, south, east, north };
 }

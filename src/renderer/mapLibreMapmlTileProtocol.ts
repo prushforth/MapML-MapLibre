@@ -92,8 +92,6 @@ export interface MetaTileConfig {
    * template is a `{z}`/`{x}`/`{y}` WMTS URL.
    */
   cornerMap?: Record<string, TileCorner>;
-  /** CS to compute corner values in when {@link cornerMap} is set. */
-  unitsForCorners?: 'pcrs' | 'gcrs';
   /** Tile row scheme for corner resolution. Defaults to `'xyz'`. */
   scheme?: 'xyz' | 'tms';
   /** Fired once per unique tile after parse (feature harvest + run growth). */
@@ -197,7 +195,6 @@ async function parseMetaTile(
     ? substituteWmsTileCorners(
         config.template,
         config.cornerMap,
-        config.unitsForCorners ?? 'pcrs',
         config.scheme ?? 'xyz',
         z,
         x,

@@ -270,7 +270,6 @@ export class MapLibreWmsTileHandle implements RendererLayer {
     const {
       templateUrl,
       cornerMap,
-      unitsForCorners,
       tileSize = 256,
       scheme = 'xyz',
       attribution,
@@ -296,7 +295,6 @@ export class MapLibreWmsTileHandle implements RendererLayer {
     mapmlWmsTileRegistry.set(this.id, {
       templateUrl,
       cornerMap,
-      unitsForCorners,
       scheme: flipScheme,
       tileSize,
       projection,
@@ -594,7 +592,6 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
       visible = true,
       onTileParsed,
       cornerMap,
-      unitsForCorners,
       scheme,
       projection = 'OSMTILE',
       tileZoom
@@ -617,7 +614,6 @@ export class MapLibreMapmlTileHandle implements MapmlTileRendererLayer {
     mapmlMetaTileRegistry.set(this.id, {
       template,
       ...(cornerMap ? { cornerMap } : {}),
-      ...(unitsForCorners ? { unitsForCorners } : {}),
       ...(scheme ? { scheme } : {}),
       ...(onTileParsed ? { onTileParsed } : {}),
       projection,

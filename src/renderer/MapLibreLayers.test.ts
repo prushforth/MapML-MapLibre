@@ -213,7 +213,6 @@ function wmsOptions(overrides: Partial<WmsTileLayerOptions> = {}): WmsTileLayerO
       txmax: 'east',
       tymax: 'north'
     },
-    unitsForCorners: 'pcrs',
     ...overrides
   };
 }
@@ -232,7 +231,6 @@ describe('MapLibreWmsTileHandle', () => {
     expect(mapmlWmsTileRegistry.has('w1')).toBe(true);
     const entry = mapmlWmsTileRegistry.get('w1')!;
     expect(entry.templateUrl).toContain('example.test');
-    expect(entry.unitsForCorners).toBe('pcrs');
   });
 
   it('adds a raster source whose tiles use the mapmlwmstile:// wrapper URL', () => {

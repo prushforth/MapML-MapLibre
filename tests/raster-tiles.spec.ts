@@ -3,8 +3,9 @@ import { expect, test, type Page, type Request, type Route } from './hermetic-te
 /**
  * Raster-tile pipeline tests, MapML-MapLibre's own: each
  * `<map-link rel="tile">` installs its own MapLibre source/layer, and a tile
- * link of a `type` this port can't draw, or with gcrs location inputs
- * (mapml-test docs/OPEN-ISSUES.md, issue 1), warns and installs nothing.
+ * link of a `type` this port can't draw, or with location inputs that name
+ * no corner of a tile (longitude/latitude inputs without a `position`, to
+ * which MapML gives no value), warns and installs nothing.
  * What tile links fetch and draw (author-named variables, the `tms`
  * attribute, a tile link without a zoom input or a `tref`, `type`
  * defaulting to `image/*`) is tested for every implementation in mapml-test:

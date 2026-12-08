@@ -403,54 +403,99 @@ export function tileMatrixRows(projection: AnyProjection, zoom: number): number 
   return Math.ceil(height / (crs.tileSize * crs.resolutions[zoom]!) - 1e-9);
 }
 
-/** Points sampled along each edge of a box by {@link pcrsBoundsToLngLatBox}. */
+/** Points sampled along each edge of a box by {@link pcrsBoundsToGcrsBox}. */
 const EDGE_SAMPLES = 16;
 
 /**
- * A `[west, south, east, north]` lng/lat box containing PCRS `bounds`,
- * for a MapLibre source's `bounds` (which MapLibre projects back to its
- * own grid, so a box too big only costs tile requests). OSMTILE's
- * boxes stay boxes; elsewhere it is the box around points along the
- * edges, taken to the pole and right round when the box contains one.
+ * The `[west, south, east, north]` longitude/latitude box covering PCRS
+ * `bounds`, what a location input whose `axis` is `longitude` or
+ * `latitude` is filled from (MapML.js `Util.pcrsBoundsToGcrsBounds`). In
+ * OSMTILE and WGS84 it is the box's corners, not limited to the earth;
+ * elsewhere the box round its edges, which in a conic or azimuthal
+ * projection peak in latitude nearest a pole, taken right round when it
+ * holds a pole or crosses the antimeridian.
  */
-export function pcrsBoundsToLngLatBox(
+export function pcrsBoundsToGcrsBox(
   projection: AnyProjection,
   bounds: PcrsBounds
 ): [number, number, number, number] {
   const [minX, minY] = bounds.min;
   const [maxX, maxY] = bounds.max;
-  if (isOsmtile(projection)) {
-    const [west, south] = osmtilePcrsToGcrs(minX, minY);
-    const [east, north] = osmtilePcrsToGcrs(maxX, maxY);
+  if (isOsmtile(projection) || tiledCrs(projection).code === 'EPSG:4326') {
+    const [west, south] = pcrsToGcrs(projection, minX, minY);
+    const [east, north] = pcrsToGcrs(projection, maxX, maxY);
     return [west, south, east, north];
   }
   let west = Infinity;
   let south = Infinity;
   let east = -Infinity;
   let north = -Infinity;
-  const add = (x: number, y: number): void => {
+  let roundTheWorld = false;
+  const add = (x: number, y: number): number | undefined => {
     const [lon, lat] = pcrsToGcrs(projection, x, y);
-    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return undefined;
     west = Math.min(west, lon);
     east = Math.max(east, lon);
     south = Math.min(south, lat);
     north = Math.max(north, lat);
+    return lon;
   };
-  for (let i = 0; i <= EDGE_SAMPLES; i++) {
-    const t = i / EDGE_SAMPLES;
-    const x = minX + t * (maxX - minX);
-    const y = minY + t * (maxY - minY);
-    add(x, minY);
-    add(x, maxY);
-    add(minX, y);
-    add(maxX, y);
+  const poles = [90, -90]
+    .map((lat) => gcrsToPcrs(projection, 0, lat))
+    .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+  const edges: [number, number, number, number][] = [
+    [minX, minY, maxX, minY],
+    [maxX, minY, maxX, maxY],
+    [maxX, maxY, minX, maxY],
+    [minX, maxY, minX, minY]
+  ];
+  for (const [x0, y0, x1, y1] of edges) {
+    let previous: number | undefined;
+    for (let i = 0; i <= EDGE_SAMPLES; i++) {
+      const t = i / EDGE_SAMPLES;
+      const lon = add(x0 + t * (x1 - x0), y0 + t * (y1 - y0));
+      // a jump of more than half the world is the antimeridian
+      if (lon !== undefined && previous !== undefined && Math.abs(lon - previous) > 180) {
+        roundTheWorld = true;
+      }
+      previous = lon;
+    }
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const length2 = dx * dx + dy * dy;
+    for (const [px, py] of poles) {
+      const t = length2 ? Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / length2)) : 0;
+      add(x0 + t * dx, y0 + t * dy);
+    }
   }
-  const contains = (lat: number): boolean => {
-    const [x, y] = gcrsToPcrs(projection, 0, lat);
-    return x >= minX && x <= maxX && y >= minY && y <= maxY;
-  };
-  if (contains(90)) [north, west, east] = [90, -180, 180];
-  if (contains(-90)) [south, west, east] = [-90, -180, 180];
+  for (const [px, py] of poles) {
+    if (px >= minX && px <= maxX && py >= minY && py <= maxY) {
+      if (pcrsToGcrs(projection, px, py)[1] > 0) north = 90;
+      else south = -90;
+      roundTheWorld = true;
+    }
+  }
+  if (roundTheWorld) [west, east] = [-180, 180];
+  return [west, south, east, north];
+}
+
+/**
+ * A `[west, south, east, north]` lng/lat box containing PCRS `bounds`,
+ * for a MapLibre source's `bounds` (which MapLibre projects back to its
+ * own grid, so a box too big only costs tile requests). OSMTILE's
+ * boxes stay boxes; elsewhere it is {@link pcrsBoundsToGcrsBox} limited
+ * to the earth.
+ */
+export function pcrsBoundsToLngLatBox(
+  projection: AnyProjection,
+  bounds: PcrsBounds
+): [number, number, number, number] {
+  if (isOsmtile(projection)) {
+    const [west, south] = osmtilePcrsToGcrs(bounds.min[0], bounds.min[1]);
+    const [east, north] = osmtilePcrsToGcrs(bounds.max[0], bounds.max[1]);
+    return [west, south, east, north];
+  }
+  const [west, south, east, north] = pcrsBoundsToGcrsBox(projection, bounds);
   return [
     Math.max(-180, west),
     Math.max(-90, south),

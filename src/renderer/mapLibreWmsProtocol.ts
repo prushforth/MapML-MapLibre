@@ -1,5 +1,5 @@
 import * as maplibregl from 'maplibre-gl';
-import { pcrsToGcrs, tileMatrixRows, tilematrixToPcrs } from '../core/crs';
+import { pcrsBoundsToGcrsBox, tileMatrixRows, tilematrixToPcrs } from '../core/crs';
 import { TRANSPARENT_TILE_PNG, decodeBlankTile } from './mapLibreMapTileProtocol';
 import type { TileCorner } from '../core/template';
 import { loadTileImage, regridQuadTile, type RegridContext } from './regrid';
@@ -24,7 +24,6 @@ export const MAPML_WMS_TILE_PROTOCOL = 'mapmlwmstile';
 export interface WmsTileRegistryEntry {
   templateUrl: string;
   cornerMap: Record<string, TileCorner>;
-  unitsForCorners: 'pcrs' | 'gcrs';
   scheme: 'xyz' | 'tms';
   tileSize: number;
   /** The MapML CRS the tiles are cut in. */
@@ -90,7 +89,6 @@ export function ensureMapmlWmsTileProtocol(): void {
             substituteWmsTileCorners(
               entry.templateUrl,
               entry.cornerMap,
-              entry.unitsForCorners,
               'xyz',
               z,
               col,
@@ -109,7 +107,6 @@ export function ensureMapmlWmsTileProtocol(): void {
     const targetUrl = substituteWmsTileCorners(
       entry.templateUrl,
       entry.cornerMap,
-      entry.unitsForCorners,
       entry.scheme,
       z,
       parsed.x,
@@ -150,8 +147,9 @@ function parseWmsTileUrl(
 /**
  * Compute MapML tile `(z,x,y)`'s bbox corners in `projection` and
  * substitute them into a template carrying `{token}` corner
- * placeholders. GCRS corners are the top-left and bottom-right corners
- * unprojected, as MapML.js's `TemplatedTileLayer` reads them. Shared by the
+ * placeholders: a `gcrs-…` corner (an input whose `axis` is `longitude`
+ * or `latitude`) with the longitude/latitude box covering the tile's
+ * pcrs box, the others with its pcrs box. Shared by the
  * `mapmlwmstile://` raster handler and the `mapmlmetatile://`
  * text/mapml handler (a WMS-bbox `rel="tile" type="text/mapml"` link
  * builds its per-tile document URL the same way a raster tile builds
@@ -160,7 +158,6 @@ function parseWmsTileUrl(
 export function substituteWmsTileCorners(
   templateUrl: string,
   cornerMap: Record<string, TileCorner>,
-  unitsForCorners: 'pcrs' | 'gcrs',
   scheme: 'xyz' | 'tms',
   z: number,
   x: number,
@@ -174,27 +171,18 @@ export function substituteWmsTileCorners(
   const [westPcrs, northPcrs] = tilematrixToPcrs(projection, x, row, z);
   const [eastPcrs, southPcrs] = tilematrixToPcrs(projection, x + 1, row + 1, z);
 
-  let west: number;
-  let east: number;
-  let north: number;
-  let south: number;
-  if (unitsForCorners === 'gcrs') {
-    [west, north] = pcrsToGcrs(projection, westPcrs, northPcrs);
-    [east, south] = pcrsToGcrs(projection, eastPcrs, southPcrs);
-  } else {
-    west = westPcrs;
-    east = eastPcrs;
-    north = northPcrs;
-    south = southPcrs;
-  }
+  const pcrs = { west: westPcrs, south: southPcrs, east: eastPcrs, north: northPcrs };
+  const [gWest, gSouth, gEast, gNorth] = pcrsBoundsToGcrsBox(projection, {
+    min: [westPcrs, southPcrs],
+    max: [eastPcrs, northPcrs]
+  });
+  const gcrs = { west: gWest, south: gSouth, east: gEast, north: gNorth };
 
   let url = templateUrl;
   for (const [token, corner] of Object.entries(cornerMap)) {
-    const value =
-      corner === 'west' ? west
-      : corner === 'east' ? east
-      : corner === 'north' ? north
-      : south;
+    const value = corner.startsWith('gcrs-')
+      ? gcrs[corner.slice('gcrs-'.length) as keyof typeof gcrs]
+      : pcrs[corner as keyof typeof pcrs];
     url = url.split(`{${token}}`).join(String(value));
   }
   // The link's zoom, column and row inputs, which evaluateTileTemplate

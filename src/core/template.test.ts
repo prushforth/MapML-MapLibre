@@ -186,11 +186,12 @@ describe('evaluateTileTemplate', () => {
       expect(result.templateUrl).toBe(
         'https://wms.example/wms?FORMAT=image/png&ZOOM={z}&BBOX={w},{s},{e},{n}'
       );
+      // longitude/latitude axes: the tile's gcrs box
       expect(result.cornerMap).toEqual({
-        w: 'west',
-        s: 'south',
-        e: 'east',
-        n: 'north'
+        w: 'gcrs-west',
+        s: 'gcrs-south',
+        e: 'gcrs-east',
+        n: 'gcrs-north'
       });
     }
   });
@@ -216,7 +217,8 @@ describe('evaluateImageTemplate', () => {
       south: -5,
       east: 20,
       north: 15
-    }
+    },
+    gcrsBox: { west: -10, south: -5, east: 20, north: 15 }
   };
 
   const zoomInp: MapInputDef = { name: 'z', type: 'zoom', min: 0, max: 19 };
@@ -416,7 +418,8 @@ describe('evaluateQueryTemplate', () => {
     heightPx: 600,
     zoom: 4,
     pcrs: { west: -1000000, south: -500000, east: 2000000, north: 1500000 },
-    gcrs: { west: -10, south: -5, east: 20, north: 15 }
+    gcrs: { west: -10, south: -5, east: 20, north: 15 },
+    gcrsBox: { west: -10, south: -5, east: 20, north: 15 }
   };
 
   const click: ClickSnapshot = {
@@ -427,7 +430,8 @@ describe('evaluateQueryTemplate', () => {
     tcrs: { x: 2144, y: 1873 },
     tilematrix: { column: 8, row: 7 },
     tile: { i: 96, j: 81 },
-    tileBounds: { west: 250000, south: 500000, east: 350000, north: 600000 }
+    tileBounds: { west: 250000, south: 500000, east: 350000, north: 600000 },
+    tileGcrsBox: { west: 2.25, south: 4.5, east: 3.15, north: 5.4 }
   };
 
   const zoomInp: MapInputDef = { name: 'z', type: 'zoom', min: 0, max: 19 };
@@ -762,7 +766,8 @@ describe('evaluateFeaturesTemplate', () => {
       south: -5,
       east: 20,
       north: 15
-    }
+    },
+    gcrsBox: { west: -10, south: -5, east: 20, north: 15 }
   };
 
   const zoomInp: MapInputDef = { name: 'z', type: 'zoom', min: 0, max: 19 };

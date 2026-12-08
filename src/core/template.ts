@@ -32,7 +32,20 @@ export interface MapInputDef {
  * cornerMap tells the renderer's `mapmlwmstile://` protocol handler
  * which of the four each `{token}` in the stored template URL wants.
  */
-export type TileCorner = 'west' | 'south' | 'east' | 'north';
+export type TileEdge = 'west' | 'south' | 'east' | 'north';
+
+/**
+ * Which edge of a tile's box a corner token is filled with, and in which
+ * coordinate system: `west` etc. its pcrs box, `gcrs-west` etc. the
+ * longitude/latitude box covering it (an input's `axis` names the
+ * coordinate system: `longitude` and `latitude` are gcrs).
+ */
+export type TileCorner = TileEdge | `gcrs-${TileEdge}`;
+
+/** Whether an input's `axis` names a gcrs (longitude/latitude) axis. */
+export function isGcrsAxis(axis: string | undefined): boolean {
+  return axis === 'longitude' || axis === 'latitude';
+}
 
 export type TemplateEvaluationResult =
   | { kind: 'maplibre-tile'; url: string }
@@ -110,7 +123,10 @@ export type FeaturesTemplateEvaluationResult =
  * viewport-dependent values (bbox corners, width, height, zoom).
  *
  * `pcrs` and `gcrs` bboxes describe the viewer's current PCRS extent,
- * the `gcrs` one by its bottom-left and top-right corners. Both are
+ * the `gcrs` one by its bottom-left and top-right corners, where the
+ * image source is placed; `gcrsBox` is the longitude/latitude box
+ * covering it, which location inputs whose `axis` is `longitude` or
+ * `latitude` are filled from. All are
  * axis-aligned (north up, west on the left) and normalised so
  * `west < east` and `south < north`. The renderer builds this
  * snapshot once per `moveend` and hands it to every image link so
@@ -123,6 +139,7 @@ export interface ViewSnapshot {
   zoom: number;
   pcrs: { west: number; south: number; east: number; north: number };
   gcrs: { west: number; south: number; east: number; north: number };
+  gcrsBox: { west: number; south: number; east: number; north: number };
   /**
    * The viewport's top-left, top-right, bottom-right and bottom-left
    * corners in lng/lat, where the PCRS box isn't a lng/lat box (any
@@ -169,6 +186,9 @@ export interface ViewSnapshot {
  *     click, mirroring the per-tile bbox `evaluateTileTemplate`
  *     substitutes for `rel="tile"`. `units="tilematrix"` is the
  *     signal that the input is per-tile rather than per-viewport.
+ *   - `tileGcrsBox` — the longitude/latitude box covering
+ *     `tileBounds`, for those inputs whose `axis` is `longitude` or
+ *     `latitude`.
  */
 export interface ClickSnapshot {
   iPx: number;
@@ -179,6 +199,7 @@ export interface ClickSnapshot {
   tilematrix: { column: number; row: number };
   tile: { i: number; j: number };
   tileBounds: { west: number; south: number; east: number; north: number };
+  tileGcrsBox: { west: number; south: number; east: number; north: number };
 }
 
 const TOKEN_RE = /\{([A-Za-z_][\w-]*)\}/g;
@@ -379,19 +400,9 @@ function tileCornerRole(input: MapInputDef): TileCorner | null {
   ) {
     return null;
   }
-  const axis = input.axis;
-  const position = input.position ?? '';
-  if (axis === 'easting' || axis === 'longitude') {
-    if (/-left/i.test(position)) return 'west';
-    if (/-right/i.test(position)) return 'east';
-    return null;
-  }
-  if (axis === 'northing' || axis === 'latitude') {
-    if (/^top-/i.test(position)) return 'north';
-    if (/^bottom-/i.test(position)) return 'south';
-    return null;
-  }
-  return null;
+  const edge = locationEdge(input);
+  if (edge === null) return null;
+  return isGcrsAxis(input.axis) ? `gcrs-${edge}` : edge;
 }
 
 /**
@@ -494,11 +505,10 @@ function imageValueFor(input: MapInputDef, view: ViewSnapshot): string | null {
   if (input.type === 'location') {
     const edge = locationEdge(input);
     if (edge === null) return null;
-    if (input.units === 'pcrs') {
-      return String(view.pcrs[edge]);
-    }
-    if (input.units === 'gcrs') {
-      return String(view.gcrs[edge]);
+    // `units` says the location is the view's; `axis` names its
+    // coordinate system.
+    if (input.units === 'pcrs' || input.units === 'gcrs') {
+      return String((isGcrsAxis(input.axis) ? view.gcrsBox : view.pcrs)[edge]);
     }
     return null;
   }
@@ -660,7 +670,9 @@ function queryValueFor(
     // tile's min/max are PCRS meters by MapML.js convention.
     if (input.units === 'tilematrix' && input.position !== undefined) {
       const edge = locationEdge(input);
-      if (edge !== null) return String(click.tileBounds[edge]);
+      if (edge !== null) {
+        return String((isGcrsAxis(input.axis) ? click.tileGcrsBox : click.tileBounds)[edge]);
+      }
     }
     // Cursor coordinates in a spatial CS: these are cursor-valued only
     // when `position` is absent. When `position` is present the caller

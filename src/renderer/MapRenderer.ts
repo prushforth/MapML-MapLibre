@@ -130,10 +130,10 @@ export interface RasterTileLayerOptions {
  * only `cornerMap`'s keys remain unresolved (plus MapLibre-native
  * `{z}`/`{x}`/`{y}` tokens if the tref referenced them).
  *
- * `unitsForCorners` picks which CS the corner tokens are substituted
- * in — `'pcrs'` (Web Mercator metres, EPSG:3857) or `'gcrs'` (WGS84
- * degrees, EPSG:4326). Matches the `units` attribute on the
- * `<map-input>`s that produced the tokens.
+ * Each corner token is substituted in the coordinate system its
+ * {@link TileCorner} names: the tile's pcrs box, or (`gcrs-…`, from a
+ * `<map-input>` whose `axis` is `longitude` or `latitude`) the
+ * longitude/latitude box covering it.
  */
 export interface WmsTileLayerOptions {
   /** Stable id assigned by the caller; used by `removeLayer`. */
@@ -145,14 +145,8 @@ export interface WmsTileLayerOptions {
    * outer tile URL template expands before the protocol handler runs.
    */
   templateUrl: string;
-  /** Token name → which of the tile's four cardinal edges it resolves to. */
+  /** Token name → which of the tile's four cardinal edges it resolves to, in which CS. */
   cornerMap: Record<string, TileCorner>;
-  /**
-   * CS the corner tokens are substituted in. `'pcrs'` for Web Mercator
-   * metres (WMS `CRS=EPSG:3857`), `'gcrs'` for WGS84 degrees
-   * (`CRS=EPSG:4326`).
-   */
-  unitsForCorners: 'pcrs' | 'gcrs';
   /** Tile pixel size; defaults to 256. */
   tileSize?: number;
   /** `xyz` (default) or `tms` (y-flipped). */
@@ -284,8 +278,6 @@ export interface MapmlTileLayerOptions {
    * template.
    */
   cornerMap?: Record<string, TileCorner>;
-  /** CS to compute corner values in when {@link cornerMap} is set. */
-  unitsForCorners?: 'pcrs' | 'gcrs';
   /** Tile row scheme (`'xyz'` default, `'tms'` inverts the row). */
   scheme?: 'xyz' | 'tms';
   /**

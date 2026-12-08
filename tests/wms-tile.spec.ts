@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request, type Route } from './hermetic-test';
+import { expect, test, type Page, type Route } from './hermetic-test';
 
 /**
  * `<map-link rel="tile">` WMS-per-tile pipeline tests. Covers the
@@ -10,7 +10,8 @@ import { expect, test, type Page, type Request, type Route } from './hermetic-te
  *
  * Companion to `wms-image.spec.ts` (single-image variant). The
  * per-tile PCRS BBOX of each tile in view, and the new tiles after a
- * move, are tested in mapml-test layers/templatedTileLayer.test.js.
+ * move, are tested in mapml-test layers/templatedTileLayer.test.js, and
+ * its longitude/latitude BBOX in layers/gcrsLocationInputs.test.js.
  */
 
 const FIXTURE = '/demo/wms-tile.html';
@@ -21,20 +22,6 @@ const ONE_PIXEL_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64'
 );
-
-interface ParsedWms {
-  host: 'wmstile-pcrs' | 'wmstile-gcrs' | 'wmstile-bad';
-  params: URLSearchParams;
-}
-
-function parseWmsRequest(url: string): ParsedWms | null {
-  const m = /^https:\/\/(wmstile-pcrs|wmstile-gcrs|wmstile-bad)\.example\.test\/wms\?(.*)$/.exec(url);
-  if (!m) return null;
-  return {
-    host: m[1] as ParsedWms['host'],
-    params: new URLSearchParams(m[2])
-  };
-}
 
 async function stubFakeHosts(page: Page): Promise<void> {
   const handler = (route: Route): Promise<void> =>
@@ -72,39 +59,6 @@ async function sourceTypes(page: Page): Promise<Record<string, string>> {
 }
 
 test.describe('<map-link rel="tile"> (WMS-per-tile)', () => {
-  test('GCRS variant sends per-tile BBOX in longitude/latitude degrees', async ({ page }) => {
-    await stubFakeHosts(page);
-
-    const gcrsReqs: ParsedWms[] = [];
-    page.on('request', (req: Request) => {
-      const p = parseWmsRequest(req.url());
-      if (p?.host === 'wmstile-gcrs') gcrsReqs.push(p);
-    });
-
-    await page.goto(FIXTURE, { waitUntil: 'networkidle' });
-    await page.locator('mapml-viewer canvas.maplibregl-canvas').waitFor();
-    await expect.poll(() => gcrsReqs.length, { timeout: 5000 }).toBeGreaterThanOrEqual(2);
-
-    for (const req of gcrsReqs) {
-      const bbox = req.params.get('BBOX');
-      expect(bbox).toMatch(/^-?[\d.eE+-]+,-?[\d.eE+-]+,-?[\d.eE+-]+,-?[\d.eE+-]+$/);
-      const [w, s, e, n] = bbox!.split(',').map(Number) as [
-        number,
-        number,
-        number,
-        number
-      ];
-      // Degrees range — MapLibre clamps Web Mercator latitudes to
-      // ±85.05...°.
-      expect(w).toBeGreaterThanOrEqual(-180.001);
-      expect(e).toBeLessThanOrEqual(180.001);
-      expect(s).toBeGreaterThanOrEqual(-85.06);
-      expect(n).toBeLessThanOrEqual(85.06);
-      expect(w).toBeLessThan(e);
-      expect(s).toBeLessThan(n);
-    }
-  });
-
   test('installs a raster tile layer (not image / geojson)', async ({ page }) => {
     await stubFakeHosts(page);
 
