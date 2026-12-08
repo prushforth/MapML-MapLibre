@@ -99,7 +99,7 @@ export class MapmlAttributionControl extends maplibregl.AttributionControl {
     dialog.setAttribute('autofocus', '');
     dialog.innerHTML =
       `<b>${l.kbdShortcuts} </b>` +
-      `<button type="button" aria-label="Close" class="shortcuts-close mapml-button"><span aria-hidden="true">&#10005;</span></button>` +
+      `<button type="button" aria-label="${l.btnClose}" class="shortcuts-close mapml-button"><span aria-hidden="true">&#10005;</span></button>` +
       `<ul><b>${l.kbdMovement}</b>` +
       `<li><kbd>&#8593;</kbd> ${l.kbdPanUp}</li>` +
       `<li><kbd>&#8595;</kbd> ${l.kbdPanDown}</li>` +

@@ -2085,7 +2085,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // Grouped extents (sublayers) fieldset
     const extentsFieldset = document.createElement('fieldset');
     extentsFieldset.className = 'mapml-layer-grouped-extents';
-    extentsFieldset.setAttribute('aria-label', 'Sublayers');
+    extentsFieldset.setAttribute('aria-label', locale.lcSublayers);
 
     let visibleExtentCount = 0;
     for (const ext of this.#extents()) {

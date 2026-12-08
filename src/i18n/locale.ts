@@ -65,6 +65,14 @@ export interface Locale {
   btnZoomIn: string;
   btnZoomOut: string;
   btnAttribution: string;
+  /** `title` / `aria-label` for the layer control's toggle. */
+  btnLayers: string;
+  /** `aria-label` of a feature popup's close button. */
+  btnClosePopup: string;
+  /** `aria-label` of the keyboard shortcuts dialog's close button. */
+  btnClose: string;
+  /** `alt` of the W3C Community and Business Groups logo in the attribution. */
+  altCGLogo: string;
   // Geolocate control — matches MapML.js `GeolocationButton`
   btnLocTrackOff: string;
   btnLocTrackOn: string;
@@ -127,6 +135,8 @@ export interface Locale {
    */
   lmStyle: string;
   lcOpacity: string;
+  /** `aria-label` of the group of a layer's extents in the layer control. */
+  lcSublayers: string;
   // Default display labels
   dfLayer: string;
   dfExtent: string;
@@ -218,6 +228,14 @@ export interface Locale {
   amWestBound: string;
   amNorthBound: string;
   amSouthBound: string;
+  // Scale bar description: "<paper distance> <scaleCentimetersTo>
+  // <ground distance> <unit>", as MapML.js's ScaleBar.
+  scaleCentimetersTo: string;
+  scaleInchesTo: string;
+  scaleMeters: string;
+  scaleKilometers: string;
+  scaleFeet: string;
+  scaleMiles: string;
 }
 
 /**
@@ -245,6 +263,10 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'btnZoomIn',
   'btnZoomOut',
   'btnAttribution',
+  'btnLayers',
+  'btnClosePopup',
+  'btnClose',
+  'altCGLogo',
   'btnLocTrackOff',
   'btnLocTrackOn',
   'btnLocTrackLastKnown',
@@ -274,6 +296,7 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'lmRemoveExtent',
   'lmStyle',
   'lcOpacity',
+  'lcSublayers',
   'dfLayer',
   'dfExtent',
   'dfPastedLayer',
@@ -302,7 +325,13 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'amEastBound',
   'amWestBound',
   'amNorthBound',
-  'amSouthBound'
+  'amSouthBound',
+  'scaleCentimetersTo',
+  'scaleInchesTo',
+  'scaleMeters',
+  'scaleKilometers',
+  'scaleFeet',
+  'scaleMiles'
 ];
 
 /**

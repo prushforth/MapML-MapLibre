@@ -82,9 +82,9 @@ export class LayerControl implements IControl {
     const toggle = document.createElement('a');
     toggle.className = 'leaflet-control-layers-toggle';
     toggle.href = '#';
-    toggle.title = 'Layers';
+    toggle.title = this.#viewer.locale.btnLayers;
     toggle.setAttribute('role', 'button');
-    toggle.setAttribute('aria-label', 'Layers');
+    toggle.setAttribute('aria-label', this.#viewer.locale.btnLayers);
     // Icon is applied via CSS background-image on
     // .leaflet-control-layers-toggle (layerControl.css) using MapML.js's
     // stacked-layers SVG data URI — matches the MapML.js reference.

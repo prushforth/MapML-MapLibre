@@ -1,5 +1,6 @@
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
+import type { Locale } from '../i18n/locale';
 
 /**
  * `MapmlScaleControl` — MapLibre `ScaleControl` with the MapML.js
@@ -35,6 +36,13 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 const EARTH_RADIUS = 6371000;
 
 export class MapmlScaleControl extends maplibregl.ScaleControl {
+  #locale: Locale;
+
+  constructor(options: { unit: 'metric' | 'imperial'; locale: Locale }) {
+    super({ unit: options.unit });
+    this.#locale = options.locale;
+  }
+
   /**
    * Leaflet's `Control.Scale._update`, replacing MapLibre's centred
    * measurement. MapLibre's `onAdd` binds this to `move`.
@@ -147,8 +155,8 @@ export class MapmlScaleControl extends maplibregl.ScaleControl {
 
     // The ruler's width as set, as MapML.js reads Leaflet's.
     const widthPx = parseFloat(container.style.width);
-    const unit = (this.options.unit ?? 'metric') as 'metric' | 'imperial' | 'nautical';
-    const description = formatScaleDescription(widthPx, rulerText, unit);
+    const unit = this.options.unit === 'imperial' ? 'imperial' : 'metric';
+    const description = formatScaleDescription(widthPx, rulerText, unit, this.#locale);
     if (!description) return;
 
     container.setAttribute('aria-label', description);
@@ -178,9 +186,9 @@ export class MapmlScaleControl extends maplibregl.ScaleControl {
 /**
  * Produce a spoken-form scale description from MapLibre's ruler text
  * and pixel width. Reproduces the sentence shapes MapML.js's ScaleBar
- * builds (`"<paper distance> centimeters to <ground distance>"` /
- * `"<paper distance> inches to <ground distance>"`), and expands the
- * abbreviated unit words so screen readers pronounce them.
+ * builds (`"<paper distance> <scaleCentimetersTo> <ground distance>"` /
+ * `"<paper distance> <scaleInchesTo> <ground distance>"`), with the unit
+ * of the ground distance in words, so screen readers pronounce them.
  *
  * The paper-distance conversion mirrors MapML.js: `px / (devicePixelRatio * 96)`
  * inches, times 2.54 for centimeters. Values are rounded to one
@@ -192,18 +200,27 @@ export class MapmlScaleControl extends maplibregl.ScaleControl {
 export function formatScaleDescription(
   widthPx: number,
   rulerText: string,
-  unit: 'metric' | 'imperial' | 'nautical'
+  unit: 'metric' | 'imperial',
+  locale: Locale
 ): string {
+  // The ruler's text, such as "500 m", "2000 km", "500 ft" or "300 mi".
+  const ruler = rulerText.match(/^(\d+(?:\.\d+)?)\s*(\w+)$/);
+  if (!ruler) return '';
+  const ground = ruler[1];
+  const units: Record<string, string> = {
+    m: locale.scaleMeters,
+    km: locale.scaleKilometers,
+    ft: locale.scaleFeet,
+    mi: locale.scaleMiles
+  };
+  const unitWords = units[ruler[2] as string];
   const dpi = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) * 96;
   if (unit === 'imperial') {
     const inches = round1(widthPx / dpi);
-    const ground = expandUnits(rulerText, 'imperial');
-    return `${inches} inches to ${ground}`;
+    return `${inches} ${locale.scaleInchesTo} ${ground} ${unitWords}`;
   }
-  // metric and nautical: describe paper distance in centimeters
   const cm = round1((widthPx / dpi) * 2.54);
-  const ground = expandUnits(rulerText, unit);
-  return `${cm} centimeters to ${ground}`;
+  return `${cm} ${locale.scaleCentimetersTo} ${ground} ${unitWords}`;
 }
 
 /** Leaflet's `CRS.Earth.distance` (haversine). */
@@ -235,17 +252,4 @@ function setScale(container: HTMLElement, maxWidth: number, label: string, ratio
 
 function round1(v: number): number {
   return Math.round(v * 10) / 10;
-}
-
-function expandUnits(rulerText: string, unit: 'metric' | 'imperial' | 'nautical'): string {
-  if (unit === 'imperial') {
-    return rulerText.replace(/(\d+(?:\.\d+)?)\s*mi\b/g, '$1 miles')
-      .replace(/(\d+(?:\.\d+)?)\s*ft\b/g, '$1 feet');
-  }
-  if (unit === 'nautical') {
-    return rulerText.replace(/(\d+(?:\.\d+)?)\s*nm\b/g, '$1 nautical miles');
-  }
-  // metric
-  return rulerText.replace(/(\d+(?:\.\d+)?)\s*km\b/g, '$1 kilometers')
-    .replace(/(\d+(?:\.\d+)?)\s*m\b/g, '$1 meters');
 }
