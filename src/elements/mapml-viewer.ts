@@ -102,7 +102,7 @@ const MAPS4HTML_W3CCG_ICON =
 
 const maps4htmlAttributionHtml = (locale: Locale): string =>
   `<img src="${MAPS4HTML_W3CCG_ICON}" style="position: relative; top: 5px" alt="${locale.altCGLogo}"> ` +
-  `<a href="https://www.w3.org/community/maps4html/" target="_blank" rel="noopener">Maps for HTML Community Group</a>` +
+  `<a href="https://www.w3.org/community/maps4html/" target="_blank" rel="noopener">${locale.attrCG}</a>` +
   ` | <a href="https://maplibre.org/" target="_blank" rel="noopener" title="MapLibre">` +
   `<img src="${MAPLIBRE_LOGO_ICON}" class="mapml-maplibre-logo" alt="MapLibre"></a>`;
 

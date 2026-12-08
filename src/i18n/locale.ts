@@ -73,6 +73,8 @@ export interface Locale {
   btnClose: string;
   /** `alt` of the W3C Community and Business Groups logo in the attribution. */
   altCGLogo: string;
+  /** Text of the attribution's link to the Maps for HTML Community Group. */
+  attrCG: string;
   // Geolocate control — matches MapML.js `GeolocationButton`
   btnLocTrackOff: string;
   btnLocTrackOn: string;
@@ -267,6 +269,7 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'btnClosePopup',
   'btnClose',
   'altCGLogo',
+  'attrCG',
   'btnLocTrackOff',
   'btnLocTrackOn',
   'btnLocTrackLastKnown',
@@ -538,10 +541,8 @@ export const M: MSingleton = {
  *
  * Authors (or mapml-extension, for the user's language) use this to
  * supply a language other than English and French (e.g. Ukrainian for
- * `<mapml-viewer lang="browser-language">`), replacing the English
- * default entirely — merge semantics are per-key on `M.options.locale`, not on
- * the individual entries within, so partial overrides drop unlisted
- * strings.
+ * `<mapml-viewer lang="browser-language">`). Its `locale` is laid over
+ * English: a message it lacks keeps its English one.
  *
  * Called once from this module's top-level so pages that place
  * `<map-options>` in `<head>` before the MapML script tag get the
@@ -564,7 +565,9 @@ export function applyMapOptionsOverride(): void {
   // Object.assign at the top level, matching MapML.js. Only `locale` is
   // consumed today, but future MapML.js-parity fields (e.g. defaultCS)
   // will land the same way.
-  Object.assign(M.options, parsed as Partial<MOptions>);
+  const options = parsed as Partial<MOptions>;
+  if (options.locale) options.locale = { ...localeEn, ...options.locale };
+  Object.assign(M.options, options);
   // Migrate the legacy boolean `featureIndexOverlayOption` (MapML.js) to
   // the tri-state model: `true` → 'on', `false` → undefined (no
   // preference, so it doesn't suppress an author `featureindex`
