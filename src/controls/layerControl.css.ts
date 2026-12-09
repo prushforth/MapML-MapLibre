@@ -84,6 +84,14 @@ export const layerControlCss = /* css */ `
   min-width: 180px;
 }
 
+/* A list taller than the map scrolls (LayerControl #fitToMap); from
+   leaflet.css. */
+.mapml-layer-control .leaflet-control-layers-scrollbar {
+  overflow-y: scroll;
+  overflow-x: hidden;
+  padding-right: 5px;
+}
+
 /* Neutralise the browser default <fieldset> border, padding, margin and
  * min-inline-size for every fieldset inside the layer control. MapML.js
  * gets this for free from leaflet.css; we don't ship leaflet.css so the

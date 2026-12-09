@@ -30,6 +30,9 @@ export class LayerControl implements IControl {
   #layersChangedListener: ((event: Event) => void) | undefined;
   #collapseListener: (() => void) | undefined;
   #outsideTouchListener: ((e: TouchEvent) => void) | undefined;
+  #fitObserver: ResizeObserver | undefined;
+  #fitFrame = 0;
+  #overlays: HTMLElement | undefined;
 
   constructor(viewer: MapmlViewer) {
     this.#viewer = viewer;
@@ -97,6 +100,7 @@ export class LayerControl implements IControl {
     const expand = (event?: Event): void => {
       event?.preventDefault();
       container.classList.add('leaflet-control-layers-expanded');
+      this.#fitToMap();
       // When expanded via keyboard (Enter/Space on the toggle anchor)
       // move focus to the first layer\u2019s checkbox so the user can
       // immediately navigate the list. Mouse-triggered clicks have
@@ -161,6 +165,16 @@ export class LayerControl implements IControl {
     this.#container = container;
     this.#toggle = toggle;
     this.#list = list;
+    // As MapML.js: fit the list to the map as the control opens (Leaflet's
+    // expand()), and again whenever the list's content or the map changes
+    // size while it is open, e.g. when a layer's settings or legend opens.
+    // A frame later, as fitting can itself resize what is observed (the
+    // scrollbar narrows the list).
+    this.#fitObserver = new ResizeObserver(() => {
+      cancelAnimationFrame(this.#fitFrame);
+      this.#fitFrame = requestAnimationFrame(() => this.#fitToMap());
+    });
+    this.#fitObserver.observe(map.getContainer());
     this.#rebuildList();
 
     return container;
@@ -178,6 +192,10 @@ export class LayerControl implements IControl {
     if (this.#layersChangedListener) {
       this.#viewer.removeEventListener('mapml:layerschanged', this.#layersChangedListener);
     }
+    this.#fitObserver?.disconnect();
+    this.#fitObserver = undefined;
+    this.#overlays = undefined;
+    cancelAnimationFrame(this.#fitFrame);
     this.#container?.remove();
     this.#container = undefined;
     this.#toggle = undefined;
@@ -207,6 +225,10 @@ export class LayerControl implements IControl {
       : null;
 
     list.replaceChildren();
+    if (this.#overlays) {
+      this.#fitObserver?.unobserve(this.#overlays);
+      this.#overlays = undefined;
+    }
     const layers = this.#viewer.layers;
     // Skip `<map-layer hidden>`: per the MapML spec, `hidden` hides
     // the layer from the layer control (rendering follows `checked`
@@ -228,6 +250,8 @@ export class LayerControl implements IControl {
       overlays.appendChild(this.#renderItem(layer));
     }
     list.appendChild(overlays);
+    this.#overlays = overlays;
+    this.#fitObserver?.observe(overlays);
 
     // Refocus the previously-focused control if it survived the
     // rebuild. `list.contains(focusedBefore)` after the appendChild
@@ -266,6 +290,36 @@ export class LayerControl implements IControl {
       if (!menu.hidden) return true;
     }
     return false;
+  }
+
+  /**
+   * Leaflet's `Control.Layers` `expand()` sizing, for an open control
+   * (MapML.js `LayerControl._fitToMap`): cap the list at the map's
+   * height, less the control's offset and 50px, and let it scroll.
+   * `scrollHeight` is the content's height whether the list is capped or
+   * not, so refitting keeps the list's scroll position.
+   */
+  #fitToMap(): void {
+    const map = this.#map;
+    const container = this.#container;
+    const list = this.#list;
+    if (
+      !map ||
+      !container ||
+      !list ||
+      !container.classList.contains('leaflet-control-layers-expanded')
+    ) {
+      return;
+    }
+    const acceptableHeight =
+      map.getContainer().clientHeight - (container.offsetTop + 50);
+    if (acceptableHeight < list.scrollHeight) {
+      list.classList.add('leaflet-control-layers-scrollbar');
+      list.style.height = `${acceptableHeight}px`;
+    } else {
+      list.classList.remove('leaflet-control-layers-scrollbar');
+      list.style.height = '';
+    }
   }
 
   /**
