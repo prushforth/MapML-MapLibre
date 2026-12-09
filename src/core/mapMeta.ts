@@ -21,6 +21,8 @@ import {
   axisPairToPcrsBounds,
   axisToCS,
   csToAxes,
+  gcrsCornersToPcrsBounds,
+  isKnownProjection,
   type AnyProjection,
   type AxisPair,
   type MapmlCS,
@@ -133,7 +135,15 @@ export function parseExtentMeta(
   if ((cs === 'TCRS' || cs === 'TILEMATRIX') && zoom === undefined) return null;
 
   const pair: AxisPair = { cs, hMin, hMax, vMin, vMax };
-  const bounds = axisPairToPcrsBounds(pair, projection, zoom ?? 0);
+  // gcrs: the bottom-left and top-right corners as given, not sorted into a
+  // box (MapML.js `Util.getBoundsFromMeta`): outside OSMTILE and WGS84 an
+  // extent's gcrs needn't be one (see `formatPcrsExtent`)
+  const bounds =
+    cs === 'GCRS'
+      ? isKnownProjection(projection)
+        ? gcrsCornersToPcrsBounds([hMin, vMax], [hMax, vMin], projection)
+        : null
+      : axisPairToPcrsBounds(pair, projection, zoom ?? 0);
   if (bounds === null) return null;
   const out: ExtentMeta = { bounds };
   if (zoom !== undefined) out.zoom = zoom;
