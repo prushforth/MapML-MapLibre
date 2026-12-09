@@ -239,6 +239,19 @@ label.mapml-layer-item-toggle {
   color: revert;
 }
 
+.mapml-layer-item-legend-link {
+  display: inline-block;
+  margin-block-start: 0.25rem;
+}
+
+.mapml-layer-item-legend-image {
+  display: block;
+  max-width: min(100%, 16rem);
+  height: auto;
+  border: 1px solid #e3e3e3;
+  border-radius: 2px;
+}
+
 /* Generic seamless button */
 .mapml-button {
   background-color: transparent;

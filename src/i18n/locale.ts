@@ -136,6 +136,14 @@ export interface Locale {
    * (used by `layer.js#getAlternateStyles`).
    */
   lmStyle: string;
+  /**
+   * Summary label for the `<details class="mapml-layer-item-legend">`
+   * emitted per `<map-layer>` with a `rel="legend"` link, and the end of
+   * its image's `alt`. Mirrors MapML.js's `locale.lmLegend`.
+   */
+  lmLegend: string;
+  /** Text of the legend link when its image fails to load. */
+  lmOpenInNewTab: string;
   lcOpacity: string;
   /** `aria-label` of the group of a layer's extents in the layer control. */
   lcSublayers: string;
@@ -298,6 +306,8 @@ export const LOCALE_KEYS: ReadonlyArray<keyof Locale> = [
   'lmExtentSettings',
   'lmRemoveExtent',
   'lmStyle',
+  'lmLegend',
+  'lmOpenInNewTab',
   'lcOpacity',
   'lcSublayers',
   'dfLayer',

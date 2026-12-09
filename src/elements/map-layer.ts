@@ -1957,30 +1957,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     nameSpan.className = 'mapml-layer-item-name';
     const nameId = `mapml-layer-item-name-${nextControlId()}`;
     nameSpan.id = nameId;
-    // A `<map-link rel="legend">` under this layer's contentRoot
-    // upgrades the title to a hyperlink (opens in a new tab).
-    // Matches MapML.js's `createLayerControlForLayer.js`:
-    //   if (this._layer._legendUrl) { … <a href=legendUrl target=_blank> … }
-    // The anchor sits inside the label so it inherits the layer-
-    // control row's styling, but `click` is stopped so the
-    // enclosing `<label>` doesn't also toggle the checkbox — the
-    // user's intent when clicking the legend link is to open the
-    // legend, not to switch layer visibility.
-    const legendUrl = this.legendUrl;
-    if (legendUrl !== null) {
-      const anchor = document.createElement('a');
-      anchor.href = legendUrl;
-      anchor.target = '_blank';
-      anchor.rel = 'noopener noreferrer';
-      anchor.textContent = this.label;
-      anchor.draggable = false;
-      anchor.addEventListener('click', (e) => {
-        e.stopPropagation();
-      });
-      nameSpan.appendChild(anchor);
-    } else {
-      nameSpan.textContent = this.label;
-    }
+    nameSpan.textContent = this.label;
     fieldset.setAttribute('aria-labelledby', nameId);
     toggleLabel.appendChild(nameSpan);
 
@@ -2045,6 +2022,47 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     });
     opacityDetails.appendChild(opacitySlider);
     this.#opacitySlider = opacitySlider;
+
+    // Legend, after the opacity. Matches MapML.js's
+    // `createLayerControlForLayer.js`: a `<map-link rel="legend">` under
+    // this layer's contentRoot gets its own disclosure, holding a link to
+    // the legend (opens in a new tab) that shows it as an image, or, when
+    // the image fails to load, the locale's `lmOpenInNewTab`. `legendUrl`
+    // is http(s) only (see `sanitizeLegendHref`).
+    const legendUrl = this.legendUrl;
+    if (legendUrl !== null) {
+      const legendDetails = document.createElement('details');
+      legendDetails.className = 'mapml-layer-item-legend mapml-control-layers';
+      const legendSummary = document.createElement('summary');
+      legendSummary.textContent = locale.lmLegend;
+      legendDetails.appendChild(legendSummary);
+
+      const legendLink = document.createElement('a');
+      legendLink.href = legendUrl;
+      legendLink.target = '_blank';
+      legendLink.rel = 'noopener noreferrer';
+      legendLink.draggable = false;
+      legendLink.className = 'mapml-layer-item-legend-link';
+
+      const legendImage = document.createElement('img');
+      legendImage.alt = `${this.label} ${locale.lmLegend}`;
+      // as the link's `noreferrer`: loading the image doesn't tell the
+      // author-supplied host which page it is shown on
+      legendImage.referrerPolicy = 'no-referrer';
+      legendImage.loading = 'lazy';
+      legendImage.decoding = 'async';
+      legendImage.className = 'mapml-layer-item-legend-image';
+      // last, once the policy and lazy loading are in place
+      legendImage.src = legendUrl;
+      legendImage.addEventListener('error', () => {
+        legendLink.textContent = locale.lmOpenInNewTab;
+        legendImage.remove();
+      });
+
+      legendLink.appendChild(legendImage);
+      legendDetails.appendChild(legendLink);
+      settings.appendChild(legendDetails);
+    }
 
     // Alternate-style radio group. Every descendant `<map-link>` with
     // `rel="style"` / `rel="self style"` / `rel="style self"` (looked
