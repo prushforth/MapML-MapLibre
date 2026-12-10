@@ -29,9 +29,11 @@ export const reloadButtonCss = /* css */ `
   line-height: 1;
 }
 
+/* As MapML.js (mapml.css): a disabled button is a #bbb glyph on #f4f4f4. */
 .mapml-reload-button button.mapml-button[aria-disabled='true'],
 .mapml-reload-button button.mapml-button:disabled {
   color: #bbb;
+  background-color: #f4f4f4;
   cursor: default;
 }
 `;
