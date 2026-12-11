@@ -137,9 +137,23 @@ function shadowIncludingPath(node: Node): number[] {
   return path.reverse();
 }
 
-/** Resolve the owning viewer of `start`, crossing shadow boundaries. */
+/**
+ * A `<map is="web-map">` that never became one, as in a browser without
+ * customized built-ins (WebKit): a plain `<map>`, whose `<img usemap>`
+ * image map is the page's content. The MapML elements in it have no
+ * viewer and leave it alone. Ported from MapML.js `Util.isFallbackMap`.
+ */
+export function isFallbackMap(el: Element | null): boolean {
+  return el instanceof HTMLMapElement && !('whenReady' in el);
+}
+
+/**
+ * Resolve the owning viewer of `start`, crossing shadow boundaries;
+ * null in a {@link isFallbackMap fallback map}.
+ */
 export function shadowCrossingClosestViewer(start: Element): Element | null {
-  return shadowCrossingClosestBySelector(start, VIEWER_SELECTOR);
+  const viewer = shadowCrossingClosestBySelector(start, VIEWER_SELECTOR);
+  return isFallbackMap(viewer) ? null : viewer;
 }
 
 /**

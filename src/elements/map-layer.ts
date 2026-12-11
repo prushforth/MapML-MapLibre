@@ -27,6 +27,7 @@ import {
 import {
   compareShadowIncludingTreeOrder,
   directChildMeta,
+  isFallbackMap,
   shadowCrossingClosestByTag,
   shadowCrossingClosestViewer,
   VIEWER_SELECTOR,
@@ -1517,6 +1518,7 @@ export class MapLayer extends HTMLElement implements MapTileRunOwner {
     // renderer layers stay attached across the DOM move — matches the
     // MapML.js `data-moving` contract in `src/layer.js`.
     if (this.hasAttribute('data-moving')) return;
+    if (isFallbackMap(this.closest(VIEWER_SELECTOR))) return;
     this.#hasConnected = true;
     this.#owningViewer = this.closest(VIEWER_SELECTOR) as MapmlViewer | null;
     this.#owningViewer?.registerLayer(this);
